@@ -67,6 +67,14 @@ py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r.get('blocks')==
 out=$(echo "${IN/false/true}" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"); [ -n "$out" ] && py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r.get('blocks')==2, r" "$R" 2>/dev/null && echo "PASS block: second Stop in the same turn (stop_hook_active true) with a pending unit still blocks and increments blocks" || { echo "FAIL stop_hook_active ended the loop or did not count: $out"; fail=1; }
 echo '{"active":true,"until_done":true,"units":[{"id":1,"status":"pending"}],"blocks":6}' > "$R"
 out=$(echo "${IN/false/true}" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"); [ -z "$out" ] && echo "PASS allow: stop_hook_active true with blocks >= max_blocks allows" || { echo "FAIL max_blocks with stop_hook_active: $out"; fail=1; }
+# 0.7.8 F4 R4: max_blocks is the loop's bound, so a value that is not an int >= 1 (0, a negative, a fraction, text, a boolean, null, a list) is the default 6:
+# the gate still blocks (before, int(0.5) = 0 and int("x") raised, and both let the turn end). A valid one is honoured both ways.
+for mb in 0 -1 0.5 '"x"' true null '[]' 6.0; do
+  echo "{\"active\":true,\"until_done\":true,\"max_blocks\":$mb,\"units\":[{\"id\":1,\"status\":\"pending\"}]}" > "$R"; expect block "max_blocks $mb is read as the default 6, not as a way out"
+done
+echo '{"active":true,"until_done":true,"max_blocks":2,"blocks":2,"units":[{"id":1,"status":"pending"}]}' > "$R"; expect allow "a valid max_blocks 2 with 2 blocks used: the turn ends"
+echo '{"active":true,"until_done":true,"max_blocks":9,"blocks":6,"units":[{"id":1,"status":"pending"}]}' > "$R"; expect block "a valid max_blocks 9 is honoured past 6"
+echo '{"active":true,"until_done":true,"max_blocks":0,"blocks":6,"units":[{"id":1,"status":"pending"}]}' > "$R"; expect allow "a bad max_blocks (0) is 6: with 6 blocks used the turn ends"
 # a runner that is not installed (PATH stripped to a dir holding only the interpreter): the first Stop blocks ONCE with "not found"
 # and records check_error in routing.json; the second Stop allows instead of blocking six times
 REAL=$(py -c "import sys; sys.stdout.write(sys.executable)"); mkdir -p "$D/bin"

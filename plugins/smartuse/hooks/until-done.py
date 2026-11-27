@@ -6,7 +6,7 @@ running / failed, or while the repo's check command fails. The hook blocks the s
 left: 3, 4 · check failed: …"), so the session keeps working. It lets the turn end when:
   - routing.needs_human is set (the model wrote the question it needs answered),
   - every unit is pass / blocked and the check passes (or no check is configured),
-  - the hook has blocked `max_blocks` times for this run (default 6; the counter `blocks` lives in routing.json),
+  - the hook has blocked `max_blocks` times for this run (default 6, and 6 for any value that is not an int >= 1; the counter `blocks` lives in routing.json),
   - routing.active is false,
   - a `command` unit (run-plan's no-model tier: one shell command run as a background task) is running and the Stop input's
     own `background_tasks` (Claude Code 2.1.308: [{id, type, status, …}]) lists a live task: ending the turn is waiting, not
@@ -314,7 +314,8 @@ def main():
     if r.get("needs_human"):
         allow()
     blocks = int(r.get("blocks") or 0)
-    if blocks >= int(r.get("max_blocks") or 6):
+    mb = r.get("max_blocks")
+    if blocks >= (mb if type(mb) is int and mb >= 1 else 6):   # the loop's bound: anything that is not an int >= 1 (0, -1, 0.5, text, true) is the default 6
         allow()
     left = [u for u in r.get("units", []) if (u.get("status") or "pending") in ("pending", "running", "fail")]
     if any(u.get("tier") == "command" and u.get("status") == "running" for u in left) and live_background(data):

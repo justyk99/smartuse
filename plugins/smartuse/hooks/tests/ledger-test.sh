@@ -349,9 +349,9 @@ RC=0; OUT=$(hf --put routing.json < "$D/hf-back.json" 2>&1) || RC=$?
 import json,sys; a=json.load(open(sys.argv[1],encoding="utf-8")); b=json.load(open(sys.argv[2],encoding="utf-8")); assert a==b and a["units"][1]["status"]=="running" and a["blocks"]==1 and a["units"][0]["agent_output"]==2004, a
 PY
 # k4 again, a NEW run (another started_at): agent_output:999 and blocks:6 are not stored, a step with no id loses its agent_calls (named by position),
-# the real gate blocks the next Stop (blocks 1, not 6), no token of the old run is carried
+# the real gate blocks the next Stop (blocks 1, not 6), no token of the old run is carried; the old run's stored tokens and blocks are named as dropped (R4: six, then the count)
 RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-02T00:00:00Z\",\"blocks\":6,\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":999},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3},{\"title\":\"c\",\"status\":\"pending\",\"agent_calls\":3}]}" < /dev/null 2>&1) || RC=$?
-[ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_output on unit 1, agent_calls on unit #3, blocks)" ] && py - "$EH/routing.json" <<'PY' || { echo "FAIL k4 new run: exit $RC, printed '$OUT'"; exit 1; }
+[ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_output on unit 1, agent_calls on unit #3, blocks; dropped agent_calls on unit 1, agent_input on unit 1, agent_output on unit 1, agent_models on unit 1, agent_by_model on unit 1, agents on unit 1, and 2 more)" ] && py - "$EH/routing.json" <<'PY' || { echo "FAIL k4 new run: exit $RC, printed '$OUT'"; exit 1; }
 import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8"))
 assert r["started_at"]=="2026-04-02T00:00:00Z" and not any(k in r for k in ("blocks","last_block","check_error")), r
 owned=("agent_calls","agent_input","agent_output","agent_models","agent_by_model","agents")
@@ -367,8 +367,8 @@ k1run() { mkdir -p "$2"; local sd; sd=$(cd "$2" && env -u CLAUDE_PROJECT_DIR bas
   py -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))["units"][0]["agent_calls"])' "$sd/routing.json" | tr -d '\r'; }
 mkdir -p "$D/mut"; py - "$H/ledger.py" "$D/mut/ledger.py" <<'PY'
 import sys; s=open(sys.argv[1],encoding="utf-8").read()
-call="        ignored = keep_hook_fields(obj, units, old if same else None)\n"
-old77=("        ignored = []\n        if same:\n"
+call="        ignored, dropped = keep_hook_fields(obj, units, old, same)\n"
+old77=("        ignored, dropped = [], []\n        if same:\n"
        "            for k in RUN_OWNED:\n                if k in old and k not in obj:\n                    obj[k] = old[k]\n"
        "            by_id = {str(u.get('id')): u for u in units_of(old) if u.get('id') is not None}\n"
        "            for u in units:\n                o = by_id.get(str(u.get('id'))) if u.get('id') is not None else None\n"
@@ -376,6 +376,74 @@ old77=("        ignored = []\n        if same:\n"
 assert s.count(call)==1; open(sys.argv[2],"w",encoding="utf-8").write(s.replace(call,old77))
 PY
 [ "$(k1run "$H/ledger.py" "$D/st/k1r")" = 5 ] && [ "$(k1run "$D/mut/ledger.py" "$D/st/k1m")" = 7 ] && echo "PASS m1 the mutation (the input wins, as in 0.7.7) fails k1 (stored 7, not the hook's 5); ledger.py passes it" || { echo "FAIL m1: ledger.py kept '$(k1run "$H/ledger.py" "$D/st/k1r")', the 0.7.7 mutant kept '$(k1run "$D/mut/ledger.py" "$D/st/k1m")'"; exit 1; }
+# --- 0.7.8 F4, R4 fix round. (1) max_blocks is the loop's bound, not a hook field, and no skill command may move it: --put drops it (the stored
+# value of the same run stays), --run refuses it, and the two readers (until-done, heartbeat) take anything that is not an int >= 1 as the default 6.
+# (2) a put that drops a stored hook value (a step left out, an id renamed, a new task or started_at) names it: "dropped agent_output on unit 1".
+# (3) the unit id in the tail is cleaned (clean_text, 40). Every case runs and the block fails once at its end (r4f), so one red run shows them all.
+r4f=0; r4bad() { echo "FAIL $1"; r4f=1; }
+U1='[{"id":1,"title":"a","status":"pending"}]'
+newrun() { hf --put routing.json "{$HFA,\"started_at\":\"$1\"$2,\"units\":${3:-$U1}}" < /dev/null 2>&1; }   # $1 started_at, $2 extra top-level JSON (",\"k\":v"), $3 units
+hfhas() { hfget | py -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' "$1"; }
+hfmb() { hfget | py -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get("max_blocks","absent")))' | tr -d '\r'; }
+gateblocks() { OUT=$(hfstop); case "$OUT" in *'"decision": "block"'*) return 0;; esac; return 1; }
+hbline() { printf '%s' "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"hfh\",\"cwd\":\"$PWH\"}" | CLAUDE_PROJECT_DIR="$PWH" py "$H/heartbeat.py"; printf '%s' "{\"hook_event_name\":\"Stop\",\"session_id\":\"hfh\",\"stop_hook_active\":false,\"cwd\":\"$PWH\"}" | CLAUDE_PROJECT_DIR="$PWH" py "$H/heartbeat.py"; CLAUDE_PROJECT_DIR="$PWH" py "$H/heartbeat.py" --line | tr -d '\r'; }
+for mb in 0.5 -1; do   # k9 / k10: a put that holds a max_blocks the gate would read as 0 (int(0.5)) or as already used up (-1)
+  rm -f "$EH/routing.json"; RC=0; OUT=$(newrun 2026-05-01T00:00:00Z ",\"max_blocks\":$mb") || RC=$?
+  if [ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored max_blocks)" ] && ! hfhas max_blocks && gateblocks; then
+    echo "PASS k9/k10 --put routing.json with max_blocks:$mb: not stored (named), exit 0, and the real until-done gate blocks the next Stop"
+  else r4bad "k9/k10 put max_blocks $mb: exit $RC, printed '$OUT', stored max_blocks $(hfmb), gate: $(hfstop | head -c 60)"; fi
+done
+newrun 2026-05-02T00:00:00Z "" > /dev/null   # k11: --run max_blocks=-1 is refused, and nothing changes
+RC=0; OUT=$(hf --run max_blocks=-1 2>&1) || RC=$?
+if [ "$RC" = 1 ] && [ "${OUT%%:*}" = "run refused" ] && ! hfhas max_blocks && gateblocks; then
+  echo "PASS k11 --run max_blocks=-1 is refused (exit 1, 'run refused: max_blocks: …'), nothing stored, the real gate blocks the next Stop"
+else r4bad "k11 --run max_blocks=-1: exit $RC, printed '$OUT', stored max_blocks $(hfmb)"; fi
+newrun 2026-05-03T00:00:00Z "" > /dev/null   # k12: a valid max_blocks that is stored (a hand edit) stays through a put that holds 0, then through one that holds none
+hfget | py -c 'import json,sys; r=json.load(sys.stdin); r["max_blocks"]=3; sys.stdout.write(json.dumps(r))' > "$D/hf-mb.json"; cp "$D/hf-mb.json" "$EH/routing.json"
+RC=0; OUT=$(newrun 2026-05-03T00:00:00Z ',"max_blocks":0') || RC=$?; TA=$(ptail "$OUT"); M1=$(hfmb)
+RC2=0; OUT=$(newrun 2026-05-03T00:00:00Z '') || RC2=$?; TB=$(ptail "$OUT"); M2=$(hfmb)
+if [ "$RC$RC2" = 00 ] && [ "$TA" = " (hook fields are the hooks': ignored max_blocks)" ] && [ "$M1" = 3 ] && [ -z "$TB" ] && [ "$M2" = 3 ] && gateblocks; then
+  echo "PASS k12 a stored max_blocks 3 stays through a put of the same run that holds max_blocks:0 (named) and through one that holds none (no tail)"
+else r4bad "k12 stored max_blocks: exit $RC/$RC2, tails '$TA' / '$TB', stored $M1 / $M2"; fi
+py - "$H/ledger.py" <<'PY' && echo "PASS k12 RUN_FIXED is (max_blocks,) and is not in RUN_OWNED" || r4bad "k12 RUN_FIXED is not (max_blocks,)"
+import sys; ns={}; exec(compile(open(sys.argv[1],encoding="utf-8").read().replace("\nmain()\n","\n"),"ledger","exec"),ns)
+assert ns["RUN_FIXED"]==("max_blocks",) and "max_blocks" not in ns["RUN_OWNED"]
+PY
+# k9b: the heartbeat's mirror of the gate reads max_blocks the same way: a bad one is the default 6, so the Stop is "working" (the gate will
+# block); a valid one that is used up still lets the turn end (control)
+for mb in 0 -1 0.5 '"x"' true null '[]'; do
+  printf '%s' "{\"active\":true,\"task\":\"hb\",\"until_done\":true,\"max_blocks\":$mb,\"blocks\":0,\"units\":[{\"id\":1,\"status\":\"pending\"}]}" > "$EH/routing.json"
+  HL=$(hbline); case "$HL" in "smartuse · working"*"loop block 0/6"*) echo "PASS k9b heartbeat: max_blocks $mb reads as 6: '$HL'";; *) r4bad "k9b heartbeat with max_blocks $mb: '$HL'";; esac
+done
+printf '%s' '{"active":true,"task":"hb","until_done":true,"max_blocks":2,"blocks":2,"units":[{"id":1,"status":"pending"}]}' > "$EH/routing.json"
+HL=$(hbline); case "$HL" in "smartuse · waiting on you"*"loop block 2/2"*) echo "PASS k9b heartbeat: a valid max_blocks 2, used up, lets the turn end";; *) r4bad "k9b heartbeat control, max_blocks 2 / blocks 2: '$HL'";; esac
+# k13: dropped stored hook values are named. The stored run is written the way the hooks leave it (steps with tokens, blocks 2).
+S2U='{"active":true,"task":"hf","dial":"safe","until_done":true,"started_at":"2026-05-20T00:00:00Z","blocks":2,"units":[{"id":1,"title":"a","status":"running","agent_output":11},{"id":2,"title":"b","status":"pending","agent_output":5}]}'
+dropcase() { # $1 label, $2 the stored file, $3 the put, $4 the expected tail
+  printf '%s' "$2" > "$EH/routing.json"; RC=0; OUT=$(hf --put routing.json "$3" < /dev/null 2>&1) || RC=$?
+  if [ "$RC" = 0 ] && [ "$(ptail "$OUT")" = "$4" ]; then echo "PASS k13 $1: exit 0, '$4'"; else r4bad "k13 $1: exit $RC, printed '$OUT', expected tail '$4'"; fi; }
+TL=" (hook fields are the hooks':"
+dropcase "a step left out (same run, step 2 gone)" "$S2U" "{$HFA,\"started_at\":\"2026-05-20T00:00:00Z\",\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\"}]}" "$TL dropped agent_output on unit 2)"
+dropcase "an id renamed (1 -> 1b)" "$S2U" "{$HFA,\"started_at\":\"2026-05-20T00:00:00Z\",\"units\":[{\"id\":\"1b\",\"title\":\"a\",\"status\":\"running\"},{\"id\":2,\"title\":\"b\",\"status\":\"pending\"}]}" "$TL dropped agent_output on unit 1)"
+dropcase "a new task" "$S2U" "{${HFA/\"task\":\"hf\"/\"task\":\"hf2\"},\"started_at\":\"2026-05-20T00:00:00Z\",\"units\":[{\"id\":1,\"status\":\"running\"},{\"id\":2,\"status\":\"pending\"}]}" "$TL dropped agent_output on unit 1, agent_output on unit 2, blocks)"
+dropcase "a new started_at" "$S2U" "{$HFA,\"started_at\":\"2026-05-21T00:00:00Z\",\"units\":[{\"id\":1,\"status\":\"running\"},{\"id\":2,\"status\":\"pending\"}]}" "$TL dropped agent_output on unit 1, agent_output on unit 2, blocks)"
+dropcase "a put that both refuses a value and drops one (same run)" "$S2U" "{$HFA,\"started_at\":\"2026-05-20T00:00:00Z\",\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":5}]}" "$TL ignored agent_output on unit 1; dropped agent_output on unit 2)"
+S8='{"active":true,"task":"hf","dial":"safe","until_done":true,"started_at":"2026-05-20T00:00:00Z","blocks":2,"last_block":"2026-05-20T01:00:00Z","units":[{"id":1,"title":"a","status":"running","agent_calls":1,"agent_input":2,"agent_output":3,"agent_models":["m"],"agent_by_model":{"m":{"calls":1,"input":2,"output":3}},"agents":["x"]}]}'
+dropcase "eight stored values lost: six named, the rest counted" "$S8" "{${HFA/\"task\":\"hf\"/\"task\":\"hf2\"},\"started_at\":\"2026-05-20T00:00:00Z\",\"units\":[{\"id\":1,\"status\":\"running\"}]}" "$TL dropped agent_calls on unit 1, agent_input on unit 1, agent_output on unit 1, agent_models on unit 1, agent_by_model on unit 1, agents on unit 1, and 2 more)"
+# k14: the unit id goes into the tail cleaned (clean_text, 40): ESC, BEL and a newline each become a space, the id is cut at 40, one line comes out
+rm -f "$EH/routing.json"
+BAD=$(py -c 'import json; print(json.dumps({"active":True,"task":"hf","until_done":True,"started_at":"2026-05-30T00:00:00Z","units":[{"id":"2\u001b[31mRED\u0007\n"+"x"*50,"agent_calls":1}]}))' | tr -d '\r')
+X29=$(printf '%029d' 0 | tr 0 x)
+RC=0; OUT=$(hf --put routing.json "$BAD" < /dev/null 2>&1) || RC=$?
+if [ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ] && [ "$(ptail "$OUT")" = "$TL ignored agent_calls on unit 2 [31mRED  $X29)" ]; then
+  echo "PASS k14 a unit id holding ESC / BEL / a newline prints as one clean line, cut at 40 characters"
+else r4bad "k14 control characters in a unit id: exit $RC, printed $(printf '%s' "$OUT" | od -c | head -5 | tr -s ' ' | tr '\n' ' ')"; fi
+printf '%s' "$BAD" > "$EH/routing.json"   # the stored run holds agent_calls on that unit (a first put would have dropped it)
+RC=0; OUT=$(hf --put routing.json "{${HFA/\"task\":\"hf\"/\"task\":\"hf3\"},\"started_at\":\"2026-05-31T00:00:00Z\",\"units\":[{\"id\":1,\"status\":\"running\"}]}" < /dev/null 2>&1) || RC=$?
+if [ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ] && [ "$(ptail "$OUT")" = "$TL dropped agent_calls on unit 2 [31mRED  $X29)" ]; then
+  echo "PASS k14 the same id in a dropped-value name is cleaned too"
+else r4bad "k14 control characters in a dropped unit's id: exit $RC, printed $(printf '%s' "$OUT" | od -c | head -5 | tr -s ' ' | tr '\n' ' ')"; fi
+[ "$r4f" = 0 ] || { echo "FAIL the R4 fix-round cases above"; exit 1; }
 # --unit and --run still refuse the hook-owned keys exactly as before (the pins at the state block above stay unedited); and the fields the hooks write are
 # the ones the put keeps: UNIT_OWNED / RUN_OWNED are read from the module, so a key added to a tuple is covered by the put without another edit
 py - "$H/ledger.py" <<'PY' && echo "PASS the put keeps exactly the module's tuples: UNIT_OWNED (6 per-step keys) and RUN_OWNED (blocks, last_block, check_error)" || { echo "FAIL the owned tuples changed"; exit 1; }
