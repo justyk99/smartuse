@@ -157,6 +157,12 @@ def to_int(v, default=0):
         return default
 
 
+def max_blocks_of(r):
+    """The until-done loop's bound, read as the gate reads it: an int >= 1, else the default 6 (never 0, a negative, a fraction, text or true)."""
+    v = r.get("max_blocks")
+    return v if type(v) is int and v >= 1 else 6
+
+
 def project_dir(data=None):
     return pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or native_path((data or {}).get("cwd")) or os.getcwd())
 
@@ -378,7 +384,7 @@ def gate_will_block(sdir):
     r = active_routing(sdir)
     if not r or not r.get("until_done") or r.get("needs_human"):
         return False
-    if to_int(r.get("blocks")) >= to_int(r.get("max_blocks"), 6):
+    if to_int(r.get("blocks")) >= max_blocks_of(r):
         return False
     units, _ = running_units(r)
     return any((u.get("status") or "pending") in ("pending", "running", "fail") for u in units)
@@ -509,7 +515,7 @@ def routing_suffix(r):
         tm = "·".join(str(x) for x in (u.get("tier"), u.get("model")) if x)
         s += f" · step {u.get('id')}/{len(units)}" + (f" {tm}" if tm else "") + (f' "{oneline(u["title"], 30)}"' if u.get("title") else "")
     if r.get("until_done"):
-        s += f" · loop block {to_int(r.get('blocks'))}/{to_int(r.get('max_blocks'), 6)}"
+        s += f" · loop block {to_int(r.get('blocks'))}/{max_blocks_of(r)}"
     return s
 
 

@@ -49,13 +49,16 @@ State:       the skills write pending.json / routing.json ONLY through these com
                     `put refused: <reason>`, exit 1, nothing written. The skills use the argument: Claude Code's Bash check
                     refuses a command where an unquoted { is followed by a quote ("Contains brace with quote character"), which
                     every JSON heredoc body is, and it masks a { inside quotes (bash-guard treats those quoted arguments as data).
-                    routing.json: the hook-owned per-step fields (UNIT_OWNED: agent_* and agents, from SubagentStop) and the
-                    gate-owned top-level fields (RUN_OWNED: blocks, last_block, check_error, from until-done.py) are never
-                    taken from the new JSON. When the file holds the SAME run (same task and started_at) the stored values stay
-                    (a key the file does not hold is dropped); a first put or a new run (another task or started_at) starts clean:
-                    an old run's tokens and block count never leak into the next one, and none can be typed in. Exit 0 either way;
-                    a key the JSON held with another value is named on the put line: `(hook fields are the hooks': ignored
-                    agent_calls on unit 2, blocks)`. A put that held none prints the line it always did.
+                    routing.json: the hook-owned per-step fields (UNIT_OWNED: agent_* and agents, from SubagentStop), the
+                    gate-owned top-level fields (RUN_OWNED: blocks, last_block, check_error, from until-done.py) and the loop's
+                    bound (RUN_FIXED: max_blocks, which no skill command sets) are never taken from the new JSON. When the file
+                    holds the SAME run (same task and started_at) the stored values stay (a key the file does not hold is
+                    dropped); a first put or a new run (another task or started_at) starts clean: an old run's tokens and block
+                    count never leak into the next one, and none can be typed in. Exit 0 either way. Two things are named on the
+                    put line: a key the JSON held with another value (ignored), and a stored value the put leaves behind (dropped:
+                    a step left out, an id renamed, a new task or started_at): `(hook fields are the hooks': ignored agent_calls
+                    on unit 2, blocks; dropped agent_output on unit 1)`, six names at most, then `and N more`. A put that
+                    names none prints the line it always did. --run refuses these keys too.
              bash py.sh ledger.py --unit <id> key=value [key=value …]
                  -> merge the fields into that plan step of routing.json (a value that parses as JSON is stored as JSON —
                     3, true, null, {"from": …}, ["a.js"] — anything else as the string), atomic write, prints the step's new
@@ -82,6 +85,7 @@ LEGACY_NOTE = "(from the 0.3.0 folder-name dir ~/.claude/smartuse/projects/{name
 STATE_FILES = ("pending.json", "routing.json")   # the files a skill writes, through --put / --unit / --run only
 UNIT_OWNED = ("agent_calls", "agent_input", "agent_output", "agent_models", "agent_by_model", "agents")   # per plan step, by SubagentStop (attach_to_step)
 RUN_OWNED = ("blocks", "last_block", "check_error")   # top level of routing.json, by the until-done gate
+RUN_FIXED = ("max_blocks",)   # top level of routing.json: the loop's bound. No skill command sets it (--put drops it, --run refuses it); until-done.py and heartbeat.py read an int >= 1, else 6
 
 
 def iso_now():
@@ -934,7 +938,7 @@ def put(args):
     """--put <name> ['<json>']: one JSON object -> <keyed state dir>/<name>, atomic. The JSON is the one argument after the
     name (the skills' form: Claude Code's Bash check refuses a command where an unquoted { is followed by a quote, which a
     JSON heredoc body always is, and masks the { inside a single-quoted argument), else stdin. routing.json never takes the
-    hook-owned fields from the JSON (keep_hook_fields; see the module docstring, State)."""
+    hook-owned fields from the JSON and says what it ignored or dropped (keep_hook_fields; see the module docstring, State)."""
     name = args[0] if args else ""
     if name not in STATE_FILES:
         return refuse("put", f"{name or 'no file name'}: give one of {' / '.join(STATE_FILES)}")
@@ -966,31 +970,38 @@ def put(args):
             return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
         old = read_run(path)
         same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
-        ignored = keep_hook_fields(obj, units, old if same else None)
+        ignored, dropped = keep_hook_fields(obj, units, old, same)
     else:
-        ignored = []
+        ignored, dropped = [], []
     if not write_json(path, obj):
         return refuse("put", f"cannot write {path.as_posix()}")
-    tail = ""
-    if ignored:
-        more = len(ignored) - 6
-        tail = " (hook fields are the hooks': ignored " + ", ".join(ignored[:6]) + (f", and {more} more" if more > 0 else "") + ")"
+    parts = []
+    for word, names in (("ignored", ignored), ("dropped", dropped)):
+        if names:
+            more = len(names) - 6
+            parts.append(word + " " + ", ".join(names[:6]) + (f", and {more} more" if more > 0 else ""))
+    tail = " (hook fields are the hooks': " + "; ".join(parts) + ")" if parts else ""
     print(f"put {name} → {path.as_posix()}{tail}")
     return 0
 
 
-def keep_hook_fields(obj, units, old):
-    """--put routing.json: the hooks' fields are never the input's. `old` = the stored run when it is the SAME run (same task and
-    started_at), else None. Every RUN_OWNED key of `obj` and every UNIT_OWNED key of each step in `units` (obj's own list) takes the
-    stored value (a step is found by its id as text, so 2 and "2" are one step), or is dropped when there is none: a new run, a
-    first put and a step with no stored twin start with no tokens and no blocks. Changes obj in place. Returns what was ignored,
-    as text: a key the input held whose value differs from what now stands (an honest --get, edit, --put carries equal values
-    back: nothing to say)."""
+def keep_hook_fields(obj, units, old, same):
+    """--put routing.json: the hooks' fields are never the input's. `old` = the stored run (None when there is none), `same` = it is
+    the SAME run (same task and started_at). Every RUN_OWNED / RUN_FIXED key of `obj` and every UNIT_OWNED key of each step in `units`
+    (obj's own list) takes the stored value when `same` (a step is found by its id as text, so 2 and "2" are one step), or is dropped
+    when there is none: a new run, a first put and a step with no stored twin start with no tokens and no blocks. Changes obj in place.
+    Returns (ignored, dropped), both as text. ignored: a key the input held whose value differs from what now stands (an honest --get,
+    edit, --put carries equal values back: nothing to say). dropped: a stored hook value that does not survive the put, because the run
+    is a new one or its step was left out or got another id; nothing says so otherwise, and the tokens are real. A unit id is cleaned
+    (clean_text, 40) before it is named."""
     def differs(a, b):
         return json.dumps(a, sort_keys=True, default=str) != json.dumps(b, sort_keys=True, default=str)
 
+    def on(uid, n):
+        return " on unit " + (clean_text(uid, 40) if uid is not None else "#" + str(n))
+
     def keep(d, stored, label, out):
-        for k in (UNIT_OWNED if label else RUN_OWNED):
+        for k in (UNIT_OWNED if label else RUN_OWNED + RUN_FIXED):
             had = k in d
             if stored is not None and k in stored:
                 held = d.get(k)
@@ -1001,13 +1012,21 @@ def keep_hook_fields(obj, units, old):
                 del d[k]
                 out.append(k + label)
 
-    out = []
-    by_id = {str(u.get("id")): u for u in units_of(old) if u.get("id") is not None} if old is not None else {}
+    ignored, dropped = [], []
+    twins = {str(u.get("id")): u for u in units_of(old) if u.get("id") is not None} if same else {}
     for n, u in enumerate(units, 1):
         uid = u.get("id")
-        keep(u, by_id.get(str(uid)) if uid is not None else None, f" on unit {uid if uid is not None else '#' + str(n)}", out)
-    keep(obj, old, "", out)
-    return out
+        keep(u, twins.get(str(uid)) if uid is not None else None, on(uid, n), ignored)
+    keep(obj, old if same else None, "", ignored)
+    if old is not None:
+        found = {str(u.get("id")) for u in units if u.get("id") is not None} if same else set()
+        for n, o in enumerate(units_of(old), 1):
+            oid = o.get("id")
+            if oid is None or str(oid) not in found:
+                dropped += [k + on(oid, n) for k in UNIT_OWNED if k in o]
+        if not same:
+            dropped += [k for k in RUN_OWNED + RUN_FIXED if k in old]
+    return ignored, dropped
 
 
 def parse_pairs(cmd, pairs, owned):
@@ -1063,7 +1082,8 @@ def set_unit(args):
 def set_run(args):
     """--run key=value …: merge into the top level of routing.json."""
     owned = {"units": "the plan goes in with --put routing.json, one step's fields with --unit <id> key=value",
-             **{k: "written by the until-done gate, never by a skill" for k in RUN_OWNED}}
+             **{k: "written by the until-done gate, never by a skill" for k in RUN_OWNED},
+             **{k: "the loop's bound is fixed (the gate reads an int >= 1, else 6); no skill sets it" for k in RUN_FIXED}}
     fields, rc = parse_pairs("run", args, owned)
     if fields is None:
         return rc
