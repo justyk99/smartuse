@@ -157,18 +157,36 @@ RULES = [
      r"|\$(?:env:(?:userprofile|homepath|homedrive|systemdrive)|[{;]env:(?:userprofile|homepath|homedrive|systemdrive)[};])[\\/]*\*?|%userprofile%[\\/]*\*?|\.[\\/]*\*?"
      r"|[a-z]:[\\/]+users[\\/]+[^\\/\s\"';&|)]+[\\/]*\*?|/home/[^/\s\"';&|)]+/*\*?)[\"']?(?=[\s;&|)]|$)",
      "Remove-Item -Recurse -Force of a root, the home folder, . or * — delete named paths only"),
+    # owner-folder (0.7.8 F1): a smartuse state folder holds the paid-run count; a command that makes, fills, replaces, moves, links or
+    # re-permissions one restarts or blocks that count without naming the counter (owner-file matches names only). A new entry, appended: the 20
+    # above are not edited. The pattern is a word that ENDS at one of three levels of the state tree, read as typed like owner-file: .claude/smartuse,
+    # .claude/smartuse/projects, .claude/smartuse/projects/<one part>. Either slash, any case (re.I), the trailing dots and spaces Windows drops
+    # from a part ([. ]*), trailing separators, then the end of the word (a blank, a quote, the end, a separator, a redirect, `)`, `,`). Two more
+    # alternatives fail closed: a wildcard in the one part below a key (…/projects/k/*), and a part of only dots anywhere after smartuse (…/k/../k).
+    # Everything below a key (receipts.jsonl, runs/, a file) is not matched. Every run is bounded and the run after a fixed part starts after
+    # ONE separator, so a text of repeated openers or of a long run of slashes costs linear time. The waiver is owner-file's (_settings_waived), plus
+    # one addition only here: a plain argument of a delete command also runs, until the maintainer answers D-YK55 (see _folder_delete_arg).
+    (r"(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*(?:"
+     r"[/\\]*(?=[\s\"';&|<>),]|$)"
+     r"|[/\\]+projects[. ]*(?:"
+     r"[/\\]*(?=[\s\"';&|<>),]|$)"
+     r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]*(?=[\s\"';&|<>),]|$)"
+     r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s/\\;&|\"'<>),]{0,200}\*[^\s/\\;&|\"'<>),]{0,200}(?=[\s\"';&|<>),]|$))"
+     r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$))",
+     "owner-only folder (a smartuse state folder holds the paid-run count): the shell may list it, read it and copy from it, nothing else. "
+     "Anything else is the owner's: they type ! <command>, or run it in their own terminal."),
 ]
 # One name per rule, same length and same order as RULES (a test pins it). A rule is changed by its name, never by its position.
 RULE_NAMES = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open", "credential-file", "secrets-dir", "claude-json",
               "sql-destructive", "force-push", "force-with-lease", "human-only", "fake-tty", "trust-pin", "svn-revert", "config-switch",
-              "settings-file", "owner-file", "ps-download-exec", "ps-rm-root")
+              "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder")
 # 0.7.0 F3: the checks that are not RULES entries, one name each (V4). `paid` runs last in _main(); light can name it in Rules off (it is
 # not on the FLOOR); every reason of it ends [rule paid]. RULE_NAMES keeps the length of RULES.
 GATE_NAMES = ("paid",)
 # The guard level (0.6.1). Strict: every rule. Light (the default): the rules in LIGHT_OFF are off, and so is any rule named in the
 # plugin option rules_off, except the FLOOR, which protects the switches themselves and is always on.
 LIGHT_OFF = frozenset(("force-with-lease", "claude-json"))
-FLOOR = frozenset(("human-only", "trust-pin", "config-switch", "settings-file", "owner-file"))
+FLOOR = frozenset(("human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder"))
 # 0.6.1 F7: the doctor's canary, a no-op if the guard is down. _main() answers it before the fresh-source gate and RULES; it is compared whole.
 DOCTOR_CANARY = ": smartuse-doctor-canary"
 
@@ -1530,7 +1548,9 @@ def fresh_gate(data, text, raw=None, deadline=None, ps=False, tag=""):
 #                  waived: an option value or a redirect target, a reader behind sudo, a command or process substitution anywhere in
 #                  the text, a text complexity() tags or that does not split cleanly, and a command that names the path whose output is
 #                  piped into anything but a plain filter (the path would reach it as an argument).
-WAIVABLE = frozenset(("pipe-to-shell", "sudo", "settings-file", "owner-file"))   # owner-file (0.7.0 F3) has the settings-file waiver: readers only
+#   owner-file, owner-folder: the settings-file waiver, each with its own pattern saying what the path is. owner-folder (0.7.8 F1) adds one
+#                  thing: a plain argument of rm / rmdir / rd / del / erase / Remove-Item / ri (a delete) is waived too, until D-YK55 is answered.
+WAIVABLE = frozenset(("pipe-to-shell", "sudo", "settings-file", "owner-file", "owner-folder"))   # owner-file (0.7.0 F3) and owner-folder (0.7.8 F1) have the settings-file waiver: readers only (owner-folder also frees a delete, see _folder_delete_arg)
 PIPE_OK = frozenset(("head", "tail", "wc", "sort", "uniq", "cat", "cut", "tr", "less", "more", "grep", "rg", "nl", "column", "jq"))   # read what is piped in, run nothing
 PY_DATA_MODULES = frozenset(("json.tool",))   # modules `python -m` may run on a download: they read it as data
 PY_FLAGS = frozenset(("-u", "-B", "-I", "-S", "-E", "-s", "-O", "-OO", "-q", "-v", "-b", "-bb", "-d", "-R", "-P"))   # plain flags: none takes a value or runs code
@@ -1729,6 +1749,17 @@ def _settings_reader_arg(v, i, wi, pat=None):
     return False
 
 
+FOLDER_DELETERS = frozenset(("rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"))   # 0.7.8 F1: owner-folder frees a plain argument of these (D-YK55 is the maintainer's; F1b takes this out)
+
+
+def _folder_delete_arg(v, i, wi):
+    """owner-folder only (0.7.8 F1): is word v[wi] a plain argument (not an option) of a delete command of FOLDER_DELETERS? Until the maintainer
+    answers D-YK55 a state folder may still be deleted by a command Claude types, as in 0.7.7. Every other place the folder is named in the same
+    text must be free by the waiver's own cases, a delete behind sudo or piped on to a non-filter is not waived by the caller, and nothing else
+    is added: a delete is the only write this frees."""
+    return wi > i and base_name(v[i]).lower() in FOLDER_DELETERS and not v[wi].startswith("-")
+
+
 def _text_opener(line):
     """Does the opener line of a data heredoc only carry text: one command, `cat` or a text-only command (_text_words), not behind sudo?"""
     toks = _shell_tokens(line)
@@ -1744,7 +1775,8 @@ def _text_opener(line):
 def _settings_waived(text, ps, pre, name="settings-file"):
     """The settings-file waiver: True when EVERY place a settings path is named is a case of the list above. `text` is what main() runs
     the other rules on (for Bash the data heredoc bodies are stripped from it), `pre` the command as typed (the rule matched on it).
-    `name` is the rule whose pattern says what a "path" is: settings-file, or owner-file (0.7.0 F3, the same waiver for the paid counter).
+    `name` is the rule whose pattern says what a "path" is: settings-file, or owner-file (0.7.0 F3, the same waiver for the paid counter), or owner-folder
+    (0.7.8 F1, the same waiver for a state folder, plus the delete commands of _folder_delete_arg).
     Linear: the hits and the words are walked once, side by side."""
     subject = text if ps or pre is None else pre
     if complexity(subject, ps):
@@ -1797,7 +1829,8 @@ def _settings_waived(text, ps, pre, name="settings-file"):
         if si not in memo:
             memo[si] = _text_words(v, i)
         tw = memo[si]
-        if not (tw is True or (tw is not None and wi in tw)) and not _settings_reader_arg(v, i, wi, pat):
+        if not (tw is True or (tw is not None and wi in tw)) and not _settings_reader_arg(v, i, wi, pat) \
+                and not (name == "owner-folder" and _folder_delete_arg(v, i, wi)):
             return False
         if si not in fed:   # what the command prints (the path may be in it) must not be piped on into anything but a plain filter
             fed.add(si)
@@ -1824,7 +1857,7 @@ def waived(name, text, ps, pre=None):
 
 def _waived(name, text, ps, pre=None):
     """The work of waived. Linear in the text: the matches and the words are walked once, side by side."""
-    if name in ("settings-file", "owner-file"):
+    if name in ("settings-file", "owner-file", "owner-folder"):
         return _settings_waived(text, ps, pre, name)
     if name not in WAIVABLE or complexity(text, ps):
         return False
@@ -3477,8 +3510,8 @@ def _main():
         if not strict and name not in FLOOR and (name in LIGHT_OFF or name in off):
             continue
         # config-switch reads the command as typed: a heredoc written to a settings file carries the key in its body (stripped from `text`);
-        # settings-file and owner-file read it as typed too, and their waiver is given `pre` to tell a data heredoc line from a command
-        if re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file") and not ps else text, re.I | re.S) \
+        # settings-file, owner-file and owner-folder read it as typed too, and their waiver is given `pre` to tell a data heredoc line from a command
+        if re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder") and not ps else text, re.I | re.S) \
                 and not (name in WAIVABLE and not tag and waived(name, text, ps, pre)):
             deny(why, name)
             return

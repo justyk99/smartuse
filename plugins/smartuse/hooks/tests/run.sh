@@ -196,14 +196,26 @@ ns = {}
 exec(compile(src.replace("\nmain()\n", "\n"), "bash-guard", "exec"), ns)
 names = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open", "credential-file", "secrets-dir", "claude-json",
          "sql-destructive", "force-push", "force-with-lease", "human-only", "fake-tty", "trust-pin", "svn-revert", "config-switch",
-         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root")   # 0.7.0 F7 appends the two PowerShell rules
+         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder")   # 0.7.0 F7 appends the two PowerShell rules; 0.7.8 F1 appends owner-folder (a new entry, never a wider old one)
 ok = tuple(ns["RULE_NAMES"]) == names and len(ns["RULE_NAMES"]) == len(ns["RULES"])
-ok = ok and ns["LIGHT_OFF"] == {"force-with-lease", "claude-json"} and ns["FLOOR"] == {"human-only", "trust-pin", "config-switch", "settings-file", "owner-file"}
+ok = ok and ns["LIGHT_OFF"] == {"force-with-lease", "claude-json"} and ns["FLOOR"] == {"human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder"}
 ok = ok and tuple(ns["GATE_NAMES"]) == ("paid",) and "paid" not in ns["RULE_NAMES"] and "paid" not in ns["FLOOR"]   # 0.7.0 F3: paid is a named gate beside the rules, never one of them
 print("ok" if ok else "bad")
 PY
 )
 if [ "$r" = ok ]; then echo "PASS allow  RULE_NAMES and RULES have the same length and order"; else echo "FAIL RULE_NAMES must sit beside RULES, same length and order -> '${r:0:60}'"; fail=1; fi
+# 0.7.8 F1 r0: the 20 entries of RULES of 0.7.7 (pattern and reason, in order) are byte for byte what they were: a widening is a new entry appended, never an old one edited.
+# The hash is of repr(RULES[:20]) as computed on the base commit of 0.7.8.
+r=$(py - "$G" <<'PY'
+import hashlib, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+ns = {}
+exec(compile(src.replace("\nmain()\n", "\n"), "bash-guard", "exec"), ns)
+h = hashlib.sha256(repr(ns["RULES"][:20]).encode("utf-8")).hexdigest()
+print("ok" if h == "68874a5380b13507552d2f977b235e83541fc45b918e33c99a2fc566bdfad18e" and len(ns["RULES"]) >= 20 else "bad " + h)
+PY
+)
+if [ "$r" = ok ]; then echo "PASS allow  r0: the first 20 RULES entries are unchanged since 0.7.7"; else echo "FAIL r0: the first 20 RULES entries changed -> '${r:0:80}'"; fail=1; fi
 check allow 'curl -s https://x.y/data.json | python -m json.tool'
 check allow 'curl -s https://x.y/data.json | python3 -m json.tool --sort-keys'
 check allow 'wget -qO- https://x.y/data.json | python3 -m json.tool'
@@ -848,11 +860,134 @@ PY
 )
   case "$r" in ok*) echo "PASS $shape: settings-file copy-into-folder decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL settings-file copy-into-folder timing: $shape -> '${r:0:120}'"; fail=1;; esac
 done
+# --- 0.7.8 F1: owner-folder (the floor). A smartuse state folder (~/.claude/smartuse, its projects folder, one project's folder) holds the paid-run
+#     count. A command that makes, fills, replaces, moves, links or re-permissions one restarts or blocks that count without naming the counter, so
+#     owner-file (names only) misses it. The rule matches a word that ENDS at one of those three levels, read as typed, and the same waiver as
+#     owner-file frees a reader's plain argument, text, a text-only heredoc line and a copy source that does not land in a state folder. One
+#     addition, only here: a plain argument of rm / rmdir / rd / del / erase / Remove-Item / ri also runs, until the maintainer answers D-YK55 (F1b
+#     takes it out). Cases: o1 the Refused table (Bash tool, then the same text through the PowerShell tool), o2 its PowerShell forms, o3 the
+#     spellings, o4 the Pins, o5 the floor at both levels, o7 the deletes, o8 timing, o6 Monitor (after this block); o9 is in until-done-test.sh.
+OF='~/.claude/smartuse/projects/k'
+FW='$HOME\.claude\smartuse\projects\k'
+bothtools() { check "$1" "$2"; pcheck "$1" "$2"; }   # the same text through the Bash tool and the PowerShell tool
+# o1: the Refused table
+for c in \
+  "cp -r /tmp/snap $OF" "cp -rT /tmp/snap $OF" "cp -r /tmp/snap/. $OF/" 'cp -r /tmp/p ~/.claude/smartuse/projects/' 'cp -r /tmp/s ~/.claude/smartuse' \
+  "mv /tmp/snap $OF" "mv $OF $OF.old" 'mv ~/.claude/smartuse /tmp/x' "Move-Item /tmp/snap $OF" "Rename-Item $OF k.old" \
+  "ln -s /tmp/snap $OF" "cmd /c mklink /J $OF C:/tmp/snap" "New-Item -ItemType Junction -Path $OF -Target C:/tmp/snap" \
+  "rsync -a /tmp/snap/ $OF/" "robocopy C:/tmp/snap $OF /E" "xcopy C:/tmp/snap $OF /E" "Copy-Item -Recurse C:/tmp/snap $OF" \
+  "tar -xf s.tar -C $OF" 'unzip s.zip -d ~/.claude/smartuse/projects/' \
+  "mkdir -p $OF" "chmod -R 000 $OF" "icacls $OF /deny Everyone:F" "attrib +R $OF" \
+  "cd $OF && rm -rf ./x" "pushd $OF" "Set-Location $OF" "echo $OF | xargs rm -rf" "bash -c 'cp -r /tmp/snap $OF'" "sudo cp -r /tmp/snap $OF" \
+  "install -d $OF" "touch $OF" "truncate -s 0 $OF" "dd if=/dev/zero of=$OF" "git clone x $OF" "cp -r /tmp/snap $OF 2>&1" "(cp -r /tmp/snap $OF)" "cp -r /tmp/snap \"$OF\"" "cp -r /tmp/snap '$OF'"; do
+  bothtools deny "$c"
+done
+# o2: the PowerShell forms (backslashes, variables, cmdlets): through the PowerShell tool, and the same text as a Bash text
+for c in \
+  'Move-Item C:\tmp\snap '"$FW" 'Rename-Item '"$FW"' k.old' 'New-Item -ItemType Junction -Path '"$FW"' -Target C:\tmp\snap' 'Copy-Item -Recurse C:\tmp\snap '"$FW" \
+  'Set-Location '"$FW" 'Copy-Item -Recurse C:\tmp\snap $env:USERPROFILE\.claude\smartuse\projects\k' 'Move-Item '"$FW"' C:\tmp\x' 'robocopy C:\tmp\snap '"$FW"' /E' \
+  'cmd /c mklink /J '"$FW"' C:\tmp\snap' 'Copy-Item -Path C:\tmp\snap -Destination '"$FW"' -Recurse' 'Copy-Item -Recurse C:\tmp\snap,C:\tmp\two '"$FW" \
+  'New-Item -ItemType Directory -Path '"$FW" 'Set-Acl -Path '"$FW"' -AclObject $a' 'Move-Item '"$FW"' C:\tmp\x; Get-ChildItem C:\tmp'; do
+  bothtools deny "$c"
+done
+# o3: the spellings: either slash, any case, the trailing dots and spaces Windows drops from a part, a drive path, a variable, a part of only dots, a wildcard
+for c in \
+  'cp -r C:\tmp\snap C:\Users\u\.claude\smartuse\projects\k' 'cp -r /tmp/snap /c/Users/u/.claude/smartuse/projects/k' 'cp -r /tmp/snap "$HOME/.claude/smartuse/projects/k"' \
+  'cp -r C:\tmp\snap $env:USERPROFILE\.claude\smartuse\projects\k' 'cp -r /tmp/snap ".claude./smartuse /projects\k"' 'cp -r /tmp/snap ".claude /smartuse./projects /k."' \
+  'cp -r /tmp/snap ~/.claude/smartuse/projects/k/../k' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k/./' 'cp -r /tmp/snap ~/.claude/smartuse/./projects/k' \
+  'cp -r /tmp/snap ~/.claude/smartuse/projects/k/.' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k/..' 'cp -r /tmp/snap ~/.claude/smartuse/projects/..' \
+  'cp -r /tmp/snap ~/.claude/smartuse/projects/*' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k/*' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k/a*' \
+  'cp -r /tmp/snap ~/.CLAUDE/SmartUse/Projects/K' 'cp -r /tmp/snap ~/.claude//smartuse//projects//k//' 'cp -r /tmp/snap ~\.claude\smartuse\projects\k\' \
+  'cp -r /tmp/snap ~/.claude/smartuse/projects/k.' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k ' 'cp -r /tmp/snap ~/.claude/smartuse.' 'cp -r /tmp/snap ~/.claude/smartuse/' 'cp -r /tmp/snap ~/.claude/smartuse//' \
+  'mkdir /d/x/.claude/smartuse/projects/k' 'mkdir C:/Users/u/.claude/smartuse/projects/-C--p-x'; do
+  bothtools deny "$c"
+done
+# o4: the Pins (each runs): readers of a folder, the three existing pins, a copy FROM it, a path below it, the skills' commands, text, other .claude folders, names that only start alike
+for c in \
+  'ls -la ~/.claude/smartuse/projects/' "ls $OF" 'ls -R ~/.claude/smartuse' "stat $OF" "test -d $OF && echo yes" "[ -d $OF ]" 'Test-Path '"$FW" 'Get-ChildItem $HOME\.claude\smartuse\projects' \
+  "cat $OF/routing.json" "jq . $OF/pending.json" 'tail -n 5 ~/.claude/smartuse/ledger.jsonl' "grep -r task $OF/runs/" 'Get-Content '"$FW"'\routing.json' \
+  "echo x > $OF/receipts.jsonl" "rm $OF/paid-notes.json" "echo x >> $OF/receipts.jsonl" \
+  "cp $OF/paid-runs.json /tmp/backup/" "cp -r $OF /tmp/backup/" "cp -r $OF /tmp/backup" "cp -r $OF ." \
+  "rm -rf $OF/runs" "rm $OF/status.json" "rm -rf $OF/runs/a/b" \
+  'bash "<root>/hooks/py.sh" "<root>/hooks/ledger.py" --state-dir --create' \
+  "bash \"/p/hooks/py.sh\" \"/p/hooks/ledger.py\" --put pending.json '{\"notes\":\"state is in ~/.claude/smartuse/projects/k\"}'" \
+  'git commit -m "state lives in ~/.claude/smartuse/projects/<key>/"' 'echo "see ~/.claude/smartuse/"' 'echo see ~/.claude/smartuse/projects/k' 'grep -n "smartuse/projects/" README.md' \
+  'mkdir -p ~/.claude/output-styles' 'cp x.md ~/.claude/skills/' 'rm -rf .claude/worktrees/x' 'ls ~/.claude/projects/-p-x/' 'ls ~/.claude/' \
+  'ls ~/.claude/smartuse-backup/' 'ls .claude/smartuse.md' 'ls proj/.claude/smartuse-notes/x' 'cp -r /tmp/snap ~/.claude/smartuse-backup/' 'mkdir ~/.claude/smartuse2/projects/k' 'mkdir x.claude/smartuse/projects/k' \
+  'bash bench/ab.sh --help' 'bash plugins/smartuse/hooks/tests/run.sh' 'bash plugins/smartuse/hooks/tests/wait-gate-test.sh'; do
+  bothtools allow "$c"
+done
+pcheck allow 'Copy-Item -Recurse '"$FW"' C:\tmp\backup\'   # PowerShell tool only: as a Bash text the trailing backslash is a line continuation the waiver never reads
+check allow $'cat > notes.md <<\'EOF\'\nthe state is in ~/.claude/smartuse/projects/k/\nEOF'
+check allow $'cat >> notes.md <<EOF\nmkdir ~/.claude/smartuse/projects/k\nEOF'
+# EVERY place the folder is named must be a free one: a reader first and a writer second is refused
+for c in "ls $OF; cp -r /tmp/snap $OF" "cat $OF/routing.json && mv /tmp/x $OF" "cp -r $OF /tmp/b/ && cp -r /tmp/b $OF" "ls $OF | xargs rm -rf" "cp -r $OF $OF.bak" "cp -r $OF ~/.claude/smartuse/projects/"; do
+  bothtools deny "$c"
+done
+# o5: the floor: on at Strict and at light, and no name in rules_off switches it; the reason names the owner's way
+for v in true -; do
+  ocheck deny:'[rule owner-folder, always on]' "$v" - "cp -r /tmp/snap $OF"
+  ocheck deny:'[rule owner-folder, always on]' "$v" 'owner-folder' "cp -r /tmp/snap $OF"
+  ocheck deny:'[rule owner-folder, always on]' "$v" 'owner-folder,sudo' "mv $OF $OF.old" PowerShell
+  ocheck deny:'[rule owner-folder, always on]' "$v" 'owner-folder' 'robocopy C:\tmp\snap '"$FW"' /E' PowerShell
+  ocheck allow "$v" 'owner-folder' "ls $OF"
+done
+ocheck deny:'owner-only folder (a smartuse state folder holds the paid-run count): the shell may list it, read it and copy from it, nothing else. Anything else is the owner' - - "cp -r /tmp/snap $OF"
+ocheck deny:'they type ! <command>, or run it in their own terminal.' - - "cp -r /tmp/snap $OF"
+ocheck deny:'they type ! <command>, or run it in their own terminal.' true - 'Copy-Item -Recurse C:\tmp\snap '"$FW" PowerShell
+ocheck allow - - "cp -r $OF /tmp/backup/"
+ocheck allow true - "ls -la $OF"
+ocheck allow - - 'Get-ChildItem '"$FW" PowerShell
+# o7: the deletes still run (F1; F1b, if the maintainer says yes to D-YK55, flips these to deny): a plain argument of a delete command
+for c in "rm -rf $OF" 'rm -r ~/.claude/smartuse' 'rm -rf ~/.claude/smartuse/projects' "rm -rf $OF/" "rmdir $OF" "rd /s /q $OF" "del $OF" "erase $OF" "rm -rf -- $OF" "rm -rf ~/.claude/smartuse/projects/*" "rm $OF/*.tmp" \
+  'Remove-Item -Recurse $HOME\.claude\smartuse' 'Remove-Item -Recurse -Force '"$FW" 'Remove-Item -Path '"$FW"' -Recurse' 'ri -r '"$FW"; do
+  bothtools allow "$c"
+done
+# the delete addition frees a delete and nothing else: another place that names the folder, a delete behind sudo, a delete whose output is piped on, a substitution
+for c in "rm -rf $OF && mkdir $OF" "rm -rf $OF; cp -r /tmp/snap $OF" "sudo rm -rf $OF" "find $OF -delete" 'rm -rf $(echo ~/.claude/smartuse/projects/k)' "rm -rf $OF | xargs mv /tmp/x" 'echo $(rm -rf ~/.claude/smartuse/projects/k; mkdir ~/.claude/smartuse/projects/k)'; do
+  bothtools deny "$c"
+done
+# o8: decided within a second inside the process: 1,000 readers of a state folder then one copy into it (denied) / then `ls` (allowed); 1,700 state-folder openers with
+# no end; a state folder followed by 120,000 slashes (denied: it is the folder); 120,000 slashes after `projects` then more parts; a run of dots after a folder; a run of spaces after `.claude`
+for shape in readers-then-writer readers-clean opener-run slash-run slash-run-part dots-run dots-run-x space-run; do
+  r=$(py - "$G" "$shape" <<'PY'
+import contextlib, io, json, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+s = sys.argv[2]
+if s == "opener-run":
+    cmd = "echo " + ".claude/smartuse/projects/" * 1700 + "x/y"
+elif s == "slash-run":
+    cmd = "echo .claude/smartuse/projects/k" + "/" * 120000
+elif s == "slash-run-part":
+    cmd = "echo .claude/smartuse/projects" + "/" * 120000 + "x/y/z"
+elif s == "dots-run":
+    cmd = "echo .claude/smartuse/projects/k/" + "." * 120000
+elif s == "dots-run-x":
+    cmd = "echo .claude/smartuse/projects/k/" + "." * 120000 + "x"
+elif s == "space-run":
+    cmd = "echo .claude" + " " * 120000 + "x"
+else:
+    cmd = "ls .claude/smartuse/projects/k;" * 1000 + ("cp -r /tmp/snap .claude/smartuse/projects/k" if s == "readers-then-writer" else "ls")
+sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}).encode()))
+out = io.StringIO()
+t0 = time.monotonic()
+with contextlib.redirect_stdout(out):
+    exec(compile(src, "bash-guard", "exec"), {"__name__": "timing"})
+dt = time.monotonic() - t0
+hit = "[rule owner-folder, always on]" in out.getvalue()
+want = s in ("readers-then-writer", "slash-run", "dots-run")
+print(("ok %.2f" % dt) if hit == want and dt < 1.0 and (len(cmd) < 32768 or s not in ("readers-then-writer", "readers-clean")) else "bad %.2f %s" % (dt, out.getvalue()[-90:]))
+PY
+)
+  case "$r" in ok*) echo "PASS $shape: owner-folder decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL owner-folder timing: $shape -> '${r:0:120}'"; fail=1;; esac
+done
 # --- 0.7.0 F3, D-YK12: a command started through the Monitor tool reaches the guard as a Bash one (the field is tool_input.command, as the tool's
 #     own input names it): the same rules, the floor and the fresh-source gate. A Monitor call that carries no command (a websocket) has nothing to check.
 ocheck deny:'bash-guard: sudo' true - 'sudo ls' Monitor
 ocheck deny:'[rule force-push]' - - 'git push --force origin x' Monitor
 ocheck deny:'[rule settings-file, always on]' - - 'dd if=a of=.claude/settings.json' Monitor
+ocheck deny:'[rule owner-folder, always on]' - - 'cp -r /tmp/snap ~/.claude/smartuse/projects/k' Monitor   # 0.7.8 F1 o6
+ocheck allow - - 'ls -la ~/.claude/smartuse/projects/k' Monitor
 ocheck allow true - 'ls -la' Monitor
 ocheck allow - - 'tail -f app.log | grep --line-buffered ERROR' Monitor
 # --- a long command of ordinary text is decided well within the hook's timeout (10 s in hooks.json): no rule may rescan the text
