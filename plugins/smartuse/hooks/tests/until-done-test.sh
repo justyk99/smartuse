@@ -136,4 +136,9 @@ printf -- "---\ncheck:   'false'  \n---\n" > "$ADP"; fresh; expect block "a quot
 # check at all; the second line is not borrowed
 printf -- '---\ncheck:\ncheck: false\n---\n' > "$ADP"; fresh; expect allow "an empty check: above a second check: line: the empty first one wins, the gate has no check"
 printf -- '---\ncheck: false\ncheck: true\n---\n' > "$ADP"; fresh; expect block "two check: lines: the first one is the check"
+# 0.7.8 F1 o9: the `check:` screen runs every RULES pattern with no waiver, by design. A check that names a smartuse state folder is refused BY the owner-folder rule
+# (any `ls` check is also "not an allowed check", so the reason text is what tells the two apart); an ordinary allowed shape is not refused by a rule
+printf -- '---\ncheck: ls ~/.claude/smartuse/projects/k\n---\n' > "$ADP"; fresh
+out=$(run); case "$out" in *"refused by bash-guard: owner-only folder (a smartuse state folder holds the paid-run count)"*) echo "PASS block: a check that names a state folder is refused by the owner-folder rule (the screen has no waiver)";; *) echo "FAIL a check of 'ls <state folder>' was not refused by owner-folder: ${out:0:200}"; fail=1;; esac
+printf -- '---\ncheck: true\n---\n' > "$ADP"; fresh; expect allow "an ordinary allowed check is not refused by the screen's owner-folder pattern"
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
