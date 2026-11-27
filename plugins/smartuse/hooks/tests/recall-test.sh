@@ -664,7 +664,7 @@ mkln() { # $1 target (a file or a folder that exists), $2 the link to make -> 0 
   case "$OSTYPE" in
     msys*|cygwin*)
       MSYS=winsymlinks:nativestrict ln -s "$1" "$2" 2>/dev/null
-      [ -e "$2" ] || { [ -d "$1" ] && MSYS_NO_PATHCONV=1 cmd //c mklink //J "$(cygpath -w "$2")" "$(cygpath -w "$1")" >/dev/null 2>&1; };;
+      [ -e "$2" ] || { [ -d "$1" ] && MSYS_NO_PATHCONV=1 cmd //c mklink //J "$(cygpath -w "$2")" "$(cygpath -w "$1")" </dev/null >/dev/null 2>&1; };;
     *) ln -s "$1" "$2" 2>/dev/null;;
   esac
   [ -e "$2" ] && { [ -L "$2" ] || [ -d "$2" ]; }
