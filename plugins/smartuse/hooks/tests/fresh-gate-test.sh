@@ -191,7 +191,7 @@ def mklink(link, target, kind):
             if os.name != "nt":
                 return False
             import subprocess
-            subprocess.run(["cmd", "/c", "mklink", "/J", link.replace("/", "\\"), target.replace("/", "\\")], capture_output=True, timeout=20)
+            subprocess.run(["cmd", "/c", "mklink", "/J", link.replace("/", "\\"), target.replace("/", "\\")], capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
         else:
             os.symlink(target, link, target_is_directory=(kind == "dir"))
         return os.path.lexists(link) and is_reparse(link)
