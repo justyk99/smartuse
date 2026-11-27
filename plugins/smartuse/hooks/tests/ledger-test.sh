@@ -197,6 +197,8 @@ mkdir -p "$D/st/proj"; PW6=$(wp "$D/st/proj"); K6=$(key "$PW6"); E6="$HOME/.clau
 st() { ( cd "$D/st/proj" && env -u CLAUDE_PROJECT_DIR bash "$H/py.sh" "$H/ledger.py" "$@" ); }
 st1252() { ( cd "$D/st/proj" && env -u CLAUDE_PROJECT_DIR PYTHONUTF8=1 PYTHONIOENCODING=cp1252 "$REAL" "$H/ledger.py" "$@" ); }   # st, started directly in a cp1252 console (0.7.5: the launcher ignores PYTHONIOENCODING)
 others() { snap "$HOME" | tr ' ' '\n' | grep -vF ".claude/smartuse/projects/$K6/" || true; }
+ppath() { local o="${1%$'\r'}"; o="${o#* → }"; printf '%s' "${o%% (hook fields*}"; }   # the path of a "put <name> → <path>[ (hook fields …)]" line (0.7.8 F4)
+ptail() { local o="${1%$'\r'}"; case "$o" in *" (hook fields"*) printf '%s' " (hook fields${o#* (hook fields}";; esac; }   # its tail, or nothing
 O0=$(others); [ ! -e "$E6" ] || { echo "FAIL $E6 exists before the first --put"; exit 1; }
 # the skills' form: the JSON as ONE single-quoted argument (Claude Code's Bash check refuses a JSON heredoc in default mode)
 PJ='{"skill":"make-prompt","task":"Á中文","mode":"quick","started_at":"2026-01-01T00:00:00Z","notes":"sudo and git push --force are only text here"}'
@@ -227,28 +229,30 @@ RC=0; OUT=$(st --put routing.json "$(cat "$D/plan.json")" < /dev/null 2>&1) || R
 import json,sys; assert json.load(open(sys.argv[1],encoding="utf-8"))==json.load(open(sys.argv[2],encoding="utf-8"))
 PY
 # step 2 runs: the real SubagentStop hook attaches the agent's tokens to it, the real until-done gate blocks once (blocks, last_block);
-# then the plan is put again for the SAME run (same task + started_at) — those fields are kept unless the new JSON sets them
+# then the plan is put again for the SAME run (same task + started_at) — those fields stay the hooks' (0.7.8 F4: a value the new JSON holds
+# for one is not written; the put line says so)
 OUT=$(st --unit 2 status=running)
 echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s6\",\"agent_id\":\"st1\",\"agent_transcript_path\":\"$TW\",\"cwd\":\"$PW6\"}" | CLAUDE_PROJECT_DIR="$PW6" py "$H/ledger.py"
 echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"s6\",\"cwd\":\"$PW6\"}" | CLAUDE_PROJECT_DIR="$PW6" py "$H/until-done.py" > /dev/null
 py - "$D/plan.json" "$D/plan2.json" <<'PY'
 import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8")); r["units"][1].update(status="pass", agent_calls=7); r["units"][2]["status"]="running"; json.dump(r,open(sys.argv[2],"w",encoding="utf-8"))
 PY
-st --put routing.json "$(cat "$D/plan2.json")" < /dev/null > /dev/null
+RC=0; OUT=$(st --put routing.json "$(cat "$D/plan2.json")" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && same "$(ppath "$OUT")" "$E6/routing.json" && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_calls on unit 2)" ] || { echo "FAIL k6 the put of a forged agent_calls: exit $RC, printed '$OUT'"; exit 1; }
 py - "$E6/routing.json" <<'PY' || { echo "FAIL hook-owned fields lost on a re-put of the same run"; exit 1; }
 import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8")); u=r["units"][1]
-assert u["status"]=="pass" and u["agent_calls"]==7, u   # the new JSON set agent_calls: it wins
+assert u["status"]=="pass" and u["agent_calls"]==5, u   # the new JSON set agent_calls 7: the hook's count stays (k1)
 assert u["agent_input"]==3316 and u["agent_output"]==2004 and u["agents"]==["st1"] and u["agent_models"]==["m-a","m-b"], u
 assert u["agent_by_model"]=={"m-a":{"calls":4,"input":2317,"output":1005},"m-b":{"calls":1,"input":999,"output":999}}, u
 assert r["blocks"]==1 and r["last_block"] and r["units"][2]["status"]=="running" and "agent_output" not in r["units"][2], r
-print("PASS --put routing.json again for the same run keeps the SubagentStop tokens on step 2 (agent_input / output / models / by_model / agents) and the gate's blocks + last_block; a field the new JSON sets (agent_calls 7) wins")
+print("PASS --put routing.json again for the same run keeps the SubagentStop tokens on step 2 (agent_input / output / models / by_model / agents) and the gate's blocks + last_block; a field the new JSON sets (agent_calls 7) does not win: the put line names it (k1, k6)")
 PY
 RC=0; OUT=$(st --unit 2 status=pass verify='no gaps' escalated=true budget_turns=15 'files=["src/a.js","src/b.js"]' 'override={"from":"mechanical","to":"build","by":"user"}' 'check=12 passing' blocked_by=null 2>&1) || RC=$?
 [ "$RC" = 0 ] && echo "$OUT" | grep -qF 'unit 2/3 · build·opus · pass · verify no gaps · escalated · override mechanical→build · "build route"' && py - "$E6/routing.json" <<'PY' && echo "PASS --unit 2 key=value …: merged into step 2 only, values typed as JSON when they parse (true, 15, a list, an object, null) else text; agent_* untouched; prints the step's line" || { echo "FAIL --unit merge: exit $RC, printed '$OUT'"; exit 1; }
 import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8")); u=r["units"][1]
 assert u["status"]=="pass" and u["verify"]=="no gaps" and u["escalated"] is True and u["budget_turns"]==15 and isinstance(u["budget_turns"],int), u
 assert u["files"]==["src/a.js","src/b.js"] and u["override"]=={"from":"mechanical","to":"build","by":"user"} and u["check"]=="12 passing" and u["blocked_by"] is None, u
-assert u["agent_output"]==2004 and u["agent_calls"]==7 and r["units"][0]=={"id":1,"title":"decide","tier":"judgment","model":"session","status":"pass"} and r["units"][2]["status"]=="running", r
+assert u["agent_output"]==2004 and u["agent_calls"]==5 and r["units"][0]=={"id":1,"title":"decide","tier":"judgment","model":"session","status":"pass"} and r["units"][2]["status"]=="running", r
 PY
 S1=$(snap "$E6"); rc=""
 RC=0; OUT=$(st --unit 9 status=pass 2>&1) || RC=$?; rc="$rc $RC:$OUT"
@@ -292,6 +296,92 @@ assert not any(k.startswith("agent") for u in r["units"] for k in u), r["units"]
 print("PASS --put routing.json for a new run (another started_at) over the closed run's file starts clean: no blocks, no needs_human, no agent tokens carried over")
 PY
 [ "$(others | grep -vF '.claude/smartuse/ledger.jsonl:')" = "$(echo "$O0" | grep -vF '.claude/smartuse/ledger.jsonl:')" ] && [ -z "$(ls -A "$D/st/proj")" ] && [ -z "$(ls -A "$E6" | grep '\.tmp$')" ] && echo "PASS after the whole run only the keyed dir (and the Stop hook's ledger line) changed; no .tmp file left behind" || { echo "FAIL files changed outside $E6 or a .tmp was left: $(ls -A "$E6")"; exit 1; }
+# --- 0.7.8 F4: --put routing.json never takes the hooks' fields (UNIT_OWNED per step, RUN_OWNED on top). The stored value of the same run
+# stays, a key with no stored value is dropped, a first put or a new run starts with none; exit 0, and the put line names what the JSON
+# held with another value: " (hook fields are the hooks': ignored agent_output on unit 1, blocks)". A put that held none prints the 0.7.7 line.
+# Its own project (HF) so the keyed-dir-only checks above stay as they were. The hooks are the real ones: SubagentStop attaches, until-done blocks.
+mkdir -p "$D/st/hf"; PWH=$(wp "$D/st/hf"); KH=$(key "$PWH"); EH="$HOME/.claude/smartuse/projects/$KH"
+hf() { ( cd "$D/st/hf" && env -u CLAUDE_PROJECT_DIR bash "$H/py.sh" "$H/ledger.py" "$@" ); }
+hfget() { hf --get routing.json | tr -d '\r'; }
+jsame() { py -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1],encoding="utf-8"))==json.load(open(sys.argv[2],encoding="utf-8")) else 1)' "$1" "$2"; }   # two JSON files hold the same value
+hfstop() { echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"hf\",\"cwd\":\"$PWH\"}" | CLAUDE_PROJECT_DIR="$PWH" py "$H/until-done.py" | tr -d '\r'; }
+HFA='"active":true,"task":"hf","dial":"safe","until_done":true'
+# k5: a first put (no file) with every hook-owned key: all dropped, the lookalike names (k7) stored as given
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-01T00:00:00Z\",\"blocks\":6,\"last_block\":\"2026-04-01T00:00:00Z\",\"check_error\":{\"sig\":\"x\",\"n\":2},\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":999999,\"agent_calls\":9,\"agents\":[\"zz\"]},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && same "$(ppath "$OUT")" "$EH/routing.json" && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_calls on unit 1, agent_output on unit 1, agents on unit 1, blocks, last_block, check_error)" ] && py - "$EH/routing.json" <<'PY' && echo "PASS k5 / k7 a first --put with hook-owned keys (3 on step 1, blocks / last_block / check_error on top) stores none, exit 0, and names them; agent_note / blocks_note / agents_planned (names that only look alike) are stored as given" || { echo "FAIL k5 first put: exit $RC, printed '$OUT'"; exit 1; }
+import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8"))
+owned=("agent_calls","agent_input","agent_output","agent_models","agent_by_model","agents")
+assert not any(k in r for k in ("blocks","last_block","check_error")) and not any(k in owned for u in r["units"] for k in u), r
+assert r["units"][1]["agent_note"]=="n" and r["units"][1]["blocks_note"]=="bn" and r["units"][1]["agents_planned"]==3 and r["units"][0]["status"]=="running", r
+PY
+# k4: the real gate: with blocks:6 not stored, the next Stop is still blocked, and it counts 1
+OUT=$(hfstop)
+case "$OUT" in *'"decision": "block"'*) ;; *) echo "FAIL k4 the until-done gate let a Stop through after a put that held blocks:6: '$OUT'"; exit 1;; esac
+# the real SubagentStop attaches step 1's tokens (the running one)
+echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"hf\",\"agent_id\":\"hf1\",\"agent_transcript_path\":\"$TW\",\"cwd\":\"$PWH\"}" | CLAUDE_PROJECT_DIR="$PWH" py "$H/ledger.py"
+py - "$EH/routing.json" <<'PY' && echo "PASS k4 / hooks' own writes: until-done blocked the next Stop (blocks 1, not the 6 the put held) and SubagentStop attached step 1's tokens (agent_output 2004, agent_calls 5) after a put that tried to set both" || { echo "FAIL the hooks' writes after the first put"; exit 1; }
+import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8")); u=r["units"][0]
+assert r["blocks"]==1 and r["last_block"] and "check_error" not in r, r
+assert u["agent_output"]==2004 and u["agent_calls"]==5 and u["agents"]==["hf1"], u
+PY
+# the R1 repro: blocks / check_error on top and a forged agent_output on step 1, same run -> the stored values stay, the line names all three
+hfget > "$D/hf-base.json"   # the file as the hooks left it: the puts below that hold only hook fields must leave it as it is (the same JSON)
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-01T00:00:00Z\",\"blocks\":6,\"check_error\":{\"sig\":\"y\",\"n\":9},\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":999999},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && same "$(ppath "$OUT")" "$EH/routing.json" && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_output on unit 1, blocks, check_error)" ] && hfget > "$D/hf-now.json" && jsame "$D/hf-now.json" "$D/hf-base.json" && echo "PASS the R1 repro: --put with blocks:6, a check_error and units[0].agent_output:999999 for the same run keeps the stored blocks 1, no check_error and agent_output 2004 (the file is, as JSON, what the hooks left), exit 0, and the line names the three" || { echo "FAIL R1 repro: exit $RC, printed '$OUT'"; exit 1; }
+# k2: a stale lower agent_output and a changed agent_by_model -> the stored ones stay (the field order is the tuple's)
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-01T00:00:00Z\",\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":5,\"agent_by_model\":{\"zz\":{\"calls\":1,\"input\":1,\"output\":1}}},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_output on unit 1, agent_by_model on unit 1)" ] && py - "$EH/routing.json" <<'PY' && echo "PASS k2 a stale lower agent_output and a changed agent_by_model in the JSON: the stored ones stay, both named" || { echo "FAIL k2: exit $RC, printed '$OUT'"; exit 1; }
+import json,sys; u=json.load(open(sys.argv[1],encoding="utf-8"))["units"][0]
+assert u["agent_output"]==2004 and u["agent_by_model"]=={"m-a":{"calls":4,"input":2317,"output":1005},"m-b":{"calls":1,"input":999,"output":999}}, u
+PY
+# k3: blocks 0, last_block null, check_error null -> blocks is still 1, last_block as stored, no check_error
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-01T00:00:00Z\",\"blocks\":0,\"last_block\":null,\"check_error\":null,\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\"},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored blocks, last_block, check_error)" ] && hfget > "$D/hf-now.json" && jsame "$D/hf-now.json" "$D/hf-base.json" && echo "PASS k3 blocks 0 / last_block null / check_error null in the JSON: blocks is still 1, last_block as stored, no check_error (a null is a value too: named)" || { echo "FAIL k3: exit $RC, printed '$OUT'"; exit 1; }
+# k8: step 1 put with its id as text keeps its tokens (the match is by str(id)); an honest carry-back (--get, a status changed, --put) holds equal values: no tail, the 0.7.7 line
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-01T00:00:00Z\",\"units\":[{\"id\":\"1\",\"title\":\"a\",\"status\":\"pass\"},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && [ -z "$(ptail "$OUT")" ] && py - "$EH/routing.json" <<'PY' && echo "PASS k8 step 1 put with id \"1\" (text) after 1 (number): its tokens and the run's blocks stay; a put that holds no hook field prints no tail" || { echo "FAIL k8 id as text: exit $RC, printed '$OUT'"; exit 1; }
+import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8")); u=r["units"][0]
+assert u["id"]=="1" and u["status"]=="pass" and u["agent_output"]==2004 and u["agents"]==["hf1"] and r["blocks"]==1, r
+PY
+hfget | py -c 'import json,sys; r=json.load(sys.stdin); r["units"][1]["status"]="running"; sys.stdout.write(json.dumps(r))' > "$D/hf-back.json"
+RC=0; OUT=$(hf --put routing.json < "$D/hf-back.json" 2>&1) || RC=$?
+[ "$RC" = 0 ] && [ "${OUT%% → *}" = "put routing.json" ] && [ -z "$(ptail "$OUT")" ] && same "$(ppath "$OUT")" "$EH/routing.json" && py - "$EH/routing.json" "$D/hf-back.json" <<'PY' && echo "PASS k6 an honest --get, status changed, --put back (equal hook fields carried): exit 0, exactly the 0.7.7 line (no tail), status written, hook fields as they were" || { echo "FAIL k6 ordinary re-put: exit $RC, printed '$OUT'"; exit 1; }
+import json,sys; a=json.load(open(sys.argv[1],encoding="utf-8")); b=json.load(open(sys.argv[2],encoding="utf-8")); assert a==b and a["units"][1]["status"]=="running" and a["blocks"]==1 and a["units"][0]["agent_output"]==2004, a
+PY
+# k4 again, a NEW run (another started_at): agent_output:999 and blocks:6 are not stored, a step with no id loses its agent_calls (named by position),
+# the real gate blocks the next Stop (blocks 1, not 6), no token of the old run is carried
+RC=0; OUT=$(hf --put routing.json "{$HFA,\"started_at\":\"2026-04-02T00:00:00Z\",\"blocks\":6,\"units\":[{\"id\":1,\"title\":\"a\",\"status\":\"running\",\"agent_output\":999},{\"id\":2,\"title\":\"b\",\"status\":\"pending\",\"agent_note\":\"n\",\"blocks_note\":\"bn\",\"agents_planned\":3},{\"title\":\"c\",\"status\":\"pending\",\"agent_calls\":3}]}" < /dev/null 2>&1) || RC=$?
+[ "$RC" = 0 ] && [ "$(ptail "$OUT")" = " (hook fields are the hooks': ignored agent_output on unit 1, agent_calls on unit #3, blocks)" ] && py - "$EH/routing.json" <<'PY' || { echo "FAIL k4 new run: exit $RC, printed '$OUT'"; exit 1; }
+import json,sys; r=json.load(open(sys.argv[1],encoding="utf-8"))
+assert r["started_at"]=="2026-04-02T00:00:00Z" and not any(k in r for k in ("blocks","last_block","check_error")), r
+owned=("agent_calls","agent_input","agent_output","agent_models","agent_by_model","agents")
+assert not any(k in owned for u in r["units"] for k in u), r["units"]
+PY
+OUT=$(hfstop); case "$OUT" in *'"decision": "block"'*) ;; *) echo "FAIL k4 new run: the gate let a Stop through after a put that held blocks:6: '$OUT'"; exit 1;; esac
+[ "$(hfget | py -c 'import json,sys; print(json.load(sys.stdin)["blocks"])' | tr -d '\r')" = 1 ] && echo "PASS k4 a new run whose JSON holds agent_output:999 and blocks:6 stores neither (a step with no id is named by position); the real until-done gate blocks the next Stop and counts 1" || { echo "FAIL k4 new run: blocks is not 1"; exit 1; }
+# m1: a mutation kept as a case. A copy of ledger.py with the 0.7.7 line put back ("the input wins": a key the JSON sets is kept as given) fails k1;
+# the real one passes it. k1run: stored agent_calls 5 -> a put of the same run that holds 7 -> what is stored.
+k1run() { mkdir -p "$2"; local sd; sd=$(cd "$2" && env -u CLAUDE_PROJECT_DIR bash "$H/py.sh" "$1" --state-dir --create)
+  printf '%s' '{"task":"k1","started_at":"2026-05-01T00:00:00Z","units":[{"id":1,"status":"running","agent_calls":5}]}' > "$sd/routing.json"
+  ( cd "$2" && env -u CLAUDE_PROJECT_DIR bash "$H/py.sh" "$1" --put routing.json '{"task":"k1","started_at":"2026-05-01T00:00:00Z","units":[{"id":1,"status":"pass","agent_calls":7}]}' < /dev/null > /dev/null )
+  py -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))["units"][0]["agent_calls"])' "$sd/routing.json" | tr -d '\r'; }
+mkdir -p "$D/mut"; py - "$H/ledger.py" "$D/mut/ledger.py" <<'PY'
+import sys; s=open(sys.argv[1],encoding="utf-8").read()
+call="        ignored = keep_hook_fields(obj, units, old if same else None)\n"
+old77=("        ignored = []\n        if same:\n"
+       "            for k in RUN_OWNED:\n                if k in old and k not in obj:\n                    obj[k] = old[k]\n"
+       "            by_id = {str(u.get('id')): u for u in units_of(old) if u.get('id') is not None}\n"
+       "            for u in units:\n                o = by_id.get(str(u.get('id'))) if u.get('id') is not None else None\n"
+       "                if o:\n                    for k in UNIT_OWNED:\n                        if k in o and k not in u:\n                            u[k] = o[k]\n")
+assert s.count(call)==1; open(sys.argv[2],"w",encoding="utf-8").write(s.replace(call,old77))
+PY
+[ "$(k1run "$H/ledger.py" "$D/st/k1r")" = 5 ] && [ "$(k1run "$D/mut/ledger.py" "$D/st/k1m")" = 7 ] && echo "PASS m1 the mutation (the input wins, as in 0.7.7) fails k1 (stored 7, not the hook's 5); ledger.py passes it" || { echo "FAIL m1: ledger.py kept '$(k1run "$H/ledger.py" "$D/st/k1r")', the 0.7.7 mutant kept '$(k1run "$D/mut/ledger.py" "$D/st/k1m")'"; exit 1; }
+# --unit and --run still refuse the hook-owned keys exactly as before (the pins at the state block above stay unedited); and the fields the hooks write are
+# the ones the put keeps: UNIT_OWNED / RUN_OWNED are read from the module, so a key added to a tuple is covered by the put without another edit
+py - "$H/ledger.py" <<'PY' && echo "PASS the put keeps exactly the module's tuples: UNIT_OWNED (6 per-step keys) and RUN_OWNED (blocks, last_block, check_error)" || { echo "FAIL the owned tuples changed"; exit 1; }
+import sys; ns={}; exec(compile(open(sys.argv[1],encoding="utf-8").read().replace("\nmain()\n","\n"),"ledger","exec"),ns)
+assert ns["UNIT_OWNED"]==("agent_calls","agent_input","agent_output","agent_models","agent_by_model","agents") and ns["RUN_OWNED"]==("blocks","last_block","check_error")
+PY
 # the hook reads the MSYS path form too: on Windows "/c/Users/x/t.jsonl" inside the event JSON (Git Bash converts arguments and
 # environment variables, not JSON strings) is opened as "C:/Users/x/t.jsonl"; "/tmp/..." and "C:/..." are left alone, elsewhere nothing changes
 py - "$H/ledger.py" <<'PY'

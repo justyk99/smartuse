@@ -49,10 +49,13 @@ State:       the skills write pending.json / routing.json ONLY through these com
                     `put refused: <reason>`, exit 1, nothing written. The skills use the argument: Claude Code's Bash check
                     refuses a command where an unquoted { is followed by a quote ("Contains brace with quote character"), which
                     every JSON heredoc body is, and it masks a { inside quotes (bash-guard treats those quoted arguments as data).
-                    routing.json: when the file holds the SAME run (same task and started_at), the hook-owned per-step fields
-                    (UNIT_OWNED: agent_* and agents, from SubagentStop) and the gate-owned top-level fields (RUN_OWNED: blocks,
-                    last_block, check_error, from until-done.py) are kept unless the new JSON sets them. A new run (another
-                    task or started_at) starts clean: an old run's tokens and block count never leak into the next one.
+                    routing.json: the hook-owned per-step fields (UNIT_OWNED: agent_* and agents, from SubagentStop) and the
+                    gate-owned top-level fields (RUN_OWNED: blocks, last_block, check_error, from until-done.py) are never
+                    taken from the new JSON. When the file holds the SAME run (same task and started_at) the stored values stay
+                    (a key the file does not hold is dropped); a first put or a new run (another task or started_at) starts clean:
+                    an old run's tokens and block count never leak into the next one, and none can be typed in. Exit 0 either way;
+                    a key the JSON held with another value is named on the put line: `(hook fields are the hooks': ignored
+                    agent_calls on unit 2, blocks)`. A put that held none prints the line it always did.
              bash py.sh ledger.py --unit <id> key=value [key=value …]
                  -> merge the fields into that plan step of routing.json (a value that parses as JSON is stored as JSON —
                     3, true, null, {"from": …}, ["a.js"] — anything else as the string), atomic write, prints the step's new
@@ -930,8 +933,8 @@ def arg_text(a):
 def put(args):
     """--put <name> ['<json>']: one JSON object -> <keyed state dir>/<name>, atomic. The JSON is the one argument after the
     name (the skills' form: Claude Code's Bash check refuses a command where an unquoted { is followed by a quote, which a
-    JSON heredoc body always is, and masks the { inside a single-quoted argument), else stdin. routing.json of the same run
-    keeps the hook-owned fields (see the module docstring, State)."""
+    JSON heredoc body always is, and masks the { inside a single-quoted argument), else stdin. routing.json never takes the
+    hook-owned fields from the JSON (keep_hook_fields; see the module docstring, State)."""
     name = args[0] if args else ""
     if name not in STATE_FILES:
         return refuse("put", f"{name or 'no file name'}: give one of {' / '.join(STATE_FILES)}")
@@ -962,21 +965,49 @@ def put(args):
         if dup:
             return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
         old = read_run(path)
-        if old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at")):
-            for k in RUN_OWNED:   # the same run: the gate's counters survive a re-put
-                if k in old and k not in obj:
-                    obj[k] = old[k]
-            by_id = {str(u.get("id")): u for u in units_of(old) if u.get("id") is not None}
-            for u in units:   # ... and so do the tokens SubagentStop attached to each step
-                o = by_id.get(str(u.get("id"))) if u.get("id") is not None else None
-                if o:
-                    for k in UNIT_OWNED:
-                        if k in o and k not in u:
-                            u[k] = o[k]
+        same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
+        ignored = keep_hook_fields(obj, units, old if same else None)
+    else:
+        ignored = []
     if not write_json(path, obj):
         return refuse("put", f"cannot write {path.as_posix()}")
-    print(f"put {name} → {path.as_posix()}")
+    tail = ""
+    if ignored:
+        more = len(ignored) - 6
+        tail = " (hook fields are the hooks': ignored " + ", ".join(ignored[:6]) + (f", and {more} more" if more > 0 else "") + ")"
+    print(f"put {name} → {path.as_posix()}{tail}")
     return 0
+
+
+def keep_hook_fields(obj, units, old):
+    """--put routing.json: the hooks' fields are never the input's. `old` = the stored run when it is the SAME run (same task and
+    started_at), else None. Every RUN_OWNED key of `obj` and every UNIT_OWNED key of each step in `units` (obj's own list) takes the
+    stored value (a step is found by its id as text, so 2 and "2" are one step), or is dropped when there is none: a new run, a
+    first put and a step with no stored twin start with no tokens and no blocks. Changes obj in place. Returns what was ignored,
+    as text: a key the input held whose value differs from what now stands (an honest --get, edit, --put carries equal values
+    back: nothing to say)."""
+    def differs(a, b):
+        return json.dumps(a, sort_keys=True, default=str) != json.dumps(b, sort_keys=True, default=str)
+
+    def keep(d, stored, label, out):
+        for k in (UNIT_OWNED if label else RUN_OWNED):
+            had = k in d
+            if stored is not None and k in stored:
+                held = d.get(k)
+                d[k] = stored[k]
+                if had and differs(held, stored[k]):
+                    out.append(k + label)
+            elif had:
+                del d[k]
+                out.append(k + label)
+
+    out = []
+    by_id = {str(u.get("id")): u for u in units_of(old) if u.get("id") is not None} if old is not None else {}
+    for n, u in enumerate(units, 1):
+        uid = u.get("id")
+        keep(u, by_id.get(str(uid)) if uid is not None else None, f" on unit {uid if uid is not None else '#' + str(n)}", out)
+    keep(obj, old, "", out)
+    return out
 
 
 def parse_pairs(cmd, pairs, owned):
