@@ -149,4 +149,7 @@ printf -- '---\ncheck: false\ncheck: true\n---\n' > "$ADP"; fresh; expect block 
 printf -- '---\ncheck: ls ~/.claude/smartuse/projects/k\n---\n' > "$ADP"; fresh
 out=$(run); case "$out" in *"refused by bash-guard: owner-only folder (a smartuse state folder holds the paid-run count)"*) echo "PASS block: a check that names a state folder is refused by the owner-folder rule (the screen has no waiver)";; *) echo "FAIL a check of 'ls <state folder>' was not refused by owner-folder: ${out:0:200}"; fail=1;; esac
 printf -- '---\ncheck: true\n---\n' > "$ADP"; fresh; expect allow "an ordinary allowed check is not refused by the screen's owner-folder pattern"
+# 0.7.8 F2: the screen has no waiver for settings-staged either: a check that names a settings file and a .claude folder in one segment is refused BY that rule (the reason text tells it from "not an allowed check")
+printf -- '---\ncheck: cp /tmp/settings.json .claude/\n---\n' > "$ADP"; fresh
+out=$(run); case "$out" in *"refused by bash-guard: a Claude Code settings file is not copied, moved or linked into a .claude folder from the shell"*) echo "PASS block: a check that stages a settings file into .claude is refused by the settings-staged rule (the screen has no waiver)";; *) echo "FAIL a check of 'cp /tmp/settings.json .claude/' was not refused by settings-staged: ${out:0:200}"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

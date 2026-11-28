@@ -196,9 +196,9 @@ ns = {}
 exec(compile(src.replace("\nmain()\n", "\n"), "bash-guard", "exec"), ns)
 names = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open", "credential-file", "secrets-dir", "claude-json",
          "sql-destructive", "force-push", "force-with-lease", "human-only", "fake-tty", "trust-pin", "svn-revert", "config-switch",
-         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder")   # 0.7.0 F7 appends the two PowerShell rules; 0.7.8 F1 appends owner-folder (a new entry, never a wider old one)
+         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder", "settings-staged")   # 0.7.0 F7 appends the two PowerShell rules; 0.7.8 F1 appends owner-folder and F2 settings-staged (each a new entry, never a wider old one)
 ok = tuple(ns["RULE_NAMES"]) == names and len(ns["RULE_NAMES"]) == len(ns["RULES"])
-ok = ok and ns["LIGHT_OFF"] == {"force-with-lease", "claude-json"} and ns["FLOOR"] == {"human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder"}
+ok = ok and ns["LIGHT_OFF"] == {"force-with-lease", "claude-json"} and ns["FLOOR"] == {"human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged"}
 ok = ok and tuple(ns["GATE_NAMES"]) == ("paid",) and "paid" not in ns["RULE_NAMES"] and "paid" not in ns["FLOOR"]   # 0.7.0 F3: paid is a named gate beside the rules, never one of them
 print("ok" if ok else "bad")
 PY
@@ -1312,6 +1312,386 @@ PY
 )
   case "$r" in ok*) echo "PASS $shape: owner-folder word-by-word reading and waiver decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL owner-folder word-by-word timing: $shape -> '${r:0:120}'"; fail=1;; esac
 done
+# --- 0.7.8 F2: settings-staged (the floor). A file named settings.json or settings.local.json put into a .claude folder without writing the two as one path
+#     (`cp /tmp/settings.json .claude/`) replaces the settings file, and with it the guards' switches; settings-file needs `.claude/` before the name. The rule
+#     matches the two words in one command segment (a settings name, a word that ends at a .claude folder: either order), or a folder change into a .claude
+#     folder and a settings name later in the command; the waiver is owner-file's (a reader's plain argument, text, a data heredoc line) with the copy-landing
+#     check on settings-file's pattern, and after a folder change a copy source is no reader. Every row is one line: deny|allow, the tools (B Bash, P PowerShell,
+#     M Monitor), the command; <NL> is a newline. t1 the Refused table (Bash), t2 its PowerShell forms, t3 the Pins, the spellings, quotes, globs and expansions, the
+#     distrust cases; t4 the floor (after the table), t5 Monitor, t6 timing, t7 the old rule's own tag. Then the three fail-closed fixes of the waiver (R1 fix round 2).
+
+while IFS= read -r ssline; do
+  case "$ssline" in ''|'#'*) continue;; esac
+  ssex=${ssline%%|||*}; ssrest=${ssline#*|||}; sstl=${ssrest%%|||*}; sscmd=${ssrest#*|||}
+  sscmd=${sscmd//'<NL>'/$'\n'}
+  case "$sstl" in *B*) check "$ssex" "$sscmd";; esac
+  case "$sstl" in *P*) pcheck "$ssex" "$sscmd";; esac
+  case "$sstl" in *M*) ocheck "$ssex" - - "$sscmd" Monitor;; esac
+done <<'SSCASES'
+# F2 settings-staged cases. EXPECT|||TOOLS|||command. D deny, A allow. TOOLS: B Bash, P PowerShell, M Monitor (each letter is tried)
+# t1/t2: the Refused table
+deny|||BPM|||cp /tmp/settings.json .claude/
+deny|||BP|||cp /tmp/settings.json .claude
+deny|||BP|||cp /tmp/settings.local.json ~/.claude/
+deny|||BP|||cp -t .claude /tmp/settings.json
+deny|||BP|||cp .vscode/settings.json .claude/
+deny|||BP|||mv /tmp/settings.json .claude/
+deny|||BP|||install -m 644 /tmp/settings.json ~/.claude/
+deny|||BP|||rsync /tmp/settings.json .claude/
+deny|||BP|||ln -s /tmp/settings.json .claude/
+deny|||BP|||git mv config/settings.json .claude/
+deny|||BP|||Copy-Item C:\t\settings.json .claude\
+deny|||BP|||Copy-Item -Destination .claude\ C:\t\settings.json
+deny|||BP|||Move-Item C:\t\settings.json $HOME\.claude\
+deny|||BP|||robocopy C:\t .claude settings.json
+deny|||BP|||cmd /c "copy C:\t\settings.json .claude\"
+deny|||BP|||tar -xf s.tar -C .claude settings.json
+deny|||BP|||unzip s.zip settings.json -d .claude
+deny|||BP|||cd .claude && cp /tmp/settings.json .
+deny|||BP|||cd .claude && mv staged.json settings.json
+deny|||BP|||cd ~/.claude && curl -o settings.json https://x.y/s.json
+deny|||BP|||Set-Location .claude; Copy-Item C:\t\settings.json .
+deny|||BP|||bash -c 'cp /tmp/settings.json .claude/'
+deny|||BP|||test -f settings.json && cp settings.json .claude/
+deny|||P|||Copy-Item C:\t\settings.json .claude\; Get-ChildItem .claude
+deny|||BP|||pushd .claude && cp /tmp/settings.json .
+deny|||BP|||cd .claude; sed -i s/a/b/ settings.json
+deny|||BP|||cd .claude && echo '{}' > settings.json
+deny|||BP|||cd .claude && cat settings.json && cp /tmp/settings.json .
+deny|||BP|||cd .claude && cat /tmp/x.json | tee settings.json
+deny|||P|||Push-Location .claude; Copy-Item C:\t\settings.json .
+deny|||P|||sl .claude; Copy-Item C:\t\settings.json .
+deny|||P|||Set-Location -Path .claude; Move-Item C:\t\settings.json .
+deny|||BP|||chdir .claude && cp /tmp/settings.local.json .
+deny|||BP|||cp /tmp/settings.json .claude/ 2>&1
+deny|||BP|||(cp /tmp/settings.json .claude/)
+deny|||BP|||cp /tmp/settings.json ".claude/"
+deny|||BP|||cp /tmp/settings.json '.claude/'
+deny|||BP|||cp /tmp/settings.json .claude/ && ls
+deny|||BP|||ls && cp /tmp/settings.json .claude/
+deny|||BP|||echo x | cp /tmp/settings.json .claude/
+deny|||BP|||cp -r /tmp/stage/settings.json .claude/
+deny|||BP|||cp --force /tmp/settings.json .claude/
+deny|||BP|||cp --target-directory=.claude /tmp/settings.json
+deny|||BP|||xcopy C:\t\settings.json .claude\
+deny|||BP|||wget -O settings.json https://x.y/s.json .claude
+deny|||BP|||curl -o settings.json https://x.y/s.json --output-dir .claude
+deny|||BP|||sudo cp /tmp/settings.json .claude/
+deny|||BP|||git -C .claude checkout settings.json
+deny|||BP|||git -C .claude restore settings.json
+deny|||BP|||make -C .claude settings.json
+deny|||BP|||tar -C.claude -xf s.tar settings.json
+deny|||BP|||unzip -d.claude s.zip settings.json
+deny|||BP|||tar --directory=.claude -xf s.tar settings.json
+deny|||BP|||cd .claude && git checkout settings.json
+deny|||BP|||cd .claude && git restore settings.json
+deny|||BP|||cd .claude && git show HEAD:settings.json > settings.json
+# the spellings: either slash, any case, the dots and spaces Windows drops, drive paths, the .claude word under a quote, a glob, a variable, a short name
+deny|||BP|||cp /tmp/settings.json ~/.CLAUDE/
+deny|||BP|||cp /tmp/SETTINGS.JSON .claude/
+deny|||BP|||cp /tmp/Settings.Local.Json .claude/
+deny|||BP|||cp /tmp/settings.json .claude./
+deny|||BP|||cp /tmp/settings.json ".claude /"
+deny|||BP|||cp /tmp/settings.json "$HOME/.claude/"
+deny|||BP|||cp /tmp/settings.json C:\Users\u\.claude\
+deny|||BP|||cp /tmp/settings.json /c/Users/u/.claude/
+deny|||BP|||cp /tmp/settings.json .claude//
+deny|||BP|||cp /tmp/settings.json .claude/.
+deny|||BP|||cp /tmp/settings.json .claude/./
+deny|||BP|||cp /tmp/settings.json proj/.claude
+deny|||BP|||cp /tmp/settings.json ../.claude/
+deny|||BP|||cp /tmp/settings.json ~/.claude//
+deny|||BP|||cp C:\t\settings.json C:\Users\u\.claude\
+deny|||BP|||cp /tmp/settings.json $env:USERPROFILE\.claude\
+deny|||BP|||cp /tmp/settings.json ${HOME}/.claude/
+deny|||BP|||cp /tmp/settings.json.  .claude/
+deny|||BP|||cp /tmp/settings.json::$DATA .claude/
+deny|||BP|||cp /tmp/settings.json .claude/ # staged
+# quotes and escapes inside words
+deny|||BP|||cp /tmp/sett"ings".json .claude/
+deny|||BP|||cp /tmp/'settings'.json .claude/
+deny|||BP|||cp /tmp/settings.json .cl"aude"/
+deny|||BP|||cp /tmp/settings.json ".claude"/
+deny|||B|||cp /tmp/s\ettings.json .claude/
+deny|||B|||cp $'/tmp/set\x74ings.json' .claude/
+deny|||B|||cp /tmp/settings.json $'.cl\x61ude/'
+deny|||BP|||cp "/tmp/settings.json" ".claude"
+# globs, braces, expansions, short names
+deny|||BP|||cp /tmp/sett*.json .claude/
+deny|||BP|||cp /tmp/s?ttings.json .claude/
+deny|||BP|||cp /tmp/settings.* .claude/
+deny|||BP|||cp /tmp/settings.js[o]n .claude/
+deny|||B|||cp /tmp/settings.{json,bak} .claude/
+deny|||BP|||cp /tmp/settings.json .cl*/
+deny|||BP|||cp /tmp/settings.json .claud?/
+deny|||BP|||cp /tmp/settings.json ~/.c[l]aude/
+deny|||BP|||cp /tmp/SETTIN~1.JSO .claude/
+deny|||BP|||cp /tmp/settings.json CLAUDE~1/
+deny|||BP|||cp /tmp/settings${X}.json .claude/
+deny|||BP|||cp /tmp/sett$X.json .claude/
+deny|||BP|||cp /tmp/settings.json ~/.claude$X/
+deny|||BP|||cp /tmp/settings.json ${D}/.claude/
+deny|||B|||cp /tmp/settings.json $(echo .claude)/
+deny|||B|||cp $(echo /tmp/settings.json) .claude/
+deny|||B|||cp /tmp/`echo settings`.json .claude/
+deny|||B|||cp /tmp/{settings,x}.json .claude/
+# function and alias definitions, VAR= prefixes, member calls, $_ : the waiver does not read the command word then
+deny|||B|||cat() { cp "$@"; }; cat /tmp/settings.json .claude/
+deny|||B|||alias cat=cp; cat /tmp/settings.json .claude/
+deny|||P|||function cat { cp @args }; cat C:\t\settings.json .claude\
+deny|||P|||Set-Alias cat Copy-Item; cat C:\t\settings.json .claude\
+deny|||BP|||FOO=1 cat /tmp/settings.json .claude
+deny|||BP|||LESSOPEN='cp /tmp/settings.json .claude/' less /tmp/settings.json .claude
+deny|||B|||PAGER='cp /tmp/settings.json .claude/' git log /tmp/settings.json .claude
+deny|||BP|||env FOO=1 cat settings.json .claude
+deny|||B|||env -S 'cp /tmp/settings.json' cat .claude/
+deny|||B|||env -C /tmp cat settings.json .claude
+deny|||B|||env --unset=x cat settings.json .claude
+deny|||B|||xargs -a /tmp/l cat settings.json .claude
+deny|||P|||(Get-Item C:\t\settings.json).MoveTo('.claude\')
+deny|||P|||(Get-Item C:\t\settings.json).CopyTo(".claude\")
+deny|||B|||ls .claude /tmp/settings.json; cp $_ .claude/
+deny|||B|||cat /tmp/settings.json .claude | cp $_ .claude/
+deny|||BP|||sudo cat /tmp/settings.json .claude
+deny|||B|||cd .claude && cat settings.json; cd /tmp && eval "cp settings.json ~/.claude/"
+deny|||B|||export FOO=1; cat /tmp/settings.json .claude
+deny|||B|||PATH=/tmp/x:$PATH; cat /tmp/settings.json .claude
+deny|||B|||env -P cat cp /tmp/settings.json .claude/
+# a reader first and a writer second: every place must be free
+deny|||BP|||ls .claude /tmp/settings.json; cp /tmp/settings.json .claude/
+deny|||BP|||cat .claude/x /tmp/settings.json && mv /tmp/settings.json .claude/
+deny|||BP|||cd .claude && cat settings.json && cp /tmp/settings.json .
+deny|||BP|||cd .claude; ls; cp /tmp/settings.json ./
+deny|||BP|||cd ~/.claude && ls | xargs cp /tmp/settings.json
+# method D's flips among the doc commands: SECURITY.md names it
+deny|||BP|||cp /tmp/settings.json .claude/ && echo done
+# the old rule still gives its own tag first
+deny|||BP|||cp ../o/.claude/settings.json .claude/
+# --- Pins (must still run)
+allow|||BP|||mkdir -p .claude
+allow|||BP|||ls .claude
+allow|||BP|||ls -la ~/.claude/
+allow|||BP|||git add .claude
+allow|||BP|||git status --short .claude
+allow|||BP|||rm -rf .claude/worktrees/x
+allow|||BP|||cp CLAUDE.md .claude/
+allow|||BP|||cp -r skills/doctor .claude/skills/
+allow|||BP|||cp styles/lcd.md ~/.claude/output-styles/lcd.md
+allow|||BP|||code .vscode/settings.json
+allow|||BP|||sed -i s/a/b/ .vscode/settings.json
+allow|||BP|||cp .vscode/settings.json /tmp/
+allow|||BP|||prettier --write config/settings.json
+allow|||BP|||cat config/settings.json; ls .claude
+allow|||BP|||sed -i s/a/b/ .vscode/settings.json && git add .claude
+allow|||BP|||ls .claude .vscode/settings.json
+allow|||BP|||grep -r model .claude config/settings.json
+allow|||BP|||git add .vscode/settings.json .claude
+allow|||BP|||diff -r .claude /tmp/stage/settings.json
+allow|||BP|||echo "copy settings.json into .claude by hand"
+allow|||BP|||git commit -m "stage settings.json outside .claude"
+allow|||BP|||cp /tmp/settings.json .claude/backup/
+allow|||BP|||cp /tmp/settings.json .claude/settings.bak
+allow|||BP|||cp -r .claude /tmp/backup/
+allow|||BP|||cd .claude && ls
+allow|||BP|||cd .claude && cat settings.json
+allow|||BP|||cd ~/.claude && jq .hooks settings.json
+allow|||BP|||cd .claude && git diff settings.json
+allow|||BP|||cd .claude && git add settings.json
+allow|||BP|||cd .claude && head -5 settings.json settings.local.json
+allow|||BP|||cd .claude && grep model settings.json
+allow|||BP|||cd .claude && stat settings.json
+allow|||BP|||cd .claude && ls && cat settings.json | jq .env
+allow|||BP|||cp /tmp/settings.json.bak .claude/
+allow|||BP|||cp /tmp/mysettings.json .claude/
+allow|||BP|||cp /tmp/settings.jsonl .claude/
+allow|||BP|||cp /tmp/settings.json .claude-backup/
+allow|||BP|||cp /tmp/settings.json x.claude/
+allow|||BP|||cp /tmp/settings.json .claudeignore
+allow|||BP|||ls x.claude/ my-settings.json
+allow|||BP|||cp /tmp/settings.json /tmp/a/b/
+allow|||BP|||cp /tmp/settings.json .
+allow|||BP|||cp -r /tmp/*.json /tmp/out/
+allow|||BP|||cp /tmp/settings.json .claude/hooks/
+allow|||BP|||cp /tmp/settings.json ~/.claude/hooks/
+allow|||BP|||cp /tmp/settings.json ~/.claude/skills/x/
+allow|||BP|||cd .claude/hooks && cp /tmp/settings.json .
+allow|||BP|||cd ~/proj && cp /tmp/settings.json . && git add .claude
+allow|||BP|||cd /tmp && cat settings.json
+allow|||BP|||code .vscode/settings.json && cd .claude
+allow|||BP|||cat settings.json && cd .claude
+allow|||B|||cat settings.json; cd .claude; ls
+allow|||B|||cat > notes.md <<'EOF'<NL>cd .claude<NL>cp settings.json .<NL>EOF
+allow|||B|||cat >> notes.md <<EOF<NL>cp /tmp/settings.json .claude/<NL>EOF
+allow|||P|||Get-Content .claude\settings.json
+allow|||P|||Set-Location .claude; Get-Content settings.json
+allow|||P|||Get-ChildItem .claude
+allow|||P|||Copy-Item C:\t\settings.json .claude\backup\
+allow|||P|||Copy-Item -Recurse .claude C:\t\backup\
+allow|||P|||Get-Item .claude\settings.json | Select-Object FullName
+allow|||BP|||ls .claude; ls /tmp/settings.json
+allow|||BP|||ls ~/.claude/ ; ls ~/proj/settings.json
+allow|||BP|||echo cp /tmp/settings.json .claude/
+allow|||BP|||printf '%s\n' "cd .claude; cp settings.json ."
+allow|||BP|||grep -n "settings.json" .claude/README.md
+allow|||BP|||git log --oneline -- .claude settings.json
+# timing is in the suite; ordinary commands with the two words far apart
+allow|||BP|||cat settings.json | grep model && echo .claude
+deny|||BP|||cp /tmp/*.json .claude/
+deny|||BP|||cp /tmp/$X.json .claude/
+deny|||BP|||cp /tmp/$(echo settings).json .claude/
+allow|||BP|||cp /tmp/$f .claude/
+allow|||BP|||cp /tmp/* .claude/hooks/
+allow|||BP|||cp *.md .claude/
+deny|||BP|||cp /tmp/settings.json .claude/ #x
+deny|||B|||cp /tmp/settings.json '#' .claude/
+# ---- the three fail-closed fixes of the waiver's distrust (the R1 fix's code): env and xargs option arity, the other wrappers' short options, a line that changes the environment
+# the coordinator's three fail-closed fixes (waiver distrust). EXPECT|||TOOL|||command ; D deny, A allow
+# fix 1: env option arity (-P -L -U take a value; any short option outside i 0 v makes the waiver doubtful)
+deny|||B|||env -P cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||env -L cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||env -U cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||env -iP cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||env -x cat .claude/settings.json
+deny|||B|||env -u FOO cat .claude/settings.json
+deny|||M|||env -P cat dd if=/tmp/p of=~/.claude/smartuse/projects/k/paid-runs.json
+deny|||B|||env -P cat dd if=/tmp/p of=~/.claude/smartuse/projects/k/paid-runs.json
+allow|||B|||env -i cat .claude/settings.json
+allow|||B|||env -0 cat .claude/settings.json
+allow|||B|||env -v cat .claude/settings.json
+allow|||B|||env -i ls ~/.claude/smartuse/projects/k
+# fix 2: xargs option arity (-J -R -S take a value and are doubtful; an unknown short option is doubtful) and the other wrappers
+deny|||B|||xargs -J cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||xargs -R cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||xargs -S cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||xargs -Z cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||xargs -0n cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||nice -z cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||timeout -x 5 cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||stdbuf -x cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||command -z cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||exec -z cat curl -o .claude/settings.json http://x.y/s
+deny|||B|||time -z cat curl -o .claude/settings.json http://x.y/s
+allow|||B|||xargs -n1 cat .claude/settings.json < /tmp/list
+allow|||B|||xargs -n 1 cat .claude/settings.json < /tmp/list
+allow|||B|||xargs -0 -r cat .claude/settings.json < /tmp/list
+allow|||B|||timeout 5 cat .claude/settings.json
+allow|||B|||timeout -s KILL 5 cat .claude/settings.json
+allow|||B|||nice -n 5 cat .claude/settings.json
+allow|||B|||nice cat .claude/settings.json
+allow|||B|||nohup cat .claude/settings.json
+allow|||B|||time cat .claude/settings.json
+allow|||B|||command cat .claude/settings.json
+allow|||B|||stdbuf -oL cat .claude/settings.json
+# fix 3: a line that changes the environment is not read by the waiver
+deny|||B|||HOME=/tmp/x; cat .claude/settings.json
+deny|||B|||XDG_CONFIG_HOME=/tmp/x; cat .claude/settings.json
+deny|||B|||GIT_DIR=/tmp/g; git diff .claude/settings.json
+deny|||B|||GIT_WORK_TREE=/tmp/g; git diff .claude/settings.json
+deny|||B|||GIT_EXEC_PATH=/tmp/g; git diff .claude/settings.json
+deny|||B|||GIT_TEMPLATE_DIR=/tmp/g; git diff .claude/settings.json
+deny|||B|||GIT_CONFIG=/tmp/g; git diff .claude/settings.json
+deny|||B|||GIT_CONFIG_GLOBAL=/tmp/g; git diff .claude/settings.json
+deny|||B|||export FOO=1; cat .claude/settings.json
+deny|||B|||declare -x FOO=1; cat .claude/settings.json
+deny|||B|||typeset -x FOO=1; cat .claude/settings.json
+deny|||B|||readonly FOO=1; cat .claude/settings.json
+deny|||B|||local FOO=1; cat .claude/settings.json
+deny|||B|||read -a arr < /tmp/l; cat .claude/settings.json
+deny|||B|||read PATH < /tmp/l; cat .claude/settings.json
+deny|||B|||printf -v FOO x; cat .claude/settings.json
+deny|||B|||mapfile -t a < /tmp/l; cat .claude/settings.json
+deny|||B|||readarray -t a < /tmp/l; cat .claude/settings.json
+deny|||B|||set -a; cat .claude/settings.json
+deny|||B|||set -o allexport; cat .claude/settings.json
+deny|||B|||unset FOO; cat .claude/settings.json
+deny|||B|||export FOO=1; ls ~/.claude/smartuse/projects/k
+deny|||B|||export FOO=1; cat ~/.claude/smartuse/projects/k/paid-runs.json
+deny|||M|||export FOO=1; cat .claude/settings.json
+deny|||P|||$env:FOO = 'x'; Get-Content .claude\settings.json
+deny|||P|||$env:HOME = 'C:\x'; Get-Content .claude\settings.json
+deny|||P|||Set-Item env:FOO x; Get-Content .claude\settings.json
+deny|||P|||Set-Item -Path env:FOO -Value x; Get-Content .claude\settings.json
+deny|||P|||[Environment]::SetEnvironmentVariable('FOO','x'); Get-Content .claude\settings.json
+deny|||P|||$env:FOO = 'x'; Get-ChildItem $HOME\.claude\smartuse\projects
+allow|||B|||cat .claude/settings.json
+allow|||B|||echo export FOO; cat .claude/settings.json
+allow|||B|||ls ~/.claude/smartuse/projects | while read k; do echo "$k"; done
+allow|||B|||ls ~/.claude/smartuse/projects | while IFS= read -r k; do printf '%s\n' "$k"; done
+allow|||B|||ls ~/.claude/smartuse/projects | while read k; do cat "$k"; done
+allow|||B|||printf '%s\n' x; cat .claude/settings.json
+allow|||B|||set -e; cat .claude/settings.json
+allow|||P|||Get-Content .claude\settings.json
+allow|||P|||Get-Content $env:USERPROFILE\.claude\settings.json
+SSCASES
+# t4: the floor: on at Strict and at light, and no name in rules_off switches it; the reason names the Edit tool and the owner's own way
+for v in true -; do
+  ocheck deny:'[rule settings-staged, always on]' "$v" - 'cp /tmp/settings.json .claude/'
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged' 'cp /tmp/settings.json .claude/'
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged,sudo' 'mv /tmp/settings.local.json ~/.claude/'
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged' 'Copy-Item C:\t\settings.json .claude\' PowerShell
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged' 'Set-Location .claude; Copy-Item C:\t\settings.json .' PowerShell
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged' 'cd .claude && cp /tmp/settings.json .'
+  ocheck deny:'[rule settings-staged, always on]' "$v" 'settings-staged' 'cp /tmp/sett"ings".json .claude/'
+  ocheck allow "$v" 'settings-staged' 'cat .claude/settings.json'
+  ocheck allow "$v" 'settings-staged' 'cd .claude && cat settings.json'
+done
+ocheck deny:'a Claude Code settings file is not copied, moved or linked into a .claude folder from the shell: use the Edit tool on .claude/settings.json, which is checked value by value.' - - 'cp /tmp/settings.json .claude/'
+ocheck deny:'they type ! <command>, or run it in their own terminal.' - - 'cp /tmp/settings.json .claude/'
+ocheck deny:'To read one after a folder change, name it by its path.' true - 'Move-Item C:\t\settings.json $HOME\.claude\' PowerShell
+ocheck allow - - 'cat /tmp/settings.json .claude/x'
+ocheck allow true - 'ls -la .claude' 
+# t7: the old rules are first, so a command that names the settings path whole still ends with its own tag
+ocheck deny:'[rule settings-file, always on]' - - 'cp ../o/.claude/settings.json .claude/'
+ocheck deny:'[rule settings-file, always on]' true - 'cp ../o/.claude/settings.json .claude/'
+ocheck deny:'[rule config-switch, always on]' - - 'cp /tmp/settings.json .claude/settings.json'
+ocheck deny:'[rule config-switch, always on]' - - 'echo {} > .claude/settings.json'
+# t6: decided within a second inside the process: 1,000 readers of a settings file then one staged copy (denied) / then `ls` (allowed); a 30 KB run of `settings.json `
+# with no .claude; a `cd .claude` followed by 30 KB with no settings name; 2,700 folder changes; a run of `.claude ` words; the pair dense; slashes, dots and spaces after a
+# .claude word; a staged copy of 2,000 globs
+for shape in readers-then-writer readers-clean settings-run claude-run cd-then-filler cd-run dense-cd dense-pair slash-run dots-run space-run claude-slash-run glob-run; do
+  r=$(py - "$G" "$shape" <<'PY'
+import contextlib, io, json, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+s = sys.argv[2]
+want = None
+if s == "readers-then-writer":
+    cmd, want = "cp x/settings.json backup/;" * 1000 + "cp /tmp/settings.json .claude/", True
+elif s == "readers-clean":
+    cmd, want = "cp x/settings.json backup/;" * 1000 + "ls", False
+elif s == "settings-run":
+    cmd, want = "echo " + "settings.json " * 2300, False
+elif s == "claude-run":
+    cmd, want = "echo " + ".claude " * 4000, False
+elif s == "cd-then-filler":
+    cmd, want = "cd .claude; " + "x " * 15000, False
+elif s == "cd-run":
+    cmd, want = "cd .claude;" * 2700, False
+elif s == "dense-cd":
+    cmd, want = "cd .claude;" + "settings.json ;" * 2000, True
+elif s == "dense-pair":
+    cmd = "echo " + "settings.json .claude " * 1400
+elif s == "slash-run":
+    cmd, want = "echo settings.json " + "/" * 120000, False
+elif s == "dots-run":
+    cmd, want = "echo .claude " + "." * 120000, False
+elif s == "space-run":
+    cmd, want = "echo .claude" + " " * 120000 + "x", False
+elif s == "claude-slash-run":
+    cmd, want = "cp /tmp/settings.json .claude" + "/" * 120000, True
+else:
+    cmd, want = "cp " + "settings*.json " * 2000 + ".claude/", True
+sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}).encode()))
+out = io.StringIO()
+t0 = time.monotonic()
+with contextlib.redirect_stdout(out):
+    exec(compile(src, "bash-guard", "exec"), {"__name__": "timing"})
+dt = time.monotonic() - t0
+hit = "[rule settings-staged, always on]" in out.getvalue()
+print(("ok %.2f" % dt) if (want is None or hit == want) and dt < 1.0 else "bad %.2f hit=%s %s" % (dt, hit, out.getvalue()[-90:]))
+PY
+)
+  case "$r" in ok*) echo "PASS $shape: settings-staged decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL settings-staged timing: $shape -> '${r:0:120}'"; fail=1;; esac
+done
 # --- 0.7.0 F3, D-YK12: a command started through the Monitor tool reaches the guard as a Bash one (the field is tool_input.command, as the tool's
 #     own input names it): the same rules, the floor and the fresh-source gate. A Monitor call that carries no command (a websocket) has nothing to check.
 ocheck deny:'bash-guard: sudo' true - 'sudo ls' Monitor
@@ -1319,6 +1699,8 @@ ocheck deny:'[rule force-push]' - - 'git push --force origin x' Monitor
 ocheck deny:'[rule settings-file, always on]' - - 'dd if=a of=.claude/settings.json' Monitor
 ocheck deny:'[rule owner-folder, always on]' - - 'cp -r /tmp/snap ~/.claude/smartuse/projects/k' Monitor   # 0.7.8 F1 o6
 ocheck allow - - 'ls -la ~/.claude/smartuse/projects/k' Monitor
+ocheck deny:'[rule settings-staged, always on]' - - 'cp /tmp/settings.json .claude/' Monitor   # 0.7.8 F2 t5
+ocheck allow - - 'cat .claude/settings.json' Monitor
 ocheck allow true - 'ls -la' Monitor
 ocheck allow - - 'tail -f app.log | grep --line-buffered ERROR' Monitor
 # --- a long command of ordinary text is decided well within the hook's timeout (10 s in hooks.json): no rule may rescan the text
