@@ -2066,10 +2066,13 @@ def _of_hits(vals, first, stop=False, redirs=(), depth=0):
     return out
 
 
-def _of_lex(t):
+def _of_lex(t, seps=None, raws=None):
     """([[word, …], …], [redirect target, …]) of a shell text, split as _shell_tokens splits it (a redirect's target leaves no word there),
-    or None when it does not split cleanly."""
+    or None when it does not split cleanly. 0.7.8 R2: a `seps` list collects the separator after each segment (the last is ""), a `raws` list
+    the segments' words as typed (quotes and escapes still in)."""
     segs, redirs, pos = [[]], [], 0
+    if raws is not None:
+        raws.append([])
     while pos < len(t):
         m = FLEX.match(t, pos)
         if not m:
@@ -2077,8 +2080,14 @@ def _of_lex(t):
         pos = m.end()
         if m.group("word"):
             segs[-1].append(_unq(m.group("word")))
+            if raws is not None:
+                raws[-1].append(m.group("word"))
         elif m.group("sep"):
             segs.append([])
+            if seps is not None:
+                seps.append(m.group("sep"))
+            if raws is not None:
+                raws.append([])
         elif m.group("redir"):
             rest = m.group(0)[len(m.group("redir")):].strip()
             if rest:
@@ -2104,8 +2113,8 @@ def of_words_hit(text, ps, depth=0):
 # gone, a variable, glob or brace as "anything", an 8.3 short name by its prefix; fail closed) and have no gap bound: a segment is a hit when it holds a word
 # whose last part could be settings.json / settings.local.json and a word whose last part could be .claude (a folder name), and the settings words are then
 # judged one by one by the waiver. Also a hit: after a `cd`, `pushd`, `Set-Location`, `sl` or `Push-Location` into a .claude folder, every later settings name (or
-# a redirect to one) of the command. A part that names nothing of its own (a variable, `*`, `*.json`, `*.*`) is not a settings name: a folder copy that carries
-# one without naming it is the stated limit (SECURITY.md), as for a bare .claude folder. Linear: one pass over the words, one over the parts of a word.
+# a redirect to one) of the command. A part that names nothing of its own (a variable alone, `*`, `*.*`) is not a settings name; `*.json` and `$X.json` are one (they name a json file): a folder copy
+# that carries one without naming it is the stated limit (SECURITY.md), as for a bare .claude folder. Linear: one pass over the words, one over the parts of a word.
 SS_CD = CD_NAMES | frozenset(("push-location",))
 _SS_QUICK = re.compile(r"ettin|[*?\[{$%`~\x01]", re.I)   # a word that holds none of these cannot be (or could not become) a settings name
 _PS_BRACE_VAR = re.compile(r"\$;[^;\n]{1,80};")   # ps_text reads the braces of ${NAME} as ;  ($;NAME;): the variable, one word with what is around it
@@ -2174,17 +2183,73 @@ def _ss_joined_hit(joined):
     return False
 
 
-def _ss_hits(vals, first, stop=False, redirs=(), depth=0):
-    """[(segment, word, after_cd)] of the settings words of settings-staged that the waiver must judge: in a segment that also holds a word ending at a
+SS_RENAME = frozenset(("rename-item", "rni", "ren", "rename"))   # 0.7.8 R2: the new name is a bare name, in the folder of the old one
+
+
+def _ss_in_claude(w):
+    """0.7.8 R2: does the folder word w have a .claude part anywhere (a folder inside .claude is in .claude), on either of its two readings?"""
+    if not _OF_QUICK.search(w):
+        return False
+    parts = _of_parts(w)
+    for ps_ in (parts, _of_collapse(parts)) if any(p in (".", "..") for p in parts) else (parts,):
+        for p in ps_:
+            inf = _of_info(p)
+            if not _of_weak(inf) and _of_could(inf, ".claude"):
+                return True
+    return False
+
+
+def _ss_abs(w):
+    """0.7.8 R2: is the folder word w an absolute path (a slash, a backslash, ~, a drive)? Anything else (a variable, a relative path) leaves the folder unknown."""
+    return w[:1] in ("/", "\\", "~") or bool(re.match(r"[A-Za-z]:", w))
+
+
+def _ss_child(w):
+    """0.7.8 R2: is the word w a path whose parent folder is a .claude folder (.claude/x.json), on either of its two readings?"""
+    if not _OF_QUICK.search(w):
+        return False
+    parts = _of_parts(w)
+    for ps_ in (parts, _of_collapse(parts)) if any(p in (".", "..") for p in parts) else (parts,):
+        if len(ps_) >= 2 and _of_last("/".join(ps_[:-1]), ".claude"):
+            return True
+    return False
+
+
+def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
+    """[(segment, word, after_cd)] of the settings words of settings-staged that the waiver must judge: in a command line that also holds a word ending at a
     .claude folder (after_cd False: a copy source is judged by where it lands), and after a folder change into a .claude folder (after_cd True: a copy
     source is no reader). The string a shell is given (-c, eval, cmd /c) is read the same way (the word after the command is the hit). A redirect target
-    that names a settings file after such a folder change is (-1, k, True): never free. `stop`: return at the first."""
+    that names a settings file after such a folder change is (-1, k, True): never free. `stop`: return at the first.
+    0.7.8 R2: a command line is the segments joined by a pipe (`ends` says what ends each segment: | and |& join, ; & && || and a newline do not): a
+    settings word and a .claude word on the two sides of a pipe are a pair. In a line with a renamer (rename-item, rni, ren, rename) a word whose parent
+    folder is .claude counts as the .claude word (the new name is bare: `Rename-Item .claude/x.json settings.json`); `raws` (the words as typed) is read too, so a
+    backslash that bash would have eaten still counts. A folder change into a path with a .claude part anywhere puts the state at 1, and it stays there until a
+    change into an absolute path with none (a `cd x/..`, `cd .`, `pushd .` keep it; `cd -`, popd and Pop-Location name no folder)."""
     out, state, top = [], 0, 0
+    n = len(vals)
+    gid, g = [], 0
+    for si in range(n):
+        if si and not (ends is not None and si - 1 < len(ends) and ends[si - 1] in ("|", "|&")):
+            g += 1
+        gid.append(g)
+    sns = [[k for k, w in enumerate(v) if _ss_name(w)] for v in vals]
+    pair = {gid[si]: [False, False, False] for si in range(n) if sns[si]}   # per command line: [a .claude word, a renamer, a child of .claude]
+    for si, v in enumerate(vals):
+        c = pair.get(gid[si])
+        if c is None:
+            continue
+        if not c[0] and any(_ss_cdword(w) for w in v):
+            c[0] = True
+        if any(base_name(w).lower() in SS_RENAME for w in v):
+            c[1] = True
+        if not c[2] and (any(_ss_child(w) for w in v) or (raws is not None and si < len(raws) and any(_ss_child(_unq(r.replace("\\", "/"))) for r in raws[si]))):
+            c[2] = True
     for si, v in enumerate(vals):
         i = first[si]
-        sn = [k for k, w in enumerate(v) if _ss_name(w)]
+        sn = sns[si]
         if sn:
-            if any(_ss_cdword(w) for w in v):
+            c = pair[gid[si]]
+            if c[0] or (c[1] and c[2]):
                 out.extend((si, k, False) for k in sn)
             if state:
                 out.extend((si, k, True) for k in sn)
@@ -2195,7 +2260,10 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0):
             if name in SS_CD:
                 tgt = next((w for w in v[i + 1:] if not w.startswith("-")), None)
                 if tgt is not None:
-                    state = 1 if _of_cwd_state(tgt) == 1 else 0
+                    if _ss_in_claude(tgt):
+                        state = 1
+                    elif state and _ss_abs(tgt):
+                        state = 0
                     top = top or state
             if depth < 2:
                 try:
@@ -2216,7 +2284,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0):
 
 
 def ss_words_hit(text, ps, depth=0):
-    """settings-staged's second reading of the text main() runs RULES on (the PowerShell text for the PowerShell tool): True when any segment holds a
+    """settings-staged's second reading of the text main() runs RULES on (the PowerShell text for the PowerShell tool): True when any command line holds a
     settings word beside a word ending at a .claude folder, or a settings word (or a redirect to one) follows a folder change into one. A text that does
     not split cleanly is read crudely, word by word."""
     q = text.replace('"', "").replace("'", "").replace("\\", "")   # quotes and escapes split a name inside a word (.cl"aude"); the names themselves come back once they are gone
@@ -2224,12 +2292,15 @@ def ss_words_hit(text, ps, depth=0):
         return False
     t = _PS_BRACE_VAR.sub("\x01", text.replace("\\", "/")) if ps else text.replace("\\\n", "")
     t = _OF_SUBST.sub("\x01", _OF_SUBST.sub("\x01", t))
-    lex = _of_lex(t)
+    seps, raws = [], []
+    lex = _of_lex(t, seps, raws)
     if lex is None:
-        segs, redirs = [[w.replace("'", "").replace('"', "") for w in s.split()] for s in re.split(r"[;&|\n()]+", t)], []
+        bits = re.split(r"([;&|\n()]+)", t)
+        segs, redirs, seps, raws = [[w.replace("'", "").replace('"', "") for w in s.split()] for s in bits[0::2]], [], bits[1::2], None
     else:
         segs, redirs = lex
-    return bool(_ss_hits(segs, [command_start(v) for v in segs], True, redirs, depth))
+    seps = list(seps) + [""]
+    return bool(_ss_hits(segs, [command_start(v) for v in segs], True, redirs, depth, seps, raws))
 
 
 def _copy_lands(dest, src, pat, fold=False, ss=False):
@@ -2325,7 +2396,7 @@ def _folder_free_arg(v, i, wi, pat):
                     return False
             else:
                 pos.append(k)
-        return len(pos) >= 2 and wi in pos[:-1] and not _copy_lands(v[pos[-1]], w, pat, True)
+        return len(pos) >= 2 and wi in pos[:-1] and not _copy_lands(v[pos[-1]], w, pat, True) and not _may_vanish(v[pos[-1]]) and not _has_comment(v, i)
     if cmd == "robocopy":
         pos = []
         for k in range(i + 1, len(v)):
@@ -2335,8 +2406,28 @@ def _folder_free_arg(v, i, wi, pat):
                     return False
             else:
                 pos.append(k)
-        return len(pos) >= 2 and wi == pos[0]   # the destination is judged as a word of its own: a state folder as a last word is never free
+        return len(pos) >= 2 and wi == pos[0] and not _may_vanish(v[pos[1]]) and not _has_comment(v, i)   # the destination is judged as a word of its own: a state folder as a last word is never free
     return False
+
+
+FIND_WRITES = ("-exec", "-ok", "-delete", "-fprint", "-fls")   # 0.7.8 R2: find's actions that run a program or write a file (-execdir, -okdir, -fprint0, -fprintf too); any other find only lists
+
+
+def _may_vanish(w):
+    """0.7.8 R2: can the shell make this word disappear (a variable, a brace, a glob that matches nothing, a PowerShell splat)? Then the word before it may be the last."""
+    return w[:1] == "@" or re.search(r"[${*?\[]", w) is not None
+
+
+_HC = [None, -1, False]   # the last answer of _has_comment: the word list (kept, so its id is never reused), the command index, the answer
+
+
+def _has_comment(v, i):
+    """0.7.8 R2: does any word after the command word start with # (typed bare or quoted: a quoted one is read the same way, fail closed)? The words after
+    a comment are not arguments, so the last word of the line is no destination. Remembered for the last segment asked about: a segment of thousands of
+    words asks once per settings word, and the answer is the same."""
+    if _HC[0] is not v or _HC[1] != i:
+        _HC[:] = [v, i, any(a[:1] == "#" for a in v[i + 1:])]
+    return _HC[2]
 
 
 def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
@@ -2365,7 +2456,7 @@ def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
         if (fold or ss) and cmd in ("copy-item", "cpi", "copy"):
             r = _ps_copy(v, i)
             if r is not None:
-                return w == r[0] and not _copy_lands(r[1], r[0], pat, fold, ss)
+                return w == r[0] and not _copy_lands(r[1], r[0], pat, fold, ss) and not _may_vanish(r[1]) and not _has_comment(v, i)
         flags = COPY_FLAGS_FOLD if fold else COPY_FLAGS
         pos, ended = [], False
         for j in range(i + 1, len(v)):
@@ -2377,7 +2468,9 @@ def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
                     return False
             else:
                 pos.append(j)
-        return len(pos) >= 2 and wi in pos and wi != pos[-1] and not (pat is not None and _copy_lands(v[pos[-1]], w, pat, fold, ss))
+        # 0.7.8 R2: the last word is the destination only when it cannot vanish and no comment follows
+        return (len(pos) >= 2 and wi in pos and wi != pos[-1] and not (pat is not None and _copy_lands(v[pos[-1]], w, pat, fold, ss))
+                and not _may_vanish(v[pos[-1]]) and not _has_comment(v, i))
     if PYFAM.fullmatch(cmd):
         return _json_tool_file(v[i + 1:]) == wi - (i + 1)
     if cmd in READERS:
@@ -2385,6 +2478,8 @@ def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
             return False   # rg runs the program --pre names on each file
         letters, longs = READER_VALUE_OPTS.get(cmd, ("", ()))
         return wi not in _option_values(v, i + 1, letters, "".join(c for c in FLAG_LETTERS if c not in letters), longs)
+    if ss and cmd == "find":   # 0.7.8 R2, settings-staged only: a find with no action that runs a program or writes a file only lists (`find ~/.claude -name settings.json`)
+        return not any(a.lower().startswith(FIND_WRITES) for a in v[i + 1:])
     return bool(fold) and _folder_free_arg(v, i, wi, pat)
 
 
@@ -2399,6 +2494,9 @@ def _folder_delete_arg(v, i, wi):
     return wi > i and (v[i].lower() in FOLDER_DELETERS or v[i] in ("/bin/rm", "/usr/bin/rm", "/bin/rmdir", "/usr/bin/rmdir")) and not v[wi].startswith("-")
 
 
+BSL = "\\"
+
+
 def _text_opener(line):
     """Does the opener line of a data heredoc only carry text: one command, `cat` or a text-only command (_text_words), not behind sudo?"""
     toks = _shell_tokens(line)
@@ -2407,6 +2505,8 @@ def _text_opener(line):
     v = [x[1] for x in toks]
     i = command_start(v)
     if i >= len(v) or any(base_name(w).lower() in ("sudo", "doas") for w in v[:i]):
+        return False
+    if "/" in v[i] or BSL in v[i]:   # 0.7.8 R2: a command word that names a path is not the program its last part is called
         return False
     return base_name(v[i]).lower() == "cat" or _text_words(v, i) is not None
 
@@ -2427,7 +2527,7 @@ _LAST_ARG = re.compile(r"\$(?:_(?![A-Za-z0-9_])|\{_\}|PSItem(?![\w])|input(?![\w
 ENV_CHANGERS = frozenset(("export", "declare", "typeset", "local", "readonly", "mapfile", "readarray", "unset"))
 _RUN_VAR_NAME = re.compile(_RUN_VARS)
 _ENV_PS = re.compile(r"\$\{?env:[^=\s}]*\}?[ \t]*[-+*/.%]?=(?!=)|(?<![\w$-])(?:set-item|si|new-item|ni|remove-item|ri|clear-item|cli|rename-item|rni|set-content|sc|add-content|ac)(?![\w-])[^;&|\n]{0,200}?(?<![\w$])env:|setenvironmentvariable", re.I)
-DEF_WORDS = frozenset(("function", "filter", "alias", "set-alias", "new-alias", "sal", "nal", "hash", "trap", "source", ".", "eval", "import-module", "ipmo", "iex", "invoke-expression"))   # words that define or load what a later segment runs
+DEF_WORDS = frozenset(("function", "filter", "alias", "set-alias", "new-alias", "sal", "nal", "hash", "trap", "source", ".", "eval", "import-module", "ipmo", "iex", "invoke-expression", "import-alias", "ipal", "enable"))   # words that define or load what a later segment runs (0.7.8 R2: import-alias, ipal; bash `enable -f` loads a builtin)
 
 
 def _env_command(cw, a):
@@ -2515,10 +2615,11 @@ def _settings_waived(text, ps, pre, name="settings-file"):
             return False
         extra = _of_hits(vals, first, False, lex[1])
     elif ss:   # settings-staged, word by word: the settings words beside a .claude word and after a folder change into one (a redirect target is never free)
-        lex = _of_lex(t)
+        raws = []
+        lex = _of_lex(t, None, raws)
         if lex is None or lex[0] != vals:
             return False
-        extra = _ss_hits(vals, first, False, lex[1])
+        extra = _ss_hits(vals, first, False, lex[1], 0, ends, raws)
     flat = [(w[1], w[2], si, wi) for si, seg in enumerate(segs) for wi, w in enumerate(seg)]
     ptr = [0]
     def token_at(pos):   # (segment, word) of the word that holds position pos, or None; positions come in ascending order
@@ -2530,7 +2631,7 @@ def _settings_waived(text, ps, pre, name="settings-file"):
     memo, fed = {}, set()
     def piped_ok(k):   # what the command of segment k prints goes on to segment k+1 ...: the index of the segment whose output goes on, or None
         v, i = vals[k], first[k]
-        if i < len(v) and base_name(v[i]).lower() in SETTINGS_PIPE_OK:
+        if i < len(v) and base_name(v[i]).lower() in SETTINGS_PIPE_OK and "/" not in v[i] and "\\" not in v[i]:   # 0.7.8 R2: a filter called by a path is not the filter
             return k
         if not fold or i >= len(v):
             return None
@@ -2563,16 +2664,16 @@ def _settings_waived(text, ps, pre, name="settings-file"):
         if si not in memo:
             memo[si] = _text_words(v, i)
         tw = memo[si]
-        vv = v
-        if ss:   # a word that starts with # begins a comment: a word of it is never free, and the words after it are no argument of the command (`cp x .claude/ # y` has two arguments). A quoted '#' reads the same way, fail closed
+        pathcmd = "/" in v[i] or "\\" in v[i]   # 0.7.8 R2: a command word that names a path (/tmp/cat, ./ls, C:/t/gc.exe) is not the program its last part is called: no reader, no text-only command
+        if pathcmd:
+            tw = None
+        if ss:   # a word that starts with # begins a comment: a word of it is never free (a copy that has a comment word anywhere is no reader: _has_comment). A quoted '#' reads the same way, fail closed
             if ("h", si) not in memo:
                 memo[("h", si)] = next((k for k in range(i + 1, len(v)) if v[k][:1] == "#"), None)
             h = memo[("h", si)]
-            if h is not None:
-                if wi >= h:
-                    return False
-                vv = v[:h]
-        rd = False if (nol and base_name(v[i]).lower() in COPIERS) else _settings_reader_arg(vv, i, wi, lpat, fold, ss)
+            if h is not None and wi >= h:
+                return False
+        rd = False if ((nol and base_name(v[i]).lower() in COPIERS) or pathcmd) else _settings_reader_arg(v, i, wi, lpat, fold, ss)
         if not (tw is True or (tw is not None and wi in tw)) and not rd \
                 and not (fold and _folder_delete_arg(v, i, wi)):
             return False
