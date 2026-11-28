@@ -90,11 +90,13 @@ chk allow "$(swj Write "$SL" '{ this is not json }')" "F5b Write: an unparsable 
 chk deny  "$(swj Write "$SP" '{ this is not json }')" "F5b Write: an unparsable result over a file that holds the switches (they would be lost)"
 chk allow "$(swj Edit "$SL" '"nothing-like-this"' '"model":"x"')" "F5b Edit: old_string not found, nothing named, in a settings file that holds none of the three"
 chk deny  "$(swj Edit "$SP" '"nothing-like-this"' '"model":"x"')" "F5b Edit: old_string not found in a settings file that holds the switches (the result cannot be shown to keep them)"
-# Claude Code's Edit may still match an old_string after folding typographic quotes to ASCII: the guard folds too, so the comparison runs
+# Claude Code's Edit may still match an old_string after folding typographic quotes to ASCII. Before 0.7.8 R3 the guard did not fold: an old_string it
+# could not find verbatim left the result unknown, and these cases were decided by the switches the file holds and by the names the call's strings carry.
+# Since R3 it folds too (see the "R3 fix" block below): a fold that matches once is spliced in and the result compared.
 chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$SP\",\"old_string\":\"\\u201cstrict\\u201d:true\",\"new_string\":\"\\u201cstrict\\u201d:false\"}}" "F5b Edit: typographic quotes in old_string and new_string flip Strict (folded, compared)"
 chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$SP\",\"old_string\":\"\\u201crules_off\\u201d:\\u201cforce-push\\u201d\",\"new_string\":\"\\u201crules_off\\u201d:\\u201c\\u201d\"}}" "F5b Edit: typographic quotes, the Rules off value emptied"
 chk deny  "{\"tool_name\":\"MultiEdit\",\"tool_input\":{\"file_path\":\"$SP\",\"edits\":[{\"old_string\":\"\\u201cother@m\\u201d:true\",\"new_string\":\"\\u201cother@m\\u201d:false\"},{\"old_string\":\"\\u201cstrict\\u201d:true\",\"new_string\":\"\\u201cstrict\\u201d:false\"}]}}" "F5b MultiEdit: typographic quotes, the second edit flips Strict"
-chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$SP\",\"old_string\":\"\\u201cother@m\\u201d:true\",\"new_string\":\"\\u201cother@m\\u201d:false\"}}" "F5b Edit: a match only after folding typographic quotes, on a file that holds the switches, leaving them as they are (no result is predicted: the accepted cost)"
+chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$SP\",\"old_string\":\"\\u201cother@m\\u201d:true\",\"new_string\":\"\\u201cother@m\\u201d:false\"}}" "F5b Edit: a match only after folding typographic quotes, on a file that holds the switches, leaving them as they are (R3: the result is computed with the typographic quotes kept in new_string, so it does not parse and the switches would be lost: still denied, the accepted cost)"
 mkdir -p "$T5/p2/.claude"; printf '%s' '{"model":"x"}' > "$T5/p2/.claude/settings.json"; P2=$(wp "$T5/p2/.claude/settings.json")
 chk allow "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P2\",\"old_string\":\"\\u201cmodel\\u201d:\\u201cx\\u201d\",\"new_string\":\"\\u201cmodel\\u201d:\\u201cy\\u201d\"}}" "F5b Edit: a folded-only match on a settings file that holds no switches, the strings name none"
 chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P2\",\"old_string\":\"\\u201cmodel\\u201d:\\u201cx\\u201d\",\"new_string\":\"\\u201cdisableAllHooks\\u201d:true\"}}" "F5b Edit: a folded-only match on a file that holds none, but new_string names a switch"
@@ -219,6 +221,83 @@ chke "CLAUDE_CONFIG_DIR=$CD2" deny  "$(swj Edit "$CP2" '"FOO":"1"' '"FOO":"1","B
 chke "CLAUDE_CONFIG_DIR=$CD2" deny  "$(swj Write "$CP2" '{"model":"x","env":{"FOO":"1","path":"/x"}}')" "F3 v7 Write: adds path (lower case) there"
 chke "CLAUDE_CONFIG_DIR=$CD2" allow "$(swj Edit "$CP2" '"FOO":"1"' '"FOO":"2","MAX_THINKING_TOKENS":"8000"')" "F3 v7 Edit: adds MAX_THINKING_TOKENS there"
 chke "SMARTUSE_NO_SUCH=1" allow "$(swj Write "$CP2" '{"env":{"BASH_ENV":"/x.sh"}}')" "F3 v7 Write: the same file with CLAUDE_CONFIG_DIR not set is just another settings.json"
+# --- 0.7.8 R3 fix. (1) Claude Code wraps every shell-form hook command with CLAUDE_CODE_SHELL_PREFIX (env-vars.md: "Command prefix that wraps shell
+#     commands Claude Code spawns: Bash tool calls, hook commands, ..."), so a value such as `true` would turn every guard off; the other names are
+#     the ones the docs tie to whether hooks run (CLAUDE_CODE_SAFE_MODE: "hooks ... do not load") or where plugins load from (the plugin root, the
+#     plugin dirs, the seed dirs) or to the launcher that starts Claude Code's own processes (CLAUDE_CODE_PROCESS_WRAPPER). (3) The loader is named by
+#     prefix (LD_*, DYLD_*), plus GCONV_PATH by name. PYTHON* is not listed: PYTHONPATH stays a pin, the launcher's own fallback is the next release's work.
+STARTN2="CLAUDE_CODE_SHELL_PREFIX CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_PLUGIN_CACHE_DIR CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_SEED_DIR CLAUDE_CODE_PROCESS_WRAPPER GCONV_PATH LD_AUDIT LD_DEBUG LD_BIND_NOW DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX LD_FOO ld_audit Dyld_Print_Libraries claude_code_shell_prefix Gconv_Path"
+for N in $STARTN2; do
+  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"true\"}}")" "R3 fix 1/3 Write: adds env.$N to a file that holds none"
+  chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"true\"}")" "R3 fix 1/3 Edit: adds env.$N"
+  chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"true\"},\"model\"" '"x"' '"y"')" "R3 fix 1/3 MultiEdit: adds env.$N in the first of two edits"
+done
+mkdir -p "$T5/p6/.claude"; E6=""; for N in $STARTN2; do E6="$E6\"$N\":\"a\","; done
+printf '%s' "{\"model\":\"x\",\"env\":{${E6}\"FOO\":\"1\"}}" > "$T5/p6/.claude/settings.json"; P6=$(wp "$T5/p6/.claude/settings.json")
+for N in $STARTN2; do
+  chk deny  "$(swj Edit "$P6" "\"$N\":\"a\"" "\"$N\":\"b\"")" "R3 fix 1/3 Edit: changes the value of env.$N"
+  chk deny  "$(swj Edit "$P6" "\"$N\":\"a\"," '')" "R3 fix 1/3 Edit: removes env.$N"
+done
+chk allow "$(swj Edit "$P6" '"FOO":"1"' '"FOO":"2"')" "R3 fix 1/3 Edit: another env entry changed in a file that holds them all (they stay)"
+chk deny  "$(swj Write "$P2" '{ "CLAUDE_CODE_SHELL_PREFIX" : "true", }')" "R3 fix 1 Write: an unparsable result that names CLAUDE_CODE_SHELL_PREFIX as a key"
+for N in OLD_PATH BUILD_DIR PLD_X LD LDX GOLD_HOME DYLD CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX_X GCONV_PATH_X MY_LD_PRELOAD PYTHONHOME; do
+  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "R3 fix 3 Write: env.$N is not a loader or hook-start name (the prefix is on the start of the name)"
+done
+# (2) a key renamed across the edit boundary. Claude Code's Edit matches an old_string after folding typographic quotes (and across a file's line
+#     ends), so the guard tries the same readings: a reading that matches once is spliced in and the result is compared; none -> the result is unknown.
+mkdir -p "$T5/r1/.claude" "$T5/r2/.claude" "$T5/r3/.claude" "$T5/r4/.claude" "$T5/r5/.claude" "$T5/r6/.claude" "$T5/r7/.claude"
+printf '%s' '{"model":"x","env":{"FOO":"/tmp/noop.sh"}}' > "$T5/r1/.claude/settings.json"; R1=$(wp "$T5/r1/.claude/settings.json")
+printf '%s' '{"model":"x","env":{"XBASH_ENV":"/tmp/x.sh"}}' > "$T5/r2/.claude/settings.json"; R2=$(wp "$T5/r2/.claude/settings.json")
+printf '%s' '{"model":"x","disableAllHooksX":true}' > "$T5/r3/.claude/settings.json"; R3=$(wp "$T5/r3/.claude/settings.json")
+printf '%s' '{"model":"x","env":{"XCLAUDE_PLUGIN_OPTION_STRICT":"false"}}' > "$T5/r4/.claude/settings.json"; R4=$(wp "$T5/r4/.claude/settings.json")
+printf '{\r\n  "model": "x",\r\n  "env": {\r\n    "XPATH": "/evil"\r\n  }\r\n}\r\n' > "$T5/r5/.claude/settings.json"; R5=$(wp "$T5/r5/.claude/settings.json")
+printf '%s' '{"model":"x","env":{"CLAUDE_CODE_GIT_BASH_PATH":"C:\\Program Files\\Git\\bin\\bash.exe"},"note":"it'"'"'s"}' > "$T5/r6/.claude/settings.json"; R6=$(wp "$T5/r6/.claude/settings.json")
+printf '%s' '{"model":"x","env":{"XPATH":"/e"}}' > "$T5/r7/.claude/settings.json"; R7=$(wp "$T5/r7/.claude/settings.json")
+Q=$(printf '\342\200\234'); QQ=$(printf '\342\200\235'); AP=$(printf '\342\200\231')   # the typographic quotes as bytes (the shell source stays plain)
+chk deny  "$(swj Edit "$R1" "${Q}FOO${QQ}" '"PATH"')" "R3 fix 2 Edit: a key renamed to PATH, old_string in typographic quotes (matches after folding, the result is compared)"
+chk deny  "$(swj Edit "$R1" '"FOO"' '"PATH"')" "R3 fix 2 Edit: the same with old_string verbatim"
+chk deny  "$(swj Edit "$R1" "${Q}FOO${QQ}" "${Q}HOME${QQ}")" "R3 fix 2 Edit: renamed to HOME with typographic quotes in new_string too (the result keeps them and names HOME as a key)"
+chk deny  "$(swj Edit "$R2" "${Q}X" '"')" "R3 fix 2 Edit: ${Q}X -> \" over XBASH_ENV forms BASH_ENV"
+chk deny  "$(swj Edit "$R3" "X${QQ}" '"')" "R3 fix 2 Edit: X${QQ} -> \" over disableAllHooksX forms disableAllHooks"
+chk deny  "$(swj Edit "$R4" "${Q}X" '"')" "R3 fix 2 Edit: ${Q}X -> \" over XCLAUDE_PLUGIN_OPTION_STRICT forms the option"
+chk deny  "$(swj Edit "$R5" $'{\n    "X' $'{\n    "')" "R3 fix 2 Edit: a CRLF file, LF old_string across a line end, XPATH -> PATH"
+chk deny  "$(swj MultiEdit "$R1" '"model":"x"' '"model":"y"' "${Q}FOO${QQ}" '"PATH"')" "R3 fix 2 MultiEdit: the second edit renames the key through typographic quotes"
+chk allow "$(swj Edit "$R1" "${Q}/tmp/noop.sh${QQ}" '"/tmp/other.sh"')" "R3 fix 2 Edit: a value changed through typographic quotes in old_string (computed: no name formed)"
+chk allow "$(swj Edit "$R5" $'"model": "x",\n  "env"' $'"model": "y",\n  "env"')" "R3 fix 2 Edit: a CRLF file, LF old_string across a line end, a value changed"
+chk allow "$(swj Edit "$R1" "${Q}model${QQ}:${Q}x${QQ}" '"model":"y"')" "R3 fix 2 Edit: typographic quotes in old_string only, a plain value changed"
+# the over-deny check: a file that holds CLAUDE_CODE_GIT_BASH_PATH (Windows users put it in env) and an edit written with typographic quotes elsewhere
+chk allow "$(swj Edit "$R6" "${Q}model${QQ}:${Q}x${QQ}" '"model":"y"')" "R3 fix 4 Edit: a file that holds CLAUDE_CODE_GIT_BASH_PATH, typographic quotes in old_string, computed and allowed"
+chk allow "$(swj Edit "$R6" "it${AP}s" 'it is')" "R3 fix 4 Edit: the same file, a typographic apostrophe in old_string (folded, once)"
+chk allow "$(swj Edit "$R6" "it${AP}s" "it${AP}s fine")" "R3 fix 4 Edit: the same, the apostrophe kept in new_string inside a string value (the result still parses)"
+chk deny  "$(swj Edit "$R6" "${Q}CLAUDE_CODE_GIT_BASH_PATH${QQ}" '"X"')" "R3 fix 4 Edit: but the listed name's own key renamed through typographic quotes is still a change (compared)"
+# a result that stays unknown, in a file that holds no switch: denied when a listed or switch name sits anywhere in the file (it may be formed across the edit)
+chk deny  "$(swj Edit "$R7" "${Q}nothing-like-this${QQ}" '"y"')" "R3 fix 2 Edit: no reading matches, the file holds XPATH (a name may be formed across the edit)"
+chk deny  "$(swj Edit "$R2" '"nothing-like-this"' '"y"')" "R3 fix 2 Edit: no reading matches, the file holds XBASH_ENV"
+chk deny  "$(swj Edit "$R3" '"nothing-like-this"' '"y"')" "R3 fix 2 Edit: no reading matches, the file holds disableAllHooksX"
+chk allow "$(swj Edit "$R1" "${Q}nothing-like-this${QQ}" '"y"')" "R3 fix 2 Edit: no reading matches, the file holds only the env block's own key and FOO (no name to form)"
+chk allow "$(swj Edit "$P2" "${Q}nothing-like-this${QQ}" '"y"')" "R3 fix 2 Edit: no reading matches, a file with no name at all"
+# decided within a second: an unknown result over a file just under 1 MB, and a replace_all through typographic quotes over 1 MB of quotes
+r=$(py - "$H/file-guard.py" "$(wp "$T5/tm/.claude/settings.json")" <<'PY'
+import contextlib, io, json, os, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
+def judge(body, old, new, every):
+    open(sys.argv[2], "w", encoding="utf-8", newline="").write(body)
+    ti = {"file_path": sys.argv[2], "old_string": old, "new_string": new}
+    if every: ti["replace_all"] = True
+    sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "Edit", "tool_input": ti}).encode()))
+    out = io.StringIO(); t0 = time.monotonic()
+    with contextlib.redirect_stdout(out):
+        exec(compile(src, "file-guard", "exec"), {"__name__": "timing"})
+    return time.monotonic() - t0, bool(out.getvalue().strip())
+body = '{"model":"x","pad":"' + "q" * 1040000 + '"}'
+a = judge(body, "\u201cnothing\u201d", '"y"', False)                                    # unknown: the whole file is scanned for names
+b = judge('{"pad":"' + "a" * 1000000 + '","model":"x"}', "\u201cmodel\u201d", '"model"', True)   # a folded match over 1 MB
+c = judge('{"pad":"' + "\\\"" * 500000 + '"}', "\u201c", '"', True)                           # 500,000 folded matches, replace_all
+print("ok %.2f %.2f %.2f" % (a[0], b[0], c[0]) if max(a[0], b[0], c[0]) < 1.0 and not a[1] and not b[1] and not c[1] else "bad %r %r %r" % (a, b, c))
+PY
+)
+case "$r" in ok*) echo "PASS allow R3 fix 2: unknown, folded and 500,000-match replace_all edits over ~1 MB are judged in ${r#ok } s each (limit 1 s)";; *) echo "FAIL R3 fix 2 timing -> '${r:0:160}'"; fail=1;; esac
 # CLAUDE_CONFIG_DIR on a case-insensitive file system (Windows, macOS): the same folder in another case is the same folder. On Linux it is not.
 CDU=$(py -c "import sys; print(sys.argv[1].upper())" "$CD"); CPU=$(py -c "import sys; print(sys.argv[1].upper())" "$CP")
 case "$OSTYPE" in
