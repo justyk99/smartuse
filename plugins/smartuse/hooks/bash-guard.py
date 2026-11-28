@@ -1086,11 +1086,82 @@ def subst_bodies(text, quoted=True, many=False):
     return out
 
 
-def command_start(seg, points=None):
+ENV_VALUED_LONG = frozenset(("--unset", "--chdir", "--split-string", "--argv0"))   # env's long options that take their value as the next word (the others take it after = or not at all)
+
+
+def _env_options(seg, i, doubt=None, split=None):
+    """0.7.8 R1: the index of the first word after env's own options (seg[i:] starts just after the word `env`). GNU env takes -i -0 -v,
+    -u NAME, -C DIR, -S STRING, -a NAME (each value attached or the next word), the long forms (--unset NAME, --chdir=DIR,
+    --split-string=STRING …) and `--`. A long option, -S and -C make `doubt` (a list) get a tag: what runs after them is not read
+    cleanly (the -S string holds the command itself). With a `split` list, (index of the option word, its attached prefix, the string) of
+    each -S / --split-string is appended."""
+    while i < len(seg):
+        w = seg[i]
+        if w == "--":
+            return i + 1
+        if w == "-":
+            i += 1
+            continue
+        if not (w.startswith("-") and len(w) > 1):
+            break
+        if w.startswith("--"):
+            nm, eq, val = w.partition("=")
+            if doubt is not None:
+                doubt.append("env long option")
+            if nm == "--split-string" and split is not None:
+                if eq:
+                    split.append((i, "", val, 1))
+                elif i + 1 < len(seg):
+                    split.append((i, "", seg[i + 1], 2))
+            i += 2 if (not eq and nm in ENV_VALUED_LONG) else 1
+            continue
+        take, j = False, 1
+        while j < len(w):
+            c = w[j]
+            if c in "uCSa":
+                if c in "SC" and doubt is not None:
+                    doubt.append("env -" + c)
+                if c == "S" and split is not None:
+                    if j + 1 < len(w):
+                        split.append((i, w[:j], w[j + 1:], 1))
+                    elif i + 1 < len(seg):
+                        split.append((i, w[:j], seg[i + 1], 2))
+                take = j == len(w) - 1
+                break
+            j += 1
+        i += 2 if take else 1
+    return i
+
+
+def env_split_expand(seg):
+    """seg with the string of each `env -S STRING` (or --split-string) split into the words env gives the command: `env -S 'cp -r a' ls b`
+    runs `cp -r a ls b`. Used where the program that runs must be read (command_start skips the string as one word)."""
+    for _ in range(4):
+        for k, w in enumerate(seg):
+            if base_name(w).lower() != "env":
+                continue
+            split = []
+            _env_options(seg, k + 1, None, split)
+            if not split:
+                continue
+            i, pre, val, used = split[0]
+            parts = flex_split(val)
+            parts = parts[0] if parts else val.split()
+            seg = seg[:i] + ([pre] if len(pre) > 1 else []) + parts + seg[i + used:]
+            break
+        else:
+            return seg
+    return seg
+
+
+def command_start(seg, points=None, doubt=None):
     """Index of the command word of a segment: past VAR=value words, the if / then / do of a compound command, and the
     programs that only run what follows them (env, nohup, nice, timeout, stdbuf, xargs, time, sudo, doas, command, exec …)
     with their options. With a `points` list, the index of each such program that was skipped is appended to it, in order: a
-    publish pattern whose first word is one of them (`uv publish`, `wsl ./deploy.sh`) starts there."""
+    publish pattern whose first word is one of them (`uv publish`, `wsl ./deploy.sh`) starts there. With a `doubt` list (0.7.8 R1) a
+    tag is appended for everything skipped that the guard cannot be sure of: a VAR=value word, a long option or -S / -C of env, a long
+    option or -a of xargs, any other long option whose arity is not known. The waiver of owner-file, owner-folder and settings-file
+    trusts the command word only when `doubt` stays empty."""
     i = 0
     while i < len(seg):
         w = seg[i]
@@ -1098,18 +1169,26 @@ def command_start(seg, points=None):
         if w == "coproc" and i + 2 < len(seg) and seg[i + 2] == "{":   # coproc NAME { … }: the word before the brace is a name
             i += 2
         elif VAR_ASSIGN.match(w) or w in LEAD_WORDS:
+            if doubt is not None and VAR_ASSIGN.match(w):
+                doubt.append("VAR=")
             i += 1
         elif name in WRAPPERS:
             if points is not None:
                 points.append(i)
             valued, plain = WRAPPERS[name]
             i += 1
+            if name == "env":
+                i = _env_options(seg, i, doubt)
+                continue
             for skip in (0, 1):   # options, the plain words (run, 60), then options again (uv run --with x python …)
                 while i < len(seg) and seg[i].startswith("-") and len(seg[i]) > 1:
                     if seg[i] == "--":
                         i += 1
                         break
-                    i += 2 if (seg[i] in valued or (name in PS_WRAPPERS and seg[i].lower() in valued)) else 1
+                    known = seg[i] in valued or (name in PS_WRAPPERS and seg[i].lower() in valued)
+                    if doubt is not None and ((seg[i].startswith("--") and not known and "=" not in seg[i]) or (name == "xargs" and (seg[i].startswith("--") or seg[i].startswith("-a")))):
+                        doubt.append(name + " option")
+                    i += 2 if known else 1
                 if not skip:
                     i += plain
         else:
@@ -1399,6 +1478,7 @@ def _scan(segs, seps, pats, depth, ps, seen, many=False):
         herestr = [w[1:] for w in seg if w[:1] == HERESTRING]
         if herestr:
             seg = [w for w in seg if w[:1] != HERESTRING]
+        seg = env_split_expand(seg)   # 0.7.8 R1: `env -S 'a b' c` runs `a b c`: the string's words are the command's
         pts = []
         start = command_start(seg, pts)
         cmd = seg[start:]
@@ -1550,6 +1630,13 @@ def fresh_gate(data, text, raw=None, deadline=None, ps=False, tag=""):
 #                  piped into anything but a plain filter (the path would reach it as an argument).
 #   owner-file, owner-folder: the settings-file waiver, each with its own pattern saying what the path is. owner-folder (0.7.8 F1) adds one
 #                  thing: a plain argument of rm / rmdir / rd / del / erase / Remove-Item / ri (a delete) is waived too, until D-YK55 is answered.
+#   0.7.8 R1, the three above: the command word is trusted only when it is the program that runs. No waiver when the text defines a function or
+#                  an alias, sets a variable that runs a program (a pager, LESSOPEN, a git helper, PATH …), uses `$_`, or holds a member call on
+#                  a parenthesised reader ((Get-Item x).MoveTo(..)); and none for a segment with a VAR=value prefix, an env long option, -S or -C,
+#                  or an xargs long option or -a (command_start's `doubt`). The delete addition needs the bare command word (rm, /bin/rm …).
+#                  owner-folder is also read word by word (_of_hits), frees a backup from the folder (rsync, robocopy, Copy-Item -Path .. -Destination ..,
+#                  cp --recursive), a read-only check ([[ -d ]], Get-Acl, realpath, readlink, icacls <path>, git -C <folder> status) and a listing
+#                  piped to a `while read` loop or xargs that only prints.
 WAIVABLE = frozenset(("pipe-to-shell", "sudo", "settings-file", "owner-file", "owner-folder"))   # owner-file (0.7.0 F3) and owner-folder (0.7.8 F1) have the settings-file waiver: readers only (owner-folder also frees a delete, see _folder_delete_arg)
 PIPE_OK = frozenset(("head", "tail", "wc", "sort", "uniq", "cat", "cut", "tr", "less", "more", "grep", "rg", "nl", "column", "jq"))   # read what is piped in, run nothing
 PY_DATA_MODULES = frozenset(("json.tool",))   # modules `python -m` may run on a download: they read it as data
@@ -1592,7 +1679,7 @@ def _shell_tokens(t):
             return None
         s, pos = pos, m.end()
         if m.group("word"):
-            out.append(("word", UNQUOTE.sub(lambda q: next(g for g in q.groups() if g is not None), m.group("word")), s, pos))
+            out.append(("word", _unq(m.group("word")), s, pos))
         elif m.group("sep"):
             out.append(("sep", m.group("sep"), s, pos))
     return out
@@ -1691,7 +1778,287 @@ def _json_tool_file(a):
     return files[0] if len(files) == 1 else None
 
 
-def _copy_lands(dest, src, pat):
+# ---- owner-folder, read word by word (0.7.8 R1 fix) ---------------------------------------------------------------------------------
+# The RULES entry of owner-folder reads the text as typed. A word that holds a quote, an escape, a glob, a brace, a variable or an 8.3 short
+# name where a part of the state tree's name stands reads differently once the shell has expanded it (~/.claude/"smartuse"/projects/k,
+# smart*/, {p..p}rojects, smart${E}use, CLAUDE~1). These helpers read every word the way the shell leaves it after the word split (quotes
+# and escapes gone, $'..' decoded), a variable, $( ), backtick or {..} as "anything", a [..] class or ? as one character, an 8.3 name by
+# its prefix, and fail closed: a part that COULD be .claude / smartuse / projects is one. Linear: one pass over the words, one over the
+# parts of a word, a match of a part against a name of at most 8 characters, every scan bounded or a single pass.
+_OF_SUBST = re.compile(r"\$\([^()]*\)|`[^`]*`")
+_OF_VAR = re.compile(r"\$\{[^}]{0,200}\}?|\$\w+|%[^%\s/\\]{0,64}%|\$")
+_OF_SHORT = re.compile(r"([^~*?\[\]{}\x01]{1,6})~\d+")
+_OF_TOK = re.compile(r"\[[^\]]{0,100}\]|\{[^}]{0,100}\}|[*\x01]+|\?|\[|\{|[^*\x01?\[{]+")
+_OF_WILD = re.compile(r"[*?\[{$%\x01]")
+_OF_QUICK = re.compile(r"laude|martu|[*?\[{$%`~\x01]", re.I)   # a word that holds none of these cannot be (or could not become) a part of the state tree's path
+_ANSI_ESC = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", re.S)
+CD_NAMES = frozenset(("cd", "pushd", "chdir", "set-location", "sl"))
+MOVERS = frozenset(("mv", "move", "move-item", "mi", "rename-item", "rni", "ren", "rename"))
+
+
+def _ansi_c(inner):
+    """The text of a $'..' word: \\xHH, \\NNN, \\uHHHH and the one-letter escapes read as bash reads them."""
+    def one(m):
+        e = m.group(1)
+        c = e[0]
+        try:
+            if c in "xuU" and len(e) > 1:
+                return chr(int(e[1:], 16))
+            if c in "01234567":
+                return chr(int(e, 8) & 255)
+        except (ValueError, OverflowError):
+            return ""
+        return {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "v": "\v"}.get(c, "" if c == "c" else e)
+    return _ANSI_ESC.sub(one, inner)
+
+
+def _unq(word):
+    """One shell word with its quotes and escapes taken out (UNQUOTE), a $'..' word decoded."""
+    return UNQUOTE.sub(lambda q: _ansi_c(q.group(1)) if q.group(1) is not None else next(g for g in q.groups() if g is not None), word)
+
+
+def _of_info(raw):
+    """One path part as the guard compares it: (tokens, short). tokens: characters, "?" (one character) and "*" (any run, a variable, a
+    brace); short: the prefix an 8.3 short name (CLAUDE~1) stands for, or None. The Windows reading comes first: cut at the first colon
+    (x::$DATA is x), trailing dots and spaces dropped, lower case; a value after = (--dir=.claude) is the part."""
+    p = _OF_VAR.sub("\x01", raw).rsplit("=", 1)[-1].split(":", 1)[0].rstrip(". ").lower()
+    m = _OF_SHORT.fullmatch(p)
+    if m:
+        return [], m.group(1)
+    toks = []
+    for m in _OF_TOK.finditer(p):
+        g = m.group()
+        if g[0] == "{" and g[-1] == "}" and len(g) > 1 and re.search(r"[A-Za-z]", g):   # a brace group with a name in it ({smartuse,x}): any run, but not a part with nothing of its own
+            toks.append("*L")
+        elif g[0] in "*\x01" or (g[0] == "{" and (g == "{" or g[-1] == "}")):
+            if not toks or toks[-1] != "*":
+                toks.append("*")
+        elif g == "?" or g[0] == "[" and (g == "[" or g[-1] == "]"):
+            toks.append("?")
+        else:
+            toks.extend(g)
+    return toks, None
+
+
+def _of_weak(info):
+    """True for a part that says nothing of its own (only variables and wildcards): it never counts as an anchor of the state tree's path."""
+    return info[1] is None and all(t in ("*", "?") for t in info[0])
+
+
+def _of_could(info, target):
+    """Could this part be `target` (a name of at most 8 characters)? A wildcard match by sets of positions: O(parts x 9)."""
+    toks, short = info
+    if short is not None:
+        return target.lstrip(".").startswith(short)
+    cur = {0}
+    n = len(target)
+    for t in toks:
+        if t in ("*", "*L"):
+            cur = set(range(min(cur), n + 1))
+        else:
+            cur = {k + 1 for k in cur if k < n and (t == "?" or t == target[k])}
+        if not cur:
+            return False
+    return n in cur
+
+
+def _of_parts(val):
+    """The parts of a path word (either slash, empty parts dropped)."""
+    return [p for p in re.split(r"[/\\]+", val) if p]
+
+
+def _of_collapse(parts):
+    """The parts with `.` dropped and each `..` taken against the part before it (a second reading, added to the first)."""
+    out = []
+    for p in parts:
+        if p == ".":
+            continue
+        if p == ".." and out and out[-1] != "..":
+            out.pop()
+        else:
+            out.append(p)
+    return out
+
+
+def _of_chain(parts):
+    """Do these parts end at, or reach into, a smartuse state folder: .claude / smartuse (the folder), + projects, + one key; or a part of
+    only dots (. .. ...) anywhere after smartuse; or a wildcard in the part one below a key. A part COULD be a name (see _of_could); a
+    chain needs two parts of its own (not both variables), so $A/$B/projects is not one. The folders .claude/smartuse/x (x not projects)
+    and everything below a key are not matched."""
+    n = len(parts)
+    if n < 2:
+        return False
+    inf = [_of_info(p) for p in parts]
+    dots = [p.strip(". ") == "" for p in parts]
+    suf = [False] * (n + 1)
+    for j in range(n - 1, -1, -1):
+        suf[j] = suf[j + 1] or dots[j]
+    for i in range(n - 1):
+        s = i + 1
+        if dots[i] or dots[s] or not _of_could(inf[i], ".claude") or not _of_could(inf[s], "smartuse"):
+            continue
+        cnt = (not _of_weak(inf[i])) + (not _of_weak(inf[s]))
+        if suf[s + 1] or s + 1 == n:
+            if cnt == 2:
+                return True
+        elif _of_could(inf[s + 1], "projects"):
+            cnt += not _of_weak(inf[s + 1])
+            if cnt >= 2 and (n - s - 1 <= 2 or _OF_WILD.search(parts[s + 3])):
+                return True
+    return False
+
+
+def _of_word_hit(val):
+    """Is this word (quotes and escapes read) a path that ends at, or reaches into, a state folder, on either of its two readings (as
+    typed, and with `.` and `..` taken)?"""
+    if not _OF_QUICK.search(val) or ("/" not in val and "\\" not in val):
+        return False
+    parts = _of_parts(val)
+    if _of_chain(parts):
+        return True
+    return any(p in (".", "..") for p in parts) and _of_chain(_of_collapse(parts))
+
+
+def _of_last(val, target):
+    """Does the word's last part stand for `target`, with a name of its own (a wildcard alone does not)?"""
+    if not _OF_QUICK.search(val):
+        return False
+    parts = _of_parts(val)
+    if not parts or parts[-1].strip(". ") == "":
+        return False
+    inf = _of_info(parts[-1])
+    return not _of_weak(inf) and _of_could(inf, target)
+
+
+def _of_cwd_state(w):
+    """The folder a `cd w` (or -C w) moves into: 1 a .claude folder, 2 somewhere inside the state tree (.claude/smartuse and below), 0 else."""
+    if not _OF_QUICK.search(w):
+        return 0
+    parts = _of_parts(w)
+    for ps_ in (parts, _of_collapse(parts)) if any(p in (".", "..") for p in parts) else (parts,):
+        for i in range(len(ps_) - 1):
+            if not _of_weak(_of_info(ps_[i])) and _of_could(_of_info(ps_[i]), ".claude") and not _of_weak(_of_info(ps_[i + 1])) \
+                    and _of_could(_of_info(ps_[i + 1]), "smartuse"):
+                return 2
+        if ps_ and _of_last(ps_[-1], ".claude"):
+            return 1
+    return 0
+
+
+def _of_rel_hit(w, state):
+    """A relative word read in the folder a `cd` or `-C` of the same command moved to: after a move into a .claude folder, a word that starts
+    at smartuse names the tree; after a move into the tree, a word with `..` (or `.`) reaches back into a state folder."""
+    if w[:1] in ("-", "/", "~", "\\", "$", "%") or re.match(r"[A-Za-z]:", w):
+        return False
+    parts = _of_parts(w)
+    if state == 1:
+        q = [p for p in parts if p != "."]
+        if not q:
+            return False
+        inf = _of_info(q[0])
+        return not _of_weak(inf) and _of_could(inf, "smartuse")
+    return any(p == ".." for p in parts) or (bool(parts) and all(p == "." for p in parts))
+
+
+def _of_hits(vals, first, stop=False, redirs=(), depth=0):
+    """[(segment, word)] of the words of owner-folder that the RULES pattern does not see, read word by word (see above): a word that is a
+    state folder under a quote, escape, glob, brace, variable or short name (any depth, any part length of dots); the pair of a word whose
+    last part is smartuse and a word ending at .claude in one command (cp -r /tmp/snap/smartuse ~/.claude/; the first of the pair is the
+    word, _copy_lands decides whether a copy lands); a word read after a `cd`, `pushd`, `Set-Location`, `env -C` or `-C` into a .claude
+    folder or the tree; mv / Move-Item / Rename-Item of a .claude folder itself; the string a shell is given (-c, eval, cmd /c), read the same
+    way. A redirect target is (-1, k): never free. `stop`: return at the first."""
+    out, state, top = [], 0, 0
+    for si, v in enumerate(vals):
+        i = first[si]
+        for wi, w in enumerate(v):
+            if _of_word_hit(w):
+                out.append((si, wi))
+                if stop:
+                    return out
+        loc, wi = state, 0
+        while wi < len(v):
+            w = v[wi]
+            nxt = None
+            if w == "-C" and wi + 1 < len(v):
+                nxt, step = v[wi + 1], 2
+            elif w.startswith(("--directory=", "--chdir=")):
+                nxt, step = w.split("=", 1)[1], 1
+            elif w.startswith("-C") and len(w) > 2 and w[2] != "-":
+                nxt, step = w[2:], 1
+            if nxt is not None:
+                loc = _of_cwd_state(nxt) or loc
+                wi += step
+                continue
+            if loc and wi > i and _of_rel_hit(w, loc):
+                out.append((si, wi))
+                if stop:
+                    return out
+            wi += 1
+        if i < len(v):
+            name = base_name(v[i]).lower()
+            if name in CD_NAMES:
+                tgt = next((w for w in v[i + 1:] if not w.startswith("-")), None)
+                state = _of_cwd_state(tgt) if tgt is not None else state
+            a = [k for k in range(i + 1, len(v)) if _of_last(v[k], "smartuse")]
+            c = [k for k in range(i + 1, len(v)) if _of_last(v[k], ".claude")]
+            if a and c:
+                out.extend((si, k) for k in a if k < c[-1])
+                out.extend((si, k) for k in c if k < a[-1])
+            if name in MOVERS:
+                pos = [k for k in range(i + 1, len(v)) if not v[k].startswith("-")]
+                out.extend((si, k) for k in pos[:-1] if _of_last(v[k], ".claude"))
+            if depth < 2:
+                try:
+                    inner = shell_string(v[i:])
+                except ValueError:
+                    inner = None
+                if inner is not None and len(v) > i + 1 and of_words_hit(inner, False, depth + 1):
+                    out.append((si, i + 1))
+            if stop and out:
+                return out
+        top = max(top, state)
+    for k, r in enumerate(redirs):
+        if _of_word_hit(r) or (top and _of_rel_hit(r, top)):
+            out.append((-1, k))
+            if stop:
+                return out
+    return out
+
+
+def _of_lex(t):
+    """([[word, …], …], [redirect target, …]) of a shell text, split as _shell_tokens splits it (a redirect's target leaves no word there),
+    or None when it does not split cleanly."""
+    segs, redirs, pos = [[]], [], 0
+    while pos < len(t):
+        m = FLEX.match(t, pos)
+        if not m:
+            return None
+        pos = m.end()
+        if m.group("word"):
+            segs[-1].append(_unq(m.group("word")))
+        elif m.group("sep"):
+            segs.append([])
+        elif m.group("redir"):
+            rest = m.group(0)[len(m.group("redir")):].strip()
+            if rest:
+                redirs.append(_unq(rest))
+    return segs, redirs
+
+
+def of_words_hit(text, ps, depth=0):
+    """owner-folder's second reading of the text main() runs RULES on (the PowerShell text for the PowerShell tool): True when any word, or
+    a redirect target, is a state folder as _of_hits reads it. A text that does not split cleanly is read crudely, word by word."""
+    t = text.replace("\\", "/") if ps else text.replace("\\\n", "")
+    t = _OF_SUBST.sub("\x01", _OF_SUBST.sub("\x01", t))
+    lex = _of_lex(t)
+    if lex is None:
+        segs, redirs = [[w.replace("'", "").replace('"', "") for w in s.split()] for s in re.split(r"[;&|\n()]+", t)], []
+    else:
+        segs, redirs = lex
+    return bool(_of_hits(segs, [command_start(v) for v in segs], True, redirs, depth))
+
+
+def _copy_lands(dest, src, pat, fold=False):
     """0.7.0 review fix M3: does a copy of `src` into `dest` write a path that `pat` (the rule's own pattern) names? Only when dest is a
     folder: a word ending in a slash or backslash, or one with no file extension (`.`, `..`, `.claude`, a project's state folder), or
     a project's state folder whatever its name. The copy then makes <dest>/<file name of src>, so a settings file copied into `.claude/`
@@ -1704,11 +2071,99 @@ def _copy_lands(dest, src, pat):
     if not (d.endswith("/") or not os.path.splitext(base)[1] or re.search(r"(?:^|/)\.claude/smartuse/projects/[^/]+/?$", d)):
         return False
     d = d.rstrip("/")
-    m = pat.search(d + "/" + src.replace("\\", "/").rsplit("/", 1)[-1])
+    joined = d + "/" + (src.replace("\\", "/").rstrip("/") if fold else src.replace("\\", "/")).rsplit("/", 1)[-1]   # owner-folder: cp keeps the name of a source with a trailing slash
+    if fold and _of_word_hit(joined):   # 0.7.8 R1: owner-folder reads the joined path word by word as well (a quote, glob, brace, variable or short name in it)
+        return True
+    m = pat.search(joined)
     return bool(m) and (m.start() < len(d) or bool(re.search(r"(?:^|/)\.claude(?:/smartuse(?:/projects/[^/]+)?)?$|(?:^|/)etc/smartuse$", d, re.I)))
 
 
-def _settings_reader_arg(v, i, wi, pat=None):
+GIT_RO_C = frozenset(("status", "log", "show", "diff", "blame", "ls-files", "check-ignore"))   # 0.7.8 R1: git -C <state folder> <one of these> only reads it
+FOLDER_READERS = frozenset(("[[", "get-acl", "realpath", "readlink"))   # owner-folder only: they only read the path they are given
+COPY_FLAGS_FOLD = re.compile(r"-[rRapfivnuPLHdx]+|--(?:recursive|archive|force|verbose|update|no-clobber|dereference|no-dereference|one-file-system|interactive|preserve(?:=[a-z,]+)?)", re.I)   # owner-folder only: the long spellings of a plain copy (no --link, --target-directory, --backup)
+RSYNC_SHORT = frozenset("avrtpogzhnuPDlHLkKxWcisSqR")   # rsync's short flags that only read the source and write the destination (not -e: it runs a command)
+RSYNC_LONG = frozenset(("--archive", "--recursive", "--verbose", "--compress", "--times", "--perms", "--owner", "--group", "--dry-run", "--update", "--human-readable",
+                        "--stats", "--progress", "--partial", "--links", "--copy-links", "--itemize-changes", "--quiet", "--checksum", "--size-only", "--ignore-times",
+                        "--one-file-system", "--relative"))
+ROBO_OPT = re.compile(r"/(?:e|s|np|nfl|ndl|njh|njs|v|l|z|b|zb|xj|xjd|xjf|copyall|sec|tee|fp|ns|nc|ts|xo|xn|xc|r:\d+|w:\d+|copy:[a-z]+|dcopy:[a-z]+|mt(?::\d+)?)")   # robocopy options that copy and nothing else (no /MOVE /MOV /MIR /PURGE)
+ROBO_LIKE = re.compile(r"/[A-Za-z]{1,6}(?::\S*)?")   # a word shaped like a robocopy option: not a path
+ICACLS_OK = frozenset(("/t", "/c", "/l", "/q"))   # icacls given only a path and these shows the permissions
+PS_COPY_PARAMS = {"path": True, "literalpath": True, "destination": True, "recurse": False, "force": False, "verbose": False, "whatif": False, "container": False}
+
+
+def _ps_copy(v, i):
+    """(source, destination) of a Copy-Item whose parameters are only those of PS_COPY_PARAMS (named, or an abbreviation of three letters or
+    more, or positional: Path then Destination), else None."""
+    named, pos, k = {}, [], i + 1
+    while k < len(v):
+        a = v[k]
+        if a.startswith("-") and len(a) > 1 and a[1].isalpha():
+            nm = a[1:].lower()
+            cand = [p for p in PS_COPY_PARAMS if (p.startswith(nm) if len(nm) >= 3 else p == nm)]
+            if len(cand) != 1:
+                return None
+            if PS_COPY_PARAMS[cand[0]]:
+                if k + 1 >= len(v) or cand[0] in named:
+                    return None
+                named[cand[0]] = v[k + 1]
+                k += 2
+            else:
+                k += 1
+        else:
+            pos.append(a)
+            k += 1
+    if "path" in named and "literalpath" in named:
+        return None
+    src = named.get("path", named.get("literalpath"))
+    if src is None:
+        if not pos:
+            return None
+        src = pos.pop(0)
+    dest = named.get("destination")
+    if dest is None:
+        if not pos:
+            return None
+        dest = pos.pop(0)
+    return None if pos else (src, dest)
+
+
+def _folder_free_arg(v, i, wi, pat):
+    """owner-folder only (0.7.8 R1): is word v[wi] a plain READ of a state folder the settings-file reader list does not cover: a backup FROM
+    the folder (rsync, robocopy, Copy-Item -Path .. -Destination ..), a check that only reads (`[[ -d ]]`, Get-Acl, realpath, readlink,
+    icacls given only a path)? Each parses its command line whole and refuses any option it does not know."""
+    w = v[wi]
+    cmd = base_name(v[i]).lower()
+    if cmd in FOLDER_READERS:
+        return True
+    if cmd == "icacls":
+        return all(k == wi or v[k].lower() in ICACLS_OK for k in range(i + 1, len(v)))
+    if cmd == "rsync":
+        pos = []
+        for k in range(i + 1, len(v)):
+            a = v[k]
+            if a.startswith("--") and len(a) > 2:
+                if a not in RSYNC_LONG:
+                    return False
+            elif a.startswith("-") and len(a) > 1:
+                if not all(c in RSYNC_SHORT for c in a[1:]):
+                    return False
+            else:
+                pos.append(k)
+        return len(pos) >= 2 and wi in pos[:-1] and not _copy_lands(v[pos[-1]], w, pat, True)
+    if cmd == "robocopy":
+        pos = []
+        for k in range(i + 1, len(v)):
+            a = v[k]
+            if ROBO_LIKE.fullmatch(a):
+                if not ROBO_OPT.fullmatch(a.lower()):
+                    return False
+            else:
+                pos.append(k)
+        return len(pos) >= 2 and wi == pos[0]   # the destination is judged as a word of its own: a state folder as a last word is never free
+    return False
+
+
+def _settings_reader_arg(v, i, wi, pat=None, fold=False):
     """Is word v[wi] (it names a settings file) a plain argument that only READS it, of the command whose name is v[i]? A reader of
     READERS (not as the value of one of its options, READER_VALUE_OPTS), a git subcommand of GIT_READERS (no --output, no external
     diff), a copy command with the path as a source (not the last word, plain flags only), `python -m json.tool` given that one file."""
@@ -1717,28 +2172,36 @@ def _settings_reader_arg(v, i, wi, pat=None):
         return False   # an option, or an option's value spelled --opt=path
     cmd = base_name(v[i]).lower()
     if cmd == "git":
-        k = i + 1
+        k, cvals = i + 1, set()
         while k < len(v) and v[k].startswith("-"):
             if v[k] == "-C":
+                cvals.add(k + 1)
                 k += 2
             elif v[k] in GIT_GLOBAL_OK:
                 k += 1
             else:
                 return False
         # git takes an unambiguous abbreviation of a long option: --ou… is --output (writes the file it is given)
+        if fold and wi in cvals:   # owner-folder: `git -C <state folder> status` reads it
+            return k < len(v) and v[k] in GIT_RO_C and not any(a.startswith(("--ou", "--ext")) for a in v[k + 1:])
         return k < wi and k < len(v) and v[k] in GIT_READERS and not any(a.startswith(("--ou", "--ext")) for a in v[k + 1:])
     if cmd in COPIERS:
+        if fold and cmd in ("copy-item", "cpi", "copy"):
+            r = _ps_copy(v, i)
+            if r is not None:
+                return w == r[0] and not _copy_lands(r[1], r[0], pat, True)
+        flags = COPY_FLAGS_FOLD if fold else COPY_FLAGS
         pos, ended = [], False
         for j in range(i + 1, len(v)):
             a = v[j]
             if not ended and a == "--":
                 ended = True
             elif not ended and a.startswith("-") and len(a) > 1:
-                if not COPY_FLAGS.fullmatch(a):
+                if not flags.fullmatch(a):
                     return False
             else:
                 pos.append(j)
-        return len(pos) >= 2 and wi in pos and wi != pos[-1] and not (pat is not None and _copy_lands(v[pos[-1]], w, pat))
+        return len(pos) >= 2 and wi in pos and wi != pos[-1] and not (pat is not None and _copy_lands(v[pos[-1]], w, pat, fold))
     if PYFAM.fullmatch(cmd):
         return _json_tool_file(v[i + 1:]) == wi - (i + 1)
     if cmd in READERS:
@@ -1746,7 +2209,7 @@ def _settings_reader_arg(v, i, wi, pat=None):
             return False   # rg runs the program --pre names on each file
         letters, longs = READER_VALUE_OPTS.get(cmd, ("", ()))
         return wi not in _option_values(v, i + 1, letters, "".join(c for c in FLAG_LETTERS if c not in letters), longs)
-    return False
+    return bool(fold) and _folder_free_arg(v, i, wi, pat)
 
 
 FOLDER_DELETERS = frozenset(("rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"))   # 0.7.8 F1: owner-folder frees a plain argument of these (D-YK55 is the maintainer's; F1b takes this out)
@@ -1757,7 +2220,7 @@ def _folder_delete_arg(v, i, wi):
     answers D-YK55 a state folder may still be deleted by a command Claude types, as in 0.7.7. Every other place the folder is named in the same
     text must be free by the waiver's own cases, a delete behind sudo or piped on to a non-filter is not waived by the caller, and nothing else
     is added: a delete is the only write this frees."""
-    return wi > i and base_name(v[i]).lower() in FOLDER_DELETERS and not v[wi].startswith("-")
+    return wi > i and (v[i].lower() in FOLDER_DELETERS or v[i] in ("/bin/rm", "/usr/bin/rm", "/bin/rmdir", "/usr/bin/rmdir")) and not v[wi].startswith("-")
 
 
 def _text_opener(line):
@@ -1772,11 +2235,45 @@ def _text_opener(line):
     return base_name(v[i]).lower() == "cat" or _text_words(v, i) is not None
 
 
+# 0.7.8 R1: what makes the command word of a segment untrustworthy for the reader waiver. A function or alias defined in the text (the name
+# a segment runs is then not the program of that name), a variable the text sets that runs a program when a reader starts (a pager, an
+# editor, a git helper, the PATH), `$_` (the last argument of the command before it), and a command line whose skipped words the guard cannot
+# read with certainty (command_start's `doubt`: VAR=value, env's long options, -S and -C, xargs' long options and -a).
+_FUNC_DEF = re.compile(r"(?<![\w.$-])[A-Za-z_][\w.:-]*[ \t]*\([ \t]*\)|(?<![\w-])(?:function|alias):", re.I)
+_RUN_VARS = ("LESSOPEN|LESSCLOSE|PAGER|GIT_PAGER|MANPAGER|GIT_EXTERNAL_DIFF|GIT_EDITOR|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_PROXY_COMMAND|GIT_CONFIG_PARAMETERS|"
+             "GIT_CONFIG_COUNT|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|LESS|LESSKEY|RIPGREP_CONFIG_PATH|EDITOR|VISUAL|PATH|BASH_ENV|ENV|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|PROMPT_COMMAND|PS4|SHELLOPTS|BASHOPTS|"
+             "CDPATH|PYTHONSTARTUP|PYTHONPATH|NODE_OPTIONS|PERL5OPT|PERL5LIB|RUBYOPT|JQ_COLORS")
+_RUN_VAR_SET = re.compile(r"(?<![\w])(?:" + _RUN_VARS + r")(?![\w])[ \t]*\+?=")
+_RUN_VAR_PS = re.compile(r"(?<![\w])env:(?:" + _RUN_VARS + r")(?![\w])", re.I)
+_LAST_ARG = re.compile(r"\$(?:_(?![A-Za-z0-9_])|\{_\}|PSItem(?![\w])|input(?![\w]))", re.I)   # $_ (bash: the last argument of the command before; PowerShell: the pipeline's item), $PSItem, $input
+DEF_WORDS = frozenset(("function", "filter", "alias", "set-alias", "new-alias", "sal", "nal", "hash", "trap", "source", ".", "eval", "import-module", "ipmo", "iex", "invoke-expression"))   # words that define or load what a later segment runs
+
+
+def _waiver_distrust(t, vals, ends, first, doubts):
+    """True when the reader waiver must not read this text: a function / alias definition, a variable that runs a program, `$_`, a member call on
+    a parenthesised reader (`(Get-Item x).MoveTo(..)`, `(..)[0]`: the reader's result is the object that is acted on)."""
+    if _FUNC_DEF.search(t) or _RUN_VAR_SET.search(t) or _RUN_VAR_PS.search(t) or _LAST_ARG.search(t):
+        return True
+    for si, v in enumerate(vals):
+        i = first[si]
+        if i < len(v) and base_name(v[i]).lower() in DEF_WORDS:
+            return True
+        if si and ends[si - 1] == ")" and v and v[0][:1] in (".", "["):
+            return True
+    return False
+
+
+LOOP_OK = READERS | frozenset(("echo", "printf", "true", "false", ":", "basename", "dirname"))   # what a `while read` body or an `xargs` may run on the names fed to it (owner-folder): readers and printers
+
+
 def _settings_waived(text, ps, pre, name="settings-file"):
     """The settings-file waiver: True when EVERY place a settings path is named is a case of the list above. `text` is what main() runs
     the other rules on (for Bash the data heredoc bodies are stripped from it), `pre` the command as typed (the rule matched on it).
     `name` is the rule whose pattern says what a "path" is: settings-file, or owner-file (0.7.0 F3, the same waiver for the paid counter), or owner-folder
     (0.7.8 F1, the same waiver for a state folder, plus the delete commands of _folder_delete_arg).
+    0.7.8 R1: the command word is trusted only when the guard can read what runs (_waiver_distrust, command_start's doubt); owner-folder also
+    reads every word as the shell leaves it (_of_hits) and frees a backup from the folder, a read-only check and a listing piped to a loop that
+    only prints (_folder_free_arg, the `while read` and xargs cases below).
     Linear: the hits and the words are walked once, side by side."""
     subject = text if ps or pre is None else pre
     if complexity(subject, ps):
@@ -1785,6 +2282,7 @@ def _settings_waived(text, ps, pre, name="settings-file"):
     if "\\\n" in t or words(t) is None or "$(" in t or "`" in t or "<(" in t or ">(" in t:
         return False
     pat = re.compile(RULES[RULE_NAMES.index(name)][0], re.I | re.S)
+    fold = name == "owner-folder"
     seen = 0
     if not ps and pre is not None:
         if heredoc_substs(pre):   # bash runs the substitutions in an unquoted heredoc body
@@ -1807,7 +2305,16 @@ def _settings_waived(text, ps, pre, name="settings-file"):
             segs.append([])
     ends.append("")
     vals = [[w[0] for w in seg] for seg in segs]
-    first = [command_start(v) for v in vals]
+    doubts = [[] for _ in vals]
+    first = [command_start(v, None, d) for v, d in zip(vals, doubts)]
+    if _waiver_distrust(t, vals, ends, first, doubts):
+        return False
+    extra = []
+    if fold:   # owner-folder, word by word: a redirect target is never free; the other words are judged as the pattern's own hits are
+        lex = _of_lex(t)
+        if lex is None or lex[0] != vals:
+            return False
+        extra = _of_hits(vals, first, False, lex[1])
     flat = [(w[1], w[2], si, wi) for si, seg in enumerate(segs) for wi, w in enumerate(seg)]
     ptr = [0]
     def token_at(pos):   # (segment, word) of the word that holds position pos, or None; positions come in ascending order
@@ -1817,28 +2324,62 @@ def _settings_waived(text, ps, pre, name="settings-file"):
         ptr[0] = p
         return (flat[p][2], flat[p][3]) if p < len(flat) and flat[p][0] <= pos else None
     memo, fed = {}, set()
-    for m in pat.finditer(t):
-        seen += 1
-        tk = token_at(m.start())   # None: the path is in a redirect (its target leaves no word) or a place the words do not hold
-        if tk is None:
-            return False
-        si, wi = tk
+    def piped_ok(k):   # what the command of segment k prints goes on to segment k+1 ...: the index of the segment whose output goes on, or None
+        v, i = vals[k], first[k]
+        if i < len(v) and base_name(v[i]).lower() in SETTINGS_PIPE_OK:
+            return k
+        if not fold or i >= len(v):
+            return None
+        cw = base_name(v[i]).lower()
+        if doubts[k] and not (cw == "read" and v[0] == "while" and all(w == "while" or w.startswith("IFS=") for w in v[:i])):   # `while IFS= read -r k` is the one VAR= that is fine
+            return None
+        if cw in LOOP_OK and any(base_name(w).lower() == "xargs" for w in v[:i]):   # xargs -n1 echo: the names become the arguments of a reader or a printer
+            return k
+        if cw == "read" and v[0] == "while":   # `while read k; do <readers and printers>; done`, no redirect anywhere in it
+            kd = k + 1
+            while kd < len(vals):
+                u, j = vals[kd], first[kd]
+                if ends[kd - 1] not in (";", "\n") or doubts[kd] or j >= len(u):
+                    return None
+                c = base_name(u[j]).lower()
+                if c == "done":
+                    break
+                if c not in LOOP_OK or c == "done":
+                    return None
+                kd += 1
+            else:
+                return None
+            span = t[segs[k][0][1]:segs[kd][-1][2]]
+            return None if (">" in span or "<" in span) else kd
+        return None
+    def judge(si, wi):
         v, i = vals[si], first[si]
-        if wi <= i or i >= len(v) or any(base_name(w).lower() in ("sudo", "doas") for w in v[:i]):
+        if wi <= i or i >= len(v) or any(base_name(w).lower() in ("sudo", "doas") for w in v[:i]) or doubts[si]:
             return False
         if si not in memo:
             memo[si] = _text_words(v, i)
         tw = memo[si]
-        if not (tw is True or (tw is not None and wi in tw)) and not _settings_reader_arg(v, i, wi, pat) \
-                and not (name == "owner-folder" and _folder_delete_arg(v, i, wi)):
+        if not (tw is True or (tw is not None and wi in tw)) and not _settings_reader_arg(v, i, wi, pat, fold) \
+                and not (fold and _folder_delete_arg(v, i, wi)):
             return False
         if si not in fed:   # what the command prints (the path may be in it) must not be piped on into anything but a plain filter
             fed.add(si)
             k = si
             while ends[k] in ("|", "|&"):
                 k += 1
-                if first[k] >= len(vals[k]) or base_name(vals[k][first[k]]).lower() not in SETTINGS_PIPE_OK:
+                k = piped_ok(k)
+                if k is None:
                     return False
+        return True
+    for m in pat.finditer(t):
+        seen += 1
+        tk = token_at(m.start())   # None: the path is in a redirect (its target leaves no word) or a place the words do not hold
+        if tk is None or not judge(*tk):
+            return False
+    for tk in extra:
+        seen += 1
+        if tk[0] < 0 or not judge(*tk):
+            return False
     return seen > 0
 
 
@@ -3511,8 +4052,13 @@ def _main():
             continue
         # config-switch reads the command as typed: a heredoc written to a settings file carries the key in its body (stripped from `text`);
         # settings-file, owner-file and owner-folder read it as typed too, and their waiver is given `pre` to tell a data heredoc line from a command
-        if re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder") and not ps else text, re.I | re.S) \
-                and not (name in WAIVABLE and not tag and waived(name, text, ps, pre)):
+        found = re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder") and not ps else text, re.I | re.S)
+        if not found and name == "owner-folder":   # 0.7.8 R1: the same folder, read word by word (a quote, glob, brace, variable or short name in it); an error here denies
+            try:
+                found = of_words_hit(text, ps)
+            except Exception:
+                found = True
+        if found and not (name in WAIVABLE and not tag and waived(name, text, ps, pre)):
             deny(why, name)
             return
     why = None if early else gate()
