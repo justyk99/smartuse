@@ -137,6 +137,88 @@ print(("ok %.2f" % dt) if "smartuse's switches" in out.getvalue() and dt < 1.0 a
 PY
 )
 case "$r" in ok*) echo "PASS deny a 30 KB settings file of 1,500 env entries is judged in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL env timing -> '${r:0:120}'"; fail=1;; esac
+# --- 0.7.8 F3: the hooks' start variables are the owner's. The `env` block of a settings file is copied into the session's environment, and the
+#     start of every hook reads some of it before any hook code runs: bash's own start-up (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, exported functions
+#     BASH_FUNC_*), PATH (which bash, which python), HOME and the variables Windows builds it from, CLAUDE_CONFIG_DIR, CLAUDE_CODE_GIT_BASH_PATH
+#     (the bash that runs hook commands), and the loader's own (LD_*, DYLD_*). Each such entry (any case) is compared like the plugin's options.
+#     The list is a list: a name not on it passes.
+STARTN="BASH_ENV ENV SHELLOPTS BASHOPTS PATH HOME USERPROFILE HOMEDRIVE HOMEPATH CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH BASH_FUNC_x%%"
+# v1: Write, Edit and MultiEdit that add each listed name to a file that holds none
+for N in $STARTN; do
+  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v1 Write: adds env.$N to a file that holds none"
+  chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"v\"}")" "F3 v1 Edit: adds env.$N"
+  chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"v\"},\"model\"" '"x"' '"y"')" "F3 v1 MultiEdit: adds env.$N in the first of two edits"
+done
+# v2: change and removal of an existing one (the file holds all of them, then FOO)
+mkdir -p "$T5/p4/.claude"; E4=""; for N in $STARTN; do E4="$E4\"$N\":\"a\","; done
+printf '%s' "{\"model\":\"x\",\"env\":{${E4}\"FOO\":\"1\"}}" > "$T5/p4/.claude/settings.json"; P4=$(wp "$T5/p4/.claude/settings.json")
+for N in $STARTN; do
+  chk deny  "$(swj Edit "$P4" "\"$N\":\"a\"" "\"$N\":\"b\"")" "F3 v2 Edit: changes the value of env.$N"
+  chk deny  "$(swj Edit "$P4" "\"$N\":\"a\"," '')" "F3 v2 Edit: removes env.$N"
+done
+chk deny  "$(swj Write "$P4" '{"model":"x","env":{"FOO":"1"}}')" "F3 v2 Write: removes every listed entry at once"
+chk allow "$(swj Write "$P4" "$(cat "$T5/p4/.claude/settings.json")")" "F3 v2 Write: a rewrite of a file that holds them all, nothing changed"
+chk allow "$(swj Edit "$P4" '"FOO":"1"' '"FOO":"2"')" "F3 v2 Edit: another env entry changed in a file that holds them all (they stay)"
+# v3: lower-case and mixed-case spellings, and an exported function's name
+for N in bash_env Bash_Env path Path home HoMe userProfile homedrive homepath claude_config_dir Claude_Code_Git_Bash_Path ld_preload Ld_Library_Path dyld_insert_libraries Dyld_Library_Path shellopts bashopts env Env bash_func_x%% Bash_Func_x%% BASH_FUNC_x%% BASH_FUNC_; do
+  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v3 Write: adds env.$N (another spelling)"
+done
+chk deny  "$(swj Edit "$P2" '"model":"x"' '"model":"x","env":{"bash_func_x%%":"() { echo hi; }"}')" "F3 v3 Edit: an exported function with its real value"
+# v4: a result that cannot be parsed, or cannot be computed
+chk deny  "$(swj Write "$P2" '{ "PATH": "/x", }')" "F3 v4 Write: an unparsable result that names PATH as a key"
+chk deny  "$(swj Write "$P2" '{ "bash_env" : "x", }')" "F3 v4 Write: an unparsable result that names bash_env as a key (lower case, a space before the colon)"
+chk deny  "$(swj Write "$P2" '{"BASH_FUNC_x%%":"() { :; }",}')" "F3 v4 Write: an unparsable result that names an exported function as a key"
+chk deny  "$(swj Edit "$P2" '"nothing-like-this"' '"PATH":"/x"')" "F3 v4 Edit: old_string not found, new_string names PATH as a key, in a file that holds none"
+chk deny  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P2\",\"old_string\":\"\\u201cnothing\\u201d\",\"new_string\":\"\\u201cPATH\\u201d:\\u201c/x\\u201d\"}}" "F3 v4 Edit: the same with typographic quotes (folded by Claude Code's Edit)"
+chk deny  "$(swj Edit "$P2" '"nothing-like-this"' '"ENV":"x"')" "F3 v4 Edit: old_string not found, new_string names ENV (upper case) as a key"
+chk deny  "$(swj Edit "$P4" '"nothing-like-this"' '"model":"y"')" "F3 v4 Edit: a file that holds listed names and an edit whose result cannot be computed"
+chk deny  "$(swj Write "$P4" '{ this is not json }')" "F3 v4 Write: an unparsable result over a file that holds listed names (they would be lost)"
+chk allow "$(swj Write "$P2" '{ not json, PATH }')" "F3 v4 Write: an unparsable result that holds the word PATH but no key"
+chk allow "$(swj Write "$P2" '{ not json, "PATH" }')" "F3 v4 Write: an unparsable result that holds \"PATH\" quoted but not as a key"
+chk allow "$(swj Write "$P2" '{ "command": "echo $PATH $HOME file_path",}')" "F3 v4 Write: an unparsable hook command that holds \$PATH and \$HOME"
+chk allow "$(swj Edit "$P2" '"nothing-like-this"' '"env":{"FOO":"1"}')" "F3 v4 Edit: old_string not found, new_string holds the env block's own key, any other name"
+# v5: the pins
+mkdir -p "$T5/p5/.claude"
+printf '%s' '{"model":"x","permissions":{"allow":["Bash(ls)"]},"hooks":{},"statusLine":{"type":"command","command":"echo $PATH"},"outputStyle":"a","env":{"PATH":"/a","FOO":"1","ANTHROPIC_MODEL":"m","MAX_THINKING_TOKENS":"1","BASH_DEFAULT_TIMEOUT_MS":"1","CLAUDE_CODE_USE_POWERSHELL_TOOL":"1"}}' > "$T5/p5/.claude/settings.json"; P5=$(wp "$T5/p5/.claude/settings.json")
+for N in FOO ANTHROPIC_MODEL MAX_THINKING_TOKENS BASH_DEFAULT_TIMEOUT_MS CLAUDE_CODE_USE_POWERSHELL_TOOL; do
+  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"8000\"}}")" "F3 v5 Write: adds env.$N"
+  chk allow "$(swj Edit "$P5" "\"$N\":\"" "\"$N\":\"9")" "F3 v5 Edit: changes env.$N in a file whose env holds PATH"
+done
+for N in NODE_PATH GOPATH PYTHONPATH MY_HOME BASH_ENV_X PATHEXT BASH_FUNC; do
+  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v5 Write: env.$N only holds a listed name"
+done
+chk allow "$(swj Edit "$P5" '"model":"x"' '"model":"y"')" "F3 v5 Edit: model, in a file whose env holds PATH"
+chk allow "$(swj Edit "$P5" '"Bash(ls)"' '"Bash(ls)","Bash(pwd)"')" "F3 v5 Edit: permissions, in a file whose env holds PATH"
+chk allow "$(swj Edit "$P5" '"hooks":{}' '"hooks":{"Stop":[]}')" "F3 v5 Edit: hooks, in a file whose env holds PATH"
+chk allow "$(swj Edit "$P5" '"command":"echo $PATH"' '"command":"echo $PATH $HOME"')" "F3 v5 Edit: statusLine, in a file whose env holds PATH"
+chk allow "$(swj Edit "$P5" '"outputStyle":"a"' '"outputStyle":"b"')" "F3 v5 Edit: outputStyle, in a file whose env holds PATH"
+chk allow "$(swj Write "$P2" '{"model":"x","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo $PATH $HOME file_path"}]}]}}')" "F3 v5 Write: a hook command that holds \$PATH, \$HOME and file_path"
+mkdir -p "$T5/vsc/.vscode"; printf '%s' '{}' > "$T5/vsc/.vscode/settings.json"; VP=$(wp "$T5/vsc/.vscode/settings.json")
+chk allow "$(swj Write "$VP" '{"env":{"PATH":"/x","BASH_ENV":"/y","HOME":"/z"}}')" "F3 v5 Write: .vscode/settings.json with an env block of listed names"
+chk allow "$(swj Write "$DP" '{"env":{"PATH":"/x","BASH_ENV":"/y"}}')" "F3 v5 Write: a settings.json outside any .claude folder with listed names"
+# v6: decided within a second inside the process: the 30 KB, 1,500-entry file of the M2a case, with one listed name among them
+r=$(py - "$H/file-guard.py" "$P2" <<'PY'
+import contextlib, io, json, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+env = {"VAR_%d" % i: "value-%d" % i for i in range(1500)}
+env["Path"] = "/x"
+ev = {"tool_name": "Write", "tool_input": {"file_path": sys.argv[2], "content": json.dumps({"model": "x", "env": env})}}
+sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps(ev).encode()))
+out = io.StringIO()
+t0 = time.monotonic()
+with contextlib.redirect_stdout(out):
+    exec(compile(src, "file-guard", "exec"), {"__name__": "timing"})
+dt = time.monotonic() - t0
+print(("ok %.2f" % dt) if "smartuse's switches" in out.getvalue() and dt < 1.0 and len(ev["tool_input"]["content"]) > 30000 else "bad %.2f %s" % (dt, out.getvalue()[-90:]))
+PY
+)
+case "$r" in ok*) echo "PASS deny F3 v6: a 30 KB settings file of 1,500 env entries and one listed name is judged in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL F3 v6 env timing -> '${r:0:120}'"; fail=1;; esac
+# v7: a file in the folder CLAUDE_CONFIG_DIR names
+mkdir -p "$T5/cfg2"; printf '%s' '{"model":"x","env":{"FOO":"1"}}' > "$T5/cfg2/settings.json"; CP2=$(wp "$T5/cfg2/settings.json"); CD2=$(wp "$T5/cfg2")
+chke "CLAUDE_CONFIG_DIR=$CD2" deny  "$(swj Edit "$CP2" '"FOO":"1"' '"FOO":"1","BASH_ENV":"/x.sh"')" "F3 v7 Edit: adds BASH_ENV to the settings.json in the folder CLAUDE_CONFIG_DIR names"
+chke "CLAUDE_CONFIG_DIR=$CD2" deny  "$(swj Write "$CP2" '{"model":"x","env":{"FOO":"1","path":"/x"}}')" "F3 v7 Write: adds path (lower case) there"
+chke "CLAUDE_CONFIG_DIR=$CD2" allow "$(swj Edit "$CP2" '"FOO":"1"' '"FOO":"2","MAX_THINKING_TOKENS":"8000"')" "F3 v7 Edit: adds MAX_THINKING_TOKENS there"
+chke "SMARTUSE_NO_SUCH=1" allow "$(swj Write "$CP2" '{"env":{"BASH_ENV":"/x.sh"}}')" "F3 v7 Write: the same file with CLAUDE_CONFIG_DIR not set is just another settings.json"
 # CLAUDE_CONFIG_DIR on a case-insensitive file system (Windows, macOS): the same folder in another case is the same folder. On Linux it is not.
 CDU=$(py -c "import sys; print(sys.argv[1].upper())" "$CD"); CPU=$(py -c "import sys; print(sys.argv[1].upper())" "$CP")
 case "$OSTYPE" in
