@@ -51,19 +51,28 @@ def resolved(path, wait=3.0):   # os.path.realpath in a worker thread: "" when i
 # the folder CLAUDE_CONFIG_DIR names) may not be edited so that one of three values changes: this plugin's pluginConfigs entry (its
 # options), its enabledPlugins entry, or disableAllHooks (key names: code.claude.com/docs/en/settings-reference). The plugin is the plugin
 # id's name part, `smartuse@<marketplace>`, whatever the marketplace is called. Also compared: every `env` entry whose name starts with
-# CLAUDE_PLUGIN_OPTION_ (any case), and (0.7.8 F3) every `env` entry the hooks' start reads (START_ENV, START_PREFIX below; any case). Other edits of the file pass.
+# CLAUDE_PLUGIN_OPTION_ (any case), and (0.7.8 F3) every `env` entry the hooks' start reads (START_ENV, START_PREFIXES below; any case). Other edits of the file pass.
 SETTINGS_FILE = re.compile(r"(^|/)\.claude/settings(\.local)?\.json$", re.I)
 SETTINGS_NAME = re.compile(r"^settings(\.local)?\.json$", re.I)
 # 0.7.8 F3: the `env` block is copied into the session's environment, and the start of every hook reads some of it before any hook code runs:
 # bash's own start-up (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, exported functions BASH_FUNC_*), PATH (which bash and which python: py.sh), HOME and the
 # variables Windows builds it from (py.sh and six hooks; Python's expanduser reads USERPROFILE, then HOMEDRIVE + HOMEPATH), CLAUDE_CONFIG_DIR (is_settings_file),
 # CLAUDE_CODE_GIT_BASH_PATH (the bash that runs hook commands on Windows) and the system loader's own. A list is a list: a name not on it passes.
+# 0.7.8 R3 fix: CLAUDE_CODE_SHELL_PREFIX wraps every shell-form hook command (env-vars.md: "Command prefix that wraps shell commands Claude Code spawns: Bash
+# tool calls, hook commands, ..."), so `true` there turns every guard off; CLAUDE_CODE_SAFE_MODE ("... plugins, hooks, MCP servers ... do not load"); where
+# plugins load from: CLAUDE_CODE_PLUGIN_CACHE_DIR ("Override the plugins root directory"), CLAUDE_CODE_PLUGIN_DIRS ("Plugin directories to load for the
+# session"), CLAUDE_CODE_PLUGIN_SEED_DIR ("uses pre-cached plugins without re-cloning"); CLAUDE_CODE_PROCESS_WRAPPER ("Launch the processes Claude Code starts ...
+# through a corporate launcher": the docs do not say whether hooks are among them, so it is listed to be safe); GCONV_PATH (glibc loads its iconv modules from it).
+# The loader is named by prefix (LD_*, DYLD_*): the start of the upper-cased name, so OLD_PATH and BUILD_DIR pass. PYTHON* is not listed (PYTHONPATH is a pin).
 START_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CLAUDE_CONFIG_DIR",
-             "CLAUDE_CODE_GIT_BASH_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH")
+             "CLAUDE_CODE_GIT_BASH_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+             "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR",
+             "CLAUDE_CODE_PROCESS_WRAPPER", "GCONV_PATH")
 START_PREFIX = "BASH_FUNC_"
+START_PREFIXES = (START_PREFIX, "LD_", "DYLD_")
 _Q = "[\"“”]"   # a double quote, or the typographic one that Claude Code's Edit folds to a plain one
 # those names as quoted JSON keys only (a hook command that holds the word PATH is not caught); the block's own key `env` (exactly lower case) is not the variable ENV
-_START_KEY = _Q + "(?:(?-i:(?!env" + _Q + "))ENV|" + "|".join(n for n in START_ENV if n != "ENV") + "|" + START_PREFIX + "[^\"“”]*)" + _Q + r"\s*:"
+_START_KEY = _Q + "(?:(?-i:(?!env" + _Q + "))ENV|" + "|".join(n for n in START_ENV if n != "ENV") + "|(?:" + "|".join(START_PREFIXES) + ")[^\"“”]*)" + _Q + r"\s*:"
 SWITCH_NAMES = re.compile(r"pluginConfigs|enabledPlugins|disableAllHooks|CLAUDE_PLUGIN_OPTION_|\\u|" + _START_KEY, re.I)   # \u: a JSON escape can spell a key without the word
 OPTION_ENV = "CLAUDE_PLUGIN_OPTION_"   # the `env` block of a settings file sets the variables the guards read as the plugin's options: every such entry is compared too
 MAX_SETTINGS = 1 << 20
@@ -116,7 +125,7 @@ def switch_values(text):   # the three values and the kept env entries as one co
         return v
     def kept(k):   # an env name the guards read as an option (any case), or the hooks' start reads (0.7.8 F3)
         u = str(k).upper()
-        return u.startswith(OPTION_ENV) or u in START_ENV or u.startswith(START_PREFIX)
+        return u.startswith(OPTION_ENV) or u in START_ENV or u.startswith(START_PREFIXES)
     env = o.get("env")
     opts = {k: x for k, x in env.items() if kept(k)} if isinstance(env, dict) else None
     return json.dumps([pick(o.get("pluginConfigs")), pick(o.get("enabledPlugins")), o.get("disableAllHooks") or None, opts or None], sort_keys=True, default=str)
@@ -151,11 +160,57 @@ def edited(tool, ti, before):   # the text the tool call would leave in the file
             if text.strip():
                 return None
             text = n
-        elif o not in text:
-            return None   # not found verbatim: Claude Code's Edit may still match it (it handles typographic quotes its own way), so no result is predicted
         else:
-            text = text.replace(o, n) if e.get("replace_all") else text.replace(o, n, 1)
+            text = replaced(text, o, n, bool(e.get("replace_all")))
+            if text is None:
+                return None   # no reading of old_string matches: Claude Code's Edit may still match it its own way, so no result is predicted
     return text
+
+_FOLD = str.maketrans("“”‘’", "\"\"''")   # typographic quotes to plain ones, one character to one character: every position keeps
+
+def fold(s):
+    return s.translate(_FOLD)
+
+def occurrences(hay, needle, every):   # the offsets of the non-overlapping occurrences; [] when there are several and `every` is not set
+    if not every and hay.count(needle) != 1:
+        return []
+    at, i = [], hay.find(needle)
+    while i >= 0:
+        at.append(i)
+        i = hay.find(needle, i + len(needle))
+    return at
+
+def replaced(text, o, n, every):   # text with o replaced by n; None when no reading of o matches (exactly once, unless every)
+    if o in text:
+        return text.replace(o, n) if every else text.replace(o, n, 1)
+    # 0.7.8 R3 fix: Claude Code's Edit may match an old_string that is not in the file verbatim: typographic quotes folded to plain ones, and an old_string
+    # whose line ends are LF over a CRLF file (or CRLF over an LF one). The same readings are tried; one that matches is spliced into the ORIGINAL text.
+    crlf = lambda s: s.replace("\r\n", "\n").replace("\n", "\r\n")
+    lf = lambda s: s.replace("\r\n", "\n")
+    readings = [(o, n)]
+    if "\n" in o and "\r\n" in text:
+        readings.append((crlf(o), crlf(n)))
+    if "\r\n" in o:
+        readings.append((lf(o), lf(n)))
+    ft = fold(text)
+    for ro, rn in readings:
+        for hay, needle in ((text, ro), (ft, fold(ro))):
+            at = occurrences(hay, needle, every)
+            if at:
+                out, pos = [], 0
+                for i in at:
+                    out += [text[pos:i], rn]
+                    pos = i + len(ro)
+                out.append(text[pos:])
+                return "".join(out)
+    return None
+
+# a name that an edit of unknown result could form across its boundary (a key renamed, a prefix or suffix cut off): any listed or switch name in the file text
+FILE_NAMES = tuple(n.upper() for n in START_ENV + START_PREFIXES) + ("PLUGINCONFIGS", "ENABLEDPLUGINS", "DISABLEALLHOOKS", OPTION_ENV)
+
+def holds_name(text):   # typographic quotes folded; the env block's own key `"env"` is not a name
+    u = fold(text).replace('"env"', '""').upper()
+    return any(n in u for n in FILE_NAMES)
 
 def switch_change(tool, ti, paths):   # True: the call would change one of the three values (or cannot be shown not to)
     before = read_settings(paths)
@@ -165,7 +220,9 @@ def switch_change(tool, ti, paths):   # True: the call would change one of the t
         if bv is not None and bv != EMPTY:   # the file holds a switch value and the call cannot be shown to keep it
             return True
         parts = [ti.get("content")] if tool == "Write" else [x for e in (ti.get("edits") or [ti]) if isinstance(e, dict) for x in (e.get("old_string"), e.get("new_string"))]
-        return bool(SWITCH_NAMES.search("\n".join(p for p in parts if isinstance(p, str))))   # a file that holds none: decided by what the call names
+        if SWITCH_NAMES.search("\n".join(p for p in parts if isinstance(p, str))):   # a file that holds none: decided by what the call names ...
+            return True
+        return isinstance(before, str) and holds_name(before)   # ... and by what the file holds: a name in it may be formed across the edit (0.7.8 R3 fix)
     av = switch_values(after)
     if av is not None:
         return av != (EMPTY if bv is None else bv)   # the file as it was is unknown (unreadable or over 1 MB): anything the result holds is a change
