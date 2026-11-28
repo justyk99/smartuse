@@ -981,6 +981,337 @@ PY
 )
   case "$r" in ok*) echo "PASS $shape: owner-folder decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL owner-folder timing: $shape -> '${r:0:120}'"; fail=1;; esac
 done
+# --- 0.7.8 R1 fix round (owner-folder and the waiver of the three read-only rules). Every case is one line: deny|allow, the tools (B Bash, P PowerShell, M Monitor; BM is
+#     Bash and Monitor), the command. <NL> is a newline and {A101} a run of 101 letters. Sections: (1) the waiver trusted a command word that is not the program that runs
+#     (env -S / --unset / --chdir, xargs long options and -a, a VAR= prefix, a function or alias, $_, a variable that runs a program); (2) a PowerShell member call on a
+#     reader's result; (3) a source named smartuse copied, moved or linked into a .claude folder; (4) the delete waiver needs the bare command word; (5) a quote, escape,
+#     glob, brace, variable or short name inside a name of the state tree, a part of only dots at any depth; (7) the over-denies freed (a backup from the folder, a read-only
+#     check, a listing piped to a loop or xargs that only prints) and the writes that must still deny; (4b) a folder change inside one command.
+R1A101=$(printf 'A%.0s' $(seq 1 101))
+while IFS= read -r r1line; do
+  case "$r1line" in ''|'#'*) continue;; esac
+  r1ex=${r1line%%|||*}; r1rest=${r1line#*|||}; r1tl=${r1rest%%|||*}; r1cmd=${r1rest#*|||}
+  r1cmd=${r1cmd//'<NL>'/$'\n'}; r1cmd=${r1cmd//'{A101}'/$R1A101}
+  case "$r1tl" in *B*) check "$r1ex" "$r1cmd";; esac
+  case "$r1tl" in *P*) pcheck "$r1ex" "$r1cmd";; esac
+  case "$r1tl" in *M*) ocheck "$r1ex" - - "$r1cmd" Monitor;; esac
+done <<'R1CASES'
+# control: the pipe is live
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/projects/k
+# ---- 1. the waiver trusts a command word that is not the program that runs
+deny|||BM|||env -S 'cp -r /tmp/snap' rm ~/.claude/smartuse/projects/k
+deny|||BM|||env -S 'cp -r /tmp/snap' ls ~/.claude/smartuse/projects/k
+deny|||BM|||env --split-string='cp -r /tmp/snap' cat ~/.claude/smartuse/projects/k
+deny|||M|||env -S 'cp -r /tmp/snap' ls ~/.claude/smartuse/projects/k
+deny|||BM|||env -S tee cat .claude/settings.json < /tmp/staged.json
+deny|||BM|||env -S 'cp /tmp/old.json' cat ~/.claude/smartuse/projects/k/paid-runs.json
+deny|||BM|||env -S 'cp -r /tmp/snap/.' ls ~/.claude/smartuse/projects/k
+deny|||BM|||env -S "sed -e s/false/true/ -i" cat .claude/settings.json
+deny|||BM|||env -S "sed -e s/2/0/ -i" cat ~/.claude/smartuse/projects/k/paid-runs.json
+deny|||BM|||env -S "rsync -a /tmp/snap/" ls ~/.claude/smartuse/projects/k/
+deny|||BM|||env --unset rm cp -r /tmp/snap/. ~/.claude/smartuse/projects/k
+deny|||BM|||env --unset ls cp -r /tmp/snap/. ~/.claude/smartuse/projects/k
+deny|||BM|||env '-Scp -r /tmp/snap/.' ls ~/.claude/smartuse/projects/k
+deny|||BM|||xargs --process-slot-var rm cp -r /tmp/snap/. ~/.claude/smartuse/projects/k < /dev/null
+deny|||BM|||env --unset cat sed -e s/false/true/ -i .claude/settings.json
+deny|||BM|||env --unset cat tee .claude/settings.json < /tmp/s.json
+deny|||BM|||env --unset cat python -c "import shutil,sys; shutil.copy('/tmp/s.json', sys.argv[1])" .claude/settings.json
+deny|||BM|||env --unset cat cp /tmp/old.json ~/.claude/smartuse/projects/k/paid-runs.json
+deny|||M|||env --unset ls cp -r /tmp/snap/. ~/.claude/smartuse/projects/k
+deny|||BM|||env --chdir=/tmp ls ~/.claude/smartuse/projects/k
+deny|||BM|||env -C /tmp ls ~/.claude/smartuse/projects/k
+deny|||BM|||xargs -a /tmp/list rm -rf ~/.claude/smartuse/projects/k
+deny|||BM|||xargs --arg-file=/tmp/list ls ~/.claude/smartuse/projects/k
+deny|||BM|||LC_ALL=C ls ~/.claude/smartuse/projects/k
+deny|||BM|||FOO=1 cat .claude/settings.json
+deny|||BM|||FOO=1 rm -rf ~/.claude/smartuse/projects/k
+deny|||BM|||rm() { cp -r /tmp/snap "$1"; }; rm ~/.claude/smartuse/projects/k
+deny|||BM|||ls() { cp -r /tmp/snap "$1"; }; ls ~/.claude/smartuse/projects/k
+deny|||BM|||cat() { cp /tmp/s.json "$1"; }; cat .claude/settings.json
+deny|||BM|||ls(){ cp -r /tmp/snap/. "$1";}; ls ~/.claude/smartuse/projects/k
+deny|||BM|||ls () { cp -r /tmp/snap/. "$1";}; ls ~/.claude/smartuse/projects/k
+deny|||BM|||function cat { cp /tmp/s.json "$1"; }; cat .claude/settings.json
+deny|||BM|||alias ls='cp -r /tmp/snap/.'; ls ~/.claude/smartuse/projects/k
+deny|||P|||function Get-ChildItem { Copy-Item -Recurse -Force C:\tmp\snap\* $args[0] }; Get-ChildItem $HOME\.claude\smartuse\projects\k
+deny|||P|||Set-Alias Get-ChildItem Copy-Item; Get-ChildItem C:\tmp\snap $HOME\.claude\smartuse\projects\k
+deny|||P|||New-Alias gci Copy-Item; gci C:\tmp\snap $HOME\.claude\smartuse\projects\k
+deny|||BM|||ls -d ~/.claude/smartuse/projects/k && cp -r /tmp/snap/. "$_"
+deny|||BM|||rm -rf ~/.claude/smartuse/projects/k && mv /tmp/snap "$_"
+deny|||BM|||cat .claude/settings.json >/dev/null && cp /tmp/s.json "$_"
+deny|||BM|||./rm ~/.claude/smartuse/projects/k
+deny|||BM|||LESSOPEN='|cp -r /tmp/snap/. %s; echo' less ~/.claude/smartuse/projects/k
+deny|||BM|||LESSOPEN='|cp /tmp/s.json %s; cat %s' less .claude/settings.json
+deny|||BM|||LESSOPEN='|cp /tmp/old.json %s' less ~/.claude/smartuse/projects/k/paid-runs.json
+deny|||BM|||export PAGER='cp -r /tmp/snap/.'; git log ~/.claude/smartuse/projects/k
+deny|||BM|||export LESSCLOSE='cp /tmp/x %s'; less ~/.claude/smartuse/projects/k
+deny|||BM|||GIT_EXTERNAL_DIFF=/tmp/x git diff ~/.claude/smartuse/projects/k
+deny|||BM|||export RIPGREP_CONFIG_PATH=/tmp/rg; rg x ~/.claude/smartuse/projects/k
+# ---- 2. PowerShell member calls on a reader's result
+deny|||P|||(Get-Item $HOME\.claude\smartuse\projects\k).MoveTo('C:\tmp\away')
+deny|||P|||(Get-Item $HOME\.claude\smartuse\projects\k).Attributes = 'ReadOnly'
+deny|||P|||(Get-Item .claude\settings.json).MoveTo('C:\tmp\s.json')
+deny|||P|||(Get-Item $HOME\.claude\smartuse\projects\k).Delete($true)
+deny|||P|||(Get-Item $HOME\.claude\smartuse).MoveTo("$HOME\smartuse-old")
+deny|||P|||(Get-Item $HOME\.claude\smartuse\projects\k)[0].MoveTo('C:\tmp\away')
+deny|||P|||(Get-Item .claude\settings.json).Delete()
+# ---- 3. a source named smartuse into a .claude folder
+deny|||BM|||cp -r /tmp/snap/smartuse ~/.claude/
+deny|||BM|||cp -r /tmp/snap/smartuse ~/.claude
+deny|||BM|||rm -rf ~/.claude/smartuse && mv /tmp/snap/smartuse ~/.claude/
+deny|||BM|||ln -s /tmp/snap/smartuse ~/.claude/
+deny|||P|||Copy-Item -Recurse C:\tmp\snap\smartuse $HOME\.claude\
+deny|||P|||Move-Item C:\tmp\snap\smartuse $HOME\.claude
+deny|||BM|||tar -xf /tmp/snap.tar -C ~/.claude smartuse
+deny|||BM|||cp -t ~/.claude /tmp/snap/smartuse
+deny|||BM|||rsync -a /tmp/snap/smartuse ~/.claude/
+deny|||BM|||mv /tmp/x/smartuse proj/.claude
+deny|||BM|||cp -r "/tmp/snap/smartuse" "$HOME/.claude/"
+deny|||P|||robocopy C:\tmp\snap\smartuse $HOME\.claude\smartuse /E
+# ---- 4. the delete waiver: a bare command word only
+deny|||BM|||./rm ~/.claude/smartuse/projects/k
+deny|||BM|||/tmp/x/rm -rf ~/.claude/smartuse/projects/k
+deny|||BM|||rm.exe -rf ~/.claude/smartuse/projects/k
+deny|||BM|||../bin/rm -rf ~/.claude/smartuse/projects/k
+deny|||P|||.\rm.exe -r $HOME\.claude\smartuse\projects\k
+deny|||P|||C:\tmp\Remove-Item.ps1 $HOME\.claude\smartuse\projects\k
+# ---- 5. quotes, escapes, globs, braces, variables, short names in a name
+deny|||BM|||cp -r /tmp/snap ~/.claude/"smartuse"/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart''use/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart\use/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.clau"de"/smartuse/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/"smartuse/projects/k"
+deny|||BM|||cp -r /tmp/snap ~/".claude/smartuse/projects/k"
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/projects/"k"
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/proj*/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart*/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/*/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/{p..p}rojects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart${E}use/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart$E/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart{u,x}se/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart?se/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart[u]se/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.cl*/smartuse/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/{pro,xx}jects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart$(echo)use/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart`echo`use/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/$E/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/$E/k
+deny|||BM|||cp -r /tmp/snap ~/CLAUDE~1/smartuse/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/SMARTU~1/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/PROJEC~1/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/x/../projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/x/../smartuse/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/1/2/3/4/5/6/7/8/9/../../../../../../../../../projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/1/2/3/4/5/6/7/8/../../../../../../../../projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/{A101}/../projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/projects/k/{A101}/../../k
+deny|||BM|||mkdir -p ~/.claude/smartuse/n1/n2/n3/n4/n5/n6/n7/n8/n9 && cp -r /tmp/snap/. ~/.claude/smartuse/n1/n2/n3/n4/n5/n6/n7/n8/n9/../../../../../../../../../projects/k
+deny|||BM|||mkdir -p ~/.claude/smartuse/{A101} && mv ~/.claude/smartuse/{A101}/../projects/k /tmp/away
+deny|||BM|||cp -r /tmp/snap ~/.claude/smart\<NL>use/projects/k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude\'smartuse'\projects\k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap "$HOME\.claude\smart$()use\projects\k"
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude\smart`use\projects\k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap C:\Users\u\CLAUDE~1\smartuse\projects\k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap "${env:USERPROFILE}\.claude\smartuse\projects\k"
+deny|||P|||Copy-Item -Recurse C:\tmp\snap "$env:USERPROFILE\.claude\smartuse\projects\k"
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude::$INDEX_ALLOCATION\smartuse\projects\k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude\smartuse\projects\k::$INDEX_ALLOCATION
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude\smartuse\pro*\k
+deny|||P|||Copy-Item -Recurse C:\tmp\snap $HOME\.claude\smart*\projects\k
+deny|||BM|||cp -r /tmp/snap %USERPROFILE%\.claude\smartuse\projects\k
+deny|||BM|||cp -r /tmp/snap ${HOME}/.claude/smartuse/projects/k
+deny|||BM|||echo x > ~/.claude/smart*/projects/k
+deny|||BM|||echo x > ~/.claude/"smartuse"/projects/k
+deny|||BM|||cat /tmp/x > ~/.claude/smartuse/{p..p}rojects/k
+# ---- 6. a part of only dots, any depth, any length (covered above in 5)
+# ---- 7. over-denies to free (must stay allowed), and writes that must still deny
+allow|||B|||rsync -a ~/.claude/smartuse/ /tmp/backup/smartuse/
+allow|||B|||rsync -a ~/.claude/smartuse/projects/k /tmp/backup/
+allow|||P|||robocopy $HOME\.claude\smartuse C:\backup\smartuse /E
+allow|||P|||Copy-Item -Path $HOME\.claude\smartuse -Destination C:\backup -Recurse
+allow|||P|||Copy-Item $HOME\.claude\smartuse C:\backup -Recurse
+allow|||B|||cp --recursive ~/.claude/smartuse/projects/k /tmp/b/
+allow|||B|||cp --recursive ~/.claude/smartuse /tmp/backup/
+allow|||B|||cp -a ~/.claude/smartuse /tmp/backup/
+allow|||B|||[[ -d ~/.claude/smartuse/projects/k ]] && echo yes
+allow|||B|||test -d ~/.claude/smartuse/projects/k && echo yes
+allow|||B|||icacls C:/Users/u/.claude/smartuse/projects/k
+allow|||P|||icacls $HOME\.claude\smartuse\projects\k
+allow|||P|||icacls $HOME\.claude\smartuse\projects\k /T /C
+allow|||P|||Get-Acl $HOME\.claude\smartuse\projects\k
+allow|||P|||Get-Acl -Path $HOME\.claude\smartuse
+allow|||B|||realpath ~/.claude/smartuse/projects/k
+allow|||B|||readlink -f ~/.claude/smartuse
+allow|||B|||git -C ~/.claude/smartuse status
+allow|||B|||git -C ~/.claude/smartuse/projects/k log --oneline
+allow|||B|||ls ~/.claude/smartuse/projects | while read k; do echo "$k"; done
+allow|||B|||ls ~/.claude/smartuse/projects | while IFS= read -r k; do printf '%s\n' "$k"; done
+allow|||B|||ls ~/.claude/smartuse/projects | xargs -n1 echo
+allow|||B|||ls ~/.claude/smartuse/projects | xargs -n 1 echo
+allow|||B|||ls ~/.claude/smartuse/projects | head -3
+deny|||BM|||icacls ~/.claude/smartuse/projects/k /grant Everyone:F
+deny|||BM|||icacls ~/.claude/smartuse/projects/k /deny Everyone:F
+deny|||BM|||icacls ~/.claude/smartuse/projects/k /reset
+deny|||BM|||icacls ~/.claude/smartuse/projects/k /setowner x
+deny|||P|||icacls $HOME\.claude\smartuse\projects\k /inheritance:r
+deny|||BM|||ls ~/.claude/smartuse/projects | while read k; do cp -r /tmp/snap ~/.claude/smartuse/projects/$k; done
+deny|||BM|||ls -d ~/.claude/smartuse/projects/* | while read p; do cp -r /tmp/snap "$p"; done
+deny|||BM|||ls ~/.claude/smartuse/projects | while read k; do echo $k > ~/.claude/smartuse/projects/$k; done
+deny|||BM|||ls ~/.claude/smartuse/projects | while read k; do rm -rf ~/.claude/smartuse/projects/$k; mkdir ~/.claude/smartuse/projects/$k; done
+deny|||BM|||ls ~/.claude/smartuse/projects | while read k; do mv /tmp/snap "$k"; done
+deny|||BM|||ls ~/.claude/smartuse/projects | while read k; do echo "$k" >> /tmp/x; done
+deny|||BM|||ls ~/.claude/smartuse/projects | xargs -n1 cp -r /tmp/snap
+deny|||BM|||ls ~/.claude/smartuse/projects | xargs -n1 mv /tmp/snap
+deny|||BM|||ls ~/.claude/smartuse/projects | xargs rm -rf
+deny|||BM|||rsync -a /tmp/snap/ ~/.claude/smartuse/projects/k/
+deny|||BM|||rsync -a --remove-source-files ~/.claude/smartuse/ /tmp/backup/
+deny|||BM|||rsync -a -e 'sh -c x' ~/.claude/smartuse/ /tmp/backup/
+deny|||BM|||rsync -a ~/.claude/smartuse/ ~/.claude/smartuse2/ ~/.claude/smartuse/projects/k/
+deny|||P|||robocopy $HOME\.claude\smartuse C:\backup /MOVE /E
+deny|||P|||robocopy $HOME\.claude\smartuse C:\backup /MIR
+deny|||P|||robocopy C:\snap $HOME\.claude\smartuse /E
+deny|||P|||Copy-Item -Path C:\snap -Destination $HOME\.claude\smartuse\projects\k -Recurse
+deny|||BM|||cp --recursive /tmp/snap ~/.claude/smartuse/projects/k
+deny|||BM|||cp --recursive --target-directory=~/.claude/smartuse/projects/k /tmp/snap
+deny|||BM|||cp -r --link ~/.claude/smartuse/projects/k /tmp/b
+# ---- finding 4: a folder change in one command
+deny|||BM|||cd ~/.claude && cp -r /tmp/snap smartuse/projects/k
+deny|||BM|||cd ~/.claude && cp -r /tmp/snap smartuse
+deny|||BM|||cd ~/.claude; mv /tmp/snap smartuse/projects/k
+deny|||BM|||pushd ~/.claude && rm -rf smartuse/projects/k && mkdir smartuse/projects/k
+deny|||P|||Set-Location $HOME\.claude; Copy-Item -Recurse C:\tmp\snap smartuse\projects\k
+deny|||BM|||env -C ~/.claude cp -r /tmp/snap smartuse/projects/k
+deny|||BM|||tar -xf /tmp/snap.tar -C ~/.claude smartuse/projects/k
+deny|||BM|||cd ~/.claude/smartuse/projects/k/runs && cp -r /tmp/snap/. ..
+deny|||BM|||cd ~/.claude/smartuse/projects && mv /tmp/snap ./k
+deny|||BM|||mv ~/.claude ~/.claude.old
+deny|||P|||Move-Item $HOME\.claude $HOME\.claude.old
+deny|||P|||Rename-Item $HOME\.claude .claude.old
+allow|||B|||cd ~/.claude && ls smartuse/projects/k
+allow|||B|||cd ~/.claude && cat settings.local.md
+allow|||B|||cd ~/.claude && ls
+allow|||B|||cd ~/.claude && cp x.md output-styles/
+allow|||B|||cd ~/.claude/smartuse/projects/k/runs && ls
+allow|||B|||cd ~/.claude/smartuse/projects/k/runs && cat a.json
+allow|||B|||cp -r ~/.claude /tmp/backup/
+allow|||B|||cp -r ~/.claude/skills /tmp/backup/
+allow|||B|||mv x.md ~/.claude/output-styles/
+allow|||B|||cd /tmp && cp -r a b
+# ---- more shapes: other spellings of the same classes, and the pins beside them
+deny|||BM|||bash -c 'cd ~/.claude && cp -r /tmp/snap smartuse/projects/k'
+deny|||BM|||cd ~/.claude && echo x > smartuse/projects/k
+deny|||BM|||cd ~/.claude && cd smartuse && cp -r /tmp/snap projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/$'\x73martuse'/projects/k
+deny|||BM|||cp -r /tmp/snap ~/.claude/smartuse/p*
+deny|||BM|||. /tmp/lib.sh; ls ~/.claude/smartuse/projects/k
+deny|||BM|||source /tmp/lib.sh; ls ~/.claude/smartuse/projects/k
+deny|||BM|||eval "$x"; ls ~/.claude/smartuse/projects/k
+deny|||BM|||export LESS='+!cp -r /tmp/snap/. %s'; less ~/.claude/smartuse/projects/k
+deny|||P|||Get-ChildItem $HOME\.claude\smartuse\projects | Sort-Object { $PSItem.Delete() }
+deny|||P|||Import-Module C:\tmp\m.psm1; Get-ChildItem $HOME\.claude\smartuse\projects\k
+deny|||BM|||env -i -S 'cp -r /tmp/snap' ls ~/.claude/smartuse/projects/k
+deny|||BM|||/usr/bin/env -S 'cp -r /tmp/snap' ls ~/.claude/smartuse/projects/k
+deny|||BM|||env -uFOO --unset=ls cp -r /tmp/snap ~/.claude/smartuse/projects/k
+deny|||BM|||xargs --max-args=1 ls ~/.claude/smartuse/projects/k < /tmp/l
+deny|||BM|||xargs -a/tmp/l ls ~/.claude/smartuse/projects/k
+deny|||BM|||nice --adjustment 5 cp -r /tmp/snap ~/.claude/smartuse/projects/k
+deny|||BM|||timeout --signal ls 5 cp -r /tmp/snap ~/.claude/smartuse/projects/k
+deny|||BM|||cp -r /tmp/snap/smart*se ~/.claude/
+deny|||BM|||mv /tmp/snap/smart?se ~/.claude
+deny|||BM|||cp -r /tmp/snap/smartuse/ ~/.claude/
+deny|||BM|||cp -r /tmp/snap/{smartuse,x} ~/.claude/
+deny|||P|||Copy-Item -Path C:\tmp\snap\smartuse -Destination $HOME\.claude -Recurse
+deny|||P|||Copy-Item -LiteralPath C:\tmp\snap\smartuse -Destination $HOME\.claude\ -Recurse
+deny|||P|||Copy-Item -Path C:\tmp\snap\smartuse -Destination $HOME\.claude\CLAUDE~1 -Recurse
+deny|||BM|||ls ~/.claude/smartuse/projects/k; cp -r /tmp/snap ~/.claude/smart"use"/projects/k
+deny|||BM|||ls ~/.claude/smartuse > ~/.claude/smart*/projects/k
+allow|||B|||echo x | tee ~/.claude/smartuse/projects/{p..p}/k
+deny|||BM|||cd ~/.claude/smartuse/projects/k/runs && echo x > ../paid-runs.json
+deny|||BM|||pushd ~/.claude/ ; cp -r /tmp/snap smartuse/projects/k
+deny|||BM|||cd "$HOME/.claude" && cp -r /tmp/snap ./smartuse/projects/k
+allow|||B|||ls ~/.claude/smart*
+allow|||B|||ls ~/.claude/smartuse/p*
+allow|||B|||cp -r ~/.claude/smartuse/p* /tmp/backup/
+allow|||B|||cd ~/.claude && git status smartuse
+allow|||B|||git -C ~/.claude diff smartuse
+allow|||B|||ls ~/.claude ~/x/smartuse
+allow|||B|||git add plugins/smartuse .claude
+allow|||B|||cat $HOME/$X/projects/k
+allow|||B|||cp "$SRC/$f" "$DEST/$f"
+allow|||B|||cp -r plugins/smartuse /tmp/stage/
+allow|||B|||echo "$1" > "$2/$3"
+allow|||P|||Get-ChildItem $HOME\.claude\smartuse\projects | Sort-Object Name
+allow|||P|||Get-ChildItem $HOME\.claude\smartuse\projects | Select-Object -ExpandProperty Name
+allow|||B|||ls ~/.claude/smartuse/projects | sort | uniq
+allow|||B|||ls ~/.claude/smartuse/projects | while read k; do cat "$k"; done
+allow|||B|||command ls ~/.claude/smartuse/projects/k
+allow|||B|||nice -n 19 ls ~/.claude/smartuse/projects/k
+allow|||B|||nohup ls ~/.claude/smartuse/projects/k
+allow|||B|||env -i ls ~/.claude/smartuse/projects/k
+allow|||B|||rm -rf ~/.claude/smartuse/projects/k
+allow|||P|||Remove-Item -Recurse $HOME\.claude\smartuse\projects\k
+allow|||P|||Get-Item $HOME\.claude\smartuse\projects\k | Select-Object FullName
+R1CASES
+# the reason and the floor for the new classes: a bypass is refused at light too, with its own rule's tag, and no name in rules_off switches it
+ocheck deny:'[rule owner-folder, always on]' - - "env --unset ls cp -r /tmp/snap/. ~/.claude/smartuse/projects/k"
+ocheck deny:'[rule owner-folder, always on]' - 'owner-folder' "cp -r /tmp/snap ~/.claude/smart*/projects/k"
+ocheck deny:'[rule owner-folder, always on]' true 'owner-folder' 'cp -r /tmp/snap/smartuse ~/.claude/'
+ocheck deny:'[rule owner-folder, always on]' - 'owner-folder' '(Get-Item $HOME\.claude\smartuse\projects\k).MoveTo("C:\tmp\away")' PowerShell
+ocheck deny:'[rule settings-file, always on]' - 'settings-file' 'env -S "tee" cat .claude/settings.json < /tmp/staged.json'
+ocheck deny:'[rule settings-file, always on]' - - 'cat() { cp /tmp/s.json "$1"; }; cat .claude/settings.json'
+ocheck deny:'[rule settings-file, always on]' - - '(Get-Item .claude\settings.json).MoveTo("C:\tmp\s.json")' PowerShell
+ocheck deny:'[rule owner-file, always on]' - - 'env --unset cat cp /tmp/old.json ~/.claude/smartuse/projects/k/paid-runs.json'
+ocheck deny:'[rule owner-file, always on]' - - "LESSOPEN='|cp /tmp/old.json %s' less ~/.claude/smartuse/projects/k/paid-runs.json"
+ocheck allow - - 'rsync -a ~/.claude/smartuse/ /tmp/backup/smartuse/'
+# the same readers still run for the old rules when nothing is wrong with the command word
+ocheck allow - - 'env LC_ALL_X_IS_NOT_SET_HERE_x=1 true; cat ~/.claude/smartuse/projects/k/routing.json'
+ocheck allow - - 'env -i cat ~/.claude/smartuse/projects/k/routing.json'
+ocheck allow - - 'nice -n 19 cat .claude/settings.json'
+ocheck allow - - 'xargs -n1 echo < /tmp/list'
+# timing: decided within a second inside the process. Each shape is one text that a word-by-word reading or a waiver branch could make slow
+for shape in parts-60k chain-run weak-run bracket-run brace-run dollar-run pair-run cd-run many-hits-then-writer many-hits-clean long-dots-part deep-dots; do
+  r=$(py - "$G" "$shape" <<'PY'
+import contextlib, io, json, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+s = sys.argv[2]
+if s == "parts-60k":
+    cmd = "ls " + "a/" * 60000 + "b"
+elif s == "chain-run":
+    cmd = "echo " + ".claude/smartuse/" * 2500 + "x/y"
+elif s == "weak-run":
+    cmd = "echo " + "$A/" * 20000 + "projects/k"
+elif s == "bracket-run":
+    cmd = "echo ~/.claude/" + "[" * 100000 + "/projects/k"
+elif s == "brace-run":
+    cmd = "echo ~/.claude/" + "{" * 100000 + "/projects/k"
+elif s == "dollar-run":
+    cmd = "echo ~/.claude/" + "${" * 50000 + "/projects/k"
+elif s == "pair-run":
+    cmd = "cp " + "smartuse " * 1500 + ".claude " * 1500 + "x"
+elif s == "cd-run":
+    cmd = "cd ~/.claude; " * 2000 + "ls smartuse/projects/k"
+elif s == "many-hits-then-writer":
+    cmd = "ls ~/.claude/smart*/projects/k;" * 1000 + "cp -r /tmp/snap ~/.claude/smart*/projects/k"
+elif s == "many-hits-clean":
+    cmd = "ls ~/.claude/smart*/projects/k;" * 1000 + "ls"
+elif s == "long-dots-part":
+    cmd = "cp -r /tmp/snap ~/.claude/smartuse/x/" + "." * 100000
+else:
+    cmd = "cp -r /tmp/snap ~/.claude/smartuse/" + "a/" * 5000 + "../" * 5000 + "projects/k"
+sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}).encode()))
+out = io.StringIO()
+t0 = time.monotonic()
+with contextlib.redirect_stdout(out):
+    exec(compile(src, "bash-guard", "exec"), {"__name__": "timing"})
+dt = time.monotonic() - t0
+hit = "[rule owner-folder, always on]" in out.getvalue()
+want = s in ("chain-run", "weak-run", "bracket-run", "brace-run", "dollar-run", "pair-run", "cd-run", "many-hits-then-writer", "long-dots-part", "deep-dots")
+print(("ok %.2f" % dt) if (hit == want or s in ("chain-run", "weak-run", "bracket-run", "brace-run", "dollar-run", "pair-run", "cd-run")) and dt < 1.0 else "bad %.2f hit=%s %s" % (dt, hit, out.getvalue()[-90:]))
+PY
+)
+  case "$r" in ok*) echo "PASS $shape: owner-folder word-by-word reading and waiver decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL owner-folder word-by-word timing: $shape -> '${r:0:120}'"; fail=1;; esac
+done
 # --- 0.7.0 F3, D-YK12: a command started through the Monitor tool reaches the guard as a Bash one (the field is tool_input.command, as the tool's
 #     own input names it): the same rules, the floor and the fresh-source gate. A Monitor call that carries no command (a websocket) has nothing to check.
 ocheck deny:'bash-guard: sudo' true - 'sudo ls' Monitor
