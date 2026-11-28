@@ -51,13 +51,24 @@ def resolved(path, wait=3.0):   # os.path.realpath in a worker thread: "" when i
 # the folder CLAUDE_CONFIG_DIR names) may not be edited so that one of three values changes: this plugin's pluginConfigs entry (its
 # options), its enabledPlugins entry, or disableAllHooks (key names: code.claude.com/docs/en/settings-reference). The plugin is the plugin
 # id's name part, `smartuse@<marketplace>`, whatever the marketplace is called. Also compared: every `env` entry whose name starts with
-# CLAUDE_PLUGIN_OPTION_ (any case). Other edits of the file pass.
+# CLAUDE_PLUGIN_OPTION_ (any case), and (0.7.8 F3) every `env` entry the hooks' start reads (START_ENV, START_PREFIX below; any case). Other edits of the file pass.
 SETTINGS_FILE = re.compile(r"(^|/)\.claude/settings(\.local)?\.json$", re.I)
 SETTINGS_NAME = re.compile(r"^settings(\.local)?\.json$", re.I)
-SWITCH_NAMES = re.compile(r"pluginConfigs|enabledPlugins|disableAllHooks|CLAUDE_PLUGIN_OPTION_|\\u", re.I)   # \u: a JSON escape can spell a key without the word
+# 0.7.8 F3: the `env` block is copied into the session's environment, and the start of every hook reads some of it before any hook code runs:
+# bash's own start-up (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, exported functions BASH_FUNC_*), PATH (which bash and which python: py.sh), HOME and the
+# variables Windows builds it from (py.sh and six hooks; Python's expanduser reads USERPROFILE, then HOMEDRIVE + HOMEPATH), CLAUDE_CONFIG_DIR (is_settings_file),
+# CLAUDE_CODE_GIT_BASH_PATH (the bash that runs hook commands on Windows) and the system loader's own. A list is a list: a name not on it passes.
+START_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CLAUDE_CONFIG_DIR",
+             "CLAUDE_CODE_GIT_BASH_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH")
+START_PREFIX = "BASH_FUNC_"
+_Q = "[\"“”]"   # a double quote, or the typographic one that Claude Code's Edit folds to a plain one
+# those names as quoted JSON keys only (a hook command that holds the word PATH is not caught); the block's own key `env` (exactly lower case) is not the variable ENV
+_START_KEY = _Q + "(?:(?-i:(?!env" + _Q + "))ENV|" + "|".join(n for n in START_ENV if n != "ENV") + "|" + START_PREFIX + "[^\"“”]*)" + _Q + r"\s*:"
+SWITCH_NAMES = re.compile(r"pluginConfigs|enabledPlugins|disableAllHooks|CLAUDE_PLUGIN_OPTION_|\\u|" + _START_KEY, re.I)   # \u: a JSON escape can spell a key without the word
 OPTION_ENV = "CLAUDE_PLUGIN_OPTION_"   # the `env` block of a settings file sets the variables the guards read as the plugin's options: every such entry is compared too
 MAX_SETTINGS = 1 << 20
-SWITCH_WHY = "file-guard: this edit would change smartuse's switches. That is the owner's action: /plugin configure or /config."
+SWITCH_WHY = ("file-guard: this edit would change smartuse's switches or the environment its hooks start in (an env entry such as PATH, HOME or BASH_ENV). "
+              "That is the owner's action: /plugin configure or /config.")
 
 def norm(f):
     return os.path.normcase(os.path.normpath(f)).replace("\\", "/")
@@ -90,7 +101,7 @@ def same_dir(a, b, wait=1.0):   # os.path.samefile in a worker thread: False whe
     t.start(); t.join(wait)
     return bool(out and out[0])
 
-def switch_values(text):   # the three values as one comparable string; None when the text does not parse (or is over 1 MB)
+def switch_values(text):   # the three values and the kept env entries as one comparable string; None when the text does not parse (or is over 1 MB)
     if len(text) > MAX_SETTINGS:
         return None
     try:
@@ -103,8 +114,11 @@ def switch_values(text):   # the three values as one comparable string; None whe
         if isinstance(v, dict):
             return {k: x for k, x in v.items() if str(k).split("@")[0].strip().lower() == "smartuse"} or None
         return v
+    def kept(k):   # an env name the guards read as an option (any case), or the hooks' start reads (0.7.8 F3)
+        u = str(k).upper()
+        return u.startswith(OPTION_ENV) or u in START_ENV or u.startswith(START_PREFIX)
     env = o.get("env")
-    opts = {k: x for k, x in env.items() if str(k).upper().startswith(OPTION_ENV)} if isinstance(env, dict) else None
+    opts = {k: x for k, x in env.items() if kept(k)} if isinstance(env, dict) else None
     return json.dumps([pick(o.get("pluginConfigs")), pick(o.get("enabledPlugins")), o.get("disableAllHooks") or None, opts or None], sort_keys=True, default=str)
 
 EMPTY = switch_values("{}")
