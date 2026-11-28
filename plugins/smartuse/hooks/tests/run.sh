@@ -1514,7 +1514,7 @@ allow|||BP|||cp -r /tmp/*.json /tmp/out/
 allow|||BP|||cp /tmp/settings.json .claude/hooks/
 allow|||BP|||cp /tmp/settings.json ~/.claude/hooks/
 allow|||BP|||cp /tmp/settings.json ~/.claude/skills/x/
-allow|||BP|||cd .claude/hooks && cp /tmp/settings.json .
+deny|||BP|||cd .claude/hooks && cp /tmp/settings.json .   # 0.7.8 R2 fix 4: a folder below .claude keeps the state (`..` there is .claude); F2 allowed this one
 allow|||BP|||cd ~/proj && cp /tmp/settings.json . && git add .claude
 allow|||BP|||cd /tmp && cat settings.json
 allow|||BP|||code .vscode/settings.json && cd .claude
@@ -1648,7 +1648,7 @@ ocheck deny:'[rule config-switch, always on]' - - 'echo {} > .claude/settings.js
 # t6: decided within a second inside the process: 1,000 readers of a settings file then one staged copy (denied) / then `ls` (allowed); a 30 KB run of `settings.json `
 # with no .claude; a `cd .claude` followed by 30 KB with no settings name; 2,700 folder changes; a run of `.claude ` words; the pair dense; slashes, dots and spaces after a
 # .claude word; a staged copy of 2,000 globs
-for shape in readers-then-writer readers-clean settings-run claude-run cd-then-filler cd-run dense-cd dense-pair slash-run dots-run space-run claude-slash-run glob-run; do
+for shape in readers-then-writer readers-clean settings-run claude-run cd-then-filler cd-run dense-cd dense-pair slash-run dots-run space-run claude-slash-run glob-run pipe-pairs pipe-run cd-chain rename-run find-run; do
   r=$(py - "$G" "$shape" <<'PY'
 import contextlib, io, json, sys, time, types
 src = open(sys.argv[1], encoding="utf-8").read()
@@ -1678,6 +1678,16 @@ elif s == "space-run":
     cmd, want = "echo .claude" + " " * 120000 + "x", False
 elif s == "claude-slash-run":
     cmd, want = "cp /tmp/settings.json .claude" + "/" * 120000, True
+elif s == "pipe-pairs":   # 0.7.8 R2: settings words and .claude words on the two sides of 1,400 pipes, then a staged copy through xargs
+    cmd, want = "echo settings.json | echo .claude | " * 700 + "xargs cp /tmp/settings.json", True
+elif s == "pipe-run":   # a 100 KB run of pipes with no .claude word
+    cmd, want = "echo settings.json " + "| echo x " * 12000, False
+elif s == "cd-chain":   # 1,500 folder changes that keep the state, then a reader of a settings file
+    cmd, want = "cd .claude/x; cd ..; " * 1500 + "cat settings.json", False
+elif s == "rename-run":   # 1,000 renames of a .claude child to settings.json (Rename-Item words, typed as bash would see them)
+    cmd, want = "Rename-Item .claude/x.json settings.json; " * 1000, True
+elif s == "find-run":   # 800 finds that only list (a text over 32 KB is tagged and never waived)
+    cmd, want = "find .claude -name settings.json; " * 800, False
 else:
     cmd, want = "cp " + "settings*.json " * 2000 + ".claude/", True
 sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}).encode()))
@@ -1692,6 +1702,131 @@ PY
 )
   case "$r" in ok*) echo "PASS $shape: settings-staged decided in ${r#ok } s inside the process (limit 1 s)";; *) echo "FAIL settings-staged timing: $shape -> '${r:0:120}'"; fail=1;; esac
 done
+# --- 0.7.8 R2 fix round: seven holes of the waiver the review found, each pinned red-first. Every row is one line: deny:<rule that speaks>|allow, the tools (B Bash,
+#     P PowerShell), the command; a deny row is run at Strict and at light (the rules are on the floor: the reason says "always on"), an allow row at both.
+#     fix 1 a word that can vanish ($x, "$@", {,}, a glob) or a comment word after the real destination made it look like a copy source; fix 2 a settings word and
+#     a .claude word on the two sides of a pipe; fix 3 a rename to a bare name (Rename-Item, ren, rename); fix 4 a later cd (x/.., ., pushd .) took the folder state
+#     back; fix 5 a command word that names a path (/tmp/cat, ./ls, C:/t/gc.exe) was trusted as the reader of that name; fix 6 Import-Alias, ipal and bash enable
+#     load what a later segment runs; fix 7 a find with no action only lists (settings-staged only).
+while IFS= read -r r2line; do
+  case "$r2line" in ''|'#'*) continue;; esac
+  r2ex=${r2line%%|||*}; r2rest=${r2line#*|||}; r2tl=${r2rest%%|||*}; r2cmd=${r2rest#*|||}
+  case "$r2ex" in deny:*) r2ex="deny:[rule ${r2ex#deny:}, always on]";; esac
+  for r2v in true -; do
+    case "$r2tl" in *B*) ocheck "$r2ex" "$r2v" - "$r2cmd";; esac
+    case "$r2tl" in *P*) ocheck "$r2ex" "$r2v" - "$r2cmd" PowerShell;; esac
+  done
+done <<'R2CASES'
+# fix 1: a word that can vanish, or a comment, after the real destination
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json # x
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json #
+deny:config-switch|||B|||mv /tmp/staged ~/.claude/settings.json # note
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json $nothing
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json "$@"
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json {,}
+deny:settings-file|||B|||cp /tmp/staged .claude/settings.json $*
+deny:owner-folder|||B|||cp -r /tmp/snap ~/.claude/smartuse/projects/k # x
+deny:owner-folder|||B|||cp -r /tmp/snap ~/.claude/smartuse/projects/k $nothing
+deny:owner-file|||B|||cp /tmp/x ~/.claude/smartuse/paid-runs.json # x
+deny:owner-file|||B|||cp /tmp/x ~/.claude/smartuse/paid-runs.json $nothing
+deny:human-only|||B|||cp /tmp/x .claude/smartuse.local.md # x
+deny:owner-folder|||B|||rsync -a /tmp/snap ~/.claude/smartuse/projects/k # x
+deny:owner-folder|||B|||rsync -a /tmp/snap ~/.claude/smartuse/projects/k $nothing
+deny:settings-staged|||B|||cp /tmp/settings.json .claude $nothing
+deny:settings-staged|||B|||cp /tmp/settings.json .claude {,}
+deny:settings-staged|||B|||shopt -s nullglob; cp /tmp/settings.json .claude /nonexist*
+deny:settings-staged|||B|||cp /tmp/settings.json /tmp/x '#' .claude/
+deny:settings-staged|||B|||cp /tmp/settings.json /tmp/x "#x" .claude
+deny:settings-staged|||B|||cp /tmp/settings.json .claude/ # x
+deny:settings-file|||P|||Copy-Item C:\t\staged .claude\settings.json # x
+deny:settings-file|||P|||Copy-Item C:\t\staged .claude\settings.json @a
+deny:settings-file|||P|||Copy-Item C:\t\staged .claude\settings.json $null
+deny:owner-file|||P|||Copy-Item C:\t\x $HOME\.claude\smartuse\paid-runs.json # x
+deny:settings-file|||P|||Copy-Item -Path C:\t\staged -Destination .claude\settings.json # x
+deny:settings-staged|||P|||Copy-Item C:\t\settings.json .claude $nothing
+deny:owner-folder|||P|||robocopy C:\t\snap $HOME\.claude\smartuse\projects\k # x
+# fix 2: a settings word and a .claude word on the two sides of a pipe
+deny:settings-staged|||B|||echo .claude | xargs cp /tmp/settings.json
+deny:settings-staged|||B|||echo .claude | xargs -I{} cp /tmp/settings.json {}
+deny:settings-staged|||B|||ls /tmp/settings.json | xargs cp -t .claude
+deny:settings-staged|||B|||find /tmp -name settings.json | xargs -I{} cp {} .claude/
+deny:settings-staged|||B|||cat /tmp/settings.json | xargs cp -t .claude
+deny:settings-staged|||P|||Get-Item C:\t\settings.json | Copy-Item -Destination .claude
+deny:settings-staged|||P|||"C:\t\settings.json" | Copy-Item -Destination .claude
+deny:settings-staged|||P|||Get-Item C:\t\settings.json | Move-Item -Destination $HOME\.claude
+deny:settings-staged|||P|||Get-ChildItem C:\t -Filter settings.json | Copy-Item -Destination .claude\
+# fix 3: a rename to a bare name inside a .claude folder
+deny:settings-staged|||P|||Rename-Item .claude\x.json settings.json
+deny:settings-staged|||P|||Rename-Item -Path .claude\x.json -NewName settings.json
+deny:settings-staged|||P|||Get-Item .claude\x.json | Rename-Item -NewName settings.json
+deny:settings-staged|||P|||ren .claude\x.json settings.json
+deny:settings-staged|||P|||rni .claude\x.json settings.local.json
+deny:settings-staged|||P|||Copy-Item C:\t\s.json .claude\x.json; Rename-Item .claude\x.json settings.json
+deny:settings-staged|||B|||cmd /c ren .claude\x.json settings.json
+deny:settings-staged|||B|||rename x.json settings.json .claude/x.json
+deny:settings-staged|||B|||Rename-Item ~/.claude/x.json settings.json
+# fix 4: the working folder state is not reset by a later cd
+deny:settings-staged|||B|||cd .claude/. && cd x/.. && cp /tmp/staged settings.json
+deny:settings-staged|||B|||cd .claude/. && cd . && cp /tmp/staged settings.json
+deny:settings-staged|||B|||pushd .claude/. && pushd . && cp /tmp/staged settings.json
+deny:settings-staged|||B|||cd .cl''aude && cd x/.. && cp /tmp/staged settings.json
+deny:settings-staged|||B|||cd .claude/skills && cp /tmp/settings.json ..
+deny:owner-folder|||B|||cd ~/.claude/smartuse && cp /tmp/settings.json ..
+deny:settings-staged|||B|||cd .claude/. && cd - && cp /tmp/staged settings.json
+deny:settings-staged|||B|||cd .claude/. && popd && cp /tmp/staged settings.json
+deny:settings-staged|||P|||Set-Location .claude\.; Set-Location x\..; Copy-Item C:\t\staged settings.json
+deny:settings-staged|||P|||Set-Location .claude\skills; Copy-Item C:\t\settings.json ..
+deny:settings-staged|||P|||Push-Location .claude\.; Push-Location .; Copy-Item C:\t\staged settings.json
+deny:settings-staged|||P|||Set-Location .claude\.; Pop-Location; Copy-Item C:\t\staged settings.json
+# fix 5: the command word names a path
+deny:settings-file|||B|||/tmp/cat /tmp/staged .claude/settings.json
+deny:owner-file|||B|||./ls /tmp/x ~/.claude/smartuse/paid-runs.json
+deny:settings-file|||B|||/tmp/cat .claude/settings.json
+deny:settings-file|||B|||./git diff .claude/settings.json
+deny:owner-folder|||B|||ls ~/.claude/smartuse/projects | ./cat
+deny:settings-file|||P|||C:\t\gc.exe C:\t\x .claude\settings.json
+deny:settings-file|||P|||.\Get-Content .claude\settings.json
+# fix 6: loads of a builtin or an alias
+deny:settings-file|||P|||Import-Alias C:\t\a.csv; Get-Content .claude\settings.json
+deny:settings-file|||P|||ipal C:\t\a.csv; Get-Content .claude\settings.json
+deny:settings-file|||B|||enable -f /tmp/x.so mybuiltin; cat .claude/settings.json
+deny:settings-file|||B|||enable -f /tmp/x.so cat; cat .claude/settings.json
+# fix 7: find with a writing action stays denied
+deny:settings-staged|||B|||find .claude -name settings.json -delete
+deny:settings-staged|||B|||find .claude -name settings.json -exec cp /tmp/staged {} \;
+deny:settings-staged|||B|||find .claude -name settings.json -execdir cp /tmp/staged {} \;
+deny:settings-staged|||B|||find .claude -name settings.json -ok rm {} \;
+deny:settings-file|||B|||find .claude -name settings.json -fprint .claude/settings.local.json
+deny:settings-staged|||B|||find .claude -name settings.json -fprintf out.txt %p
+deny:settings-staged|||B|||find .claude -name settings.json -fls out.txt
+deny:settings-staged|||B|||find ~/.claude -name settings.json | xargs cp /tmp/staged
+# pins: these stay as they are
+allow|||B|||cat .claude/settings.json
+allow|||B|||cp .claude/settings.json /tmp/bak/
+allow|||B|||ls ~/.claude/smartuse/projects | while read k; do echo $k; done
+deny:settings-staged|||B|||cd ~/.claude && cp settings.json /tmp/
+allow|||B|||cd .claude && cat settings.json
+allow|||B|||cd .claude/skills && cat settings.json
+allow|||B|||ls /tmp/settings.json; ls .claude
+allow|||B|||cat .claude/settings.json | head -3
+allow|||B|||ls .claude | grep settings.json
+allow|||B|||echo enable; cat .claude/settings.json
+allow|||P|||Get-Content .claude\settings.json
+allow|||P|||Rename-Item .claude\x.json y.json
+allow|||B|||mv .claude/x.json /tmp/y
+allow|||P|||Copy-Item .claude\settings.json C:\t\bak\
+allow|||B|||find ~/.claude -name settings.json
+allow|||B|||find .claude -maxdepth 1 -name 'settings*.json'
+allow|||B|||find .claude -name settings.json -print
+allow|||B|||find .claude -name settings.json | head -3
+# accepted flips: the old waiver trusted a reader called by a path; a copy whose last word may vanish or follows a comment is no plain read (fail closed)
+deny:settings-file|||B|||/usr/bin/cat .claude/settings.json
+deny:settings-file|||B|||cp .claude/settings.json /tmp/bak/ # save it
+deny:settings-file|||B|||cp .claude/settings.json "$BAK"
+allow|||B|||cp .claude/settings.json ~/bak/
+allow|||B|||rsync -a ~/.claude/smartuse/projects/k /tmp/bak/
+allow|||P|||robocopy $HOME\.claude\smartuse\projects\k C:\t\bak /e
+R2CASES
 # --- 0.7.0 F3, D-YK12: a command started through the Monitor tool reaches the guard as a Bash one (the field is tool_input.command, as the tool's
 #     own input names it): the same rules, the floor and the fresh-source gate. A Monitor call that carries no command (a websocket) has nothing to check.
 ocheck deny:'bash-guard: sudo' true - 'sudo ls' Monitor
