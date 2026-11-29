@@ -2431,6 +2431,28 @@ def _has_comment(v, i):
     return _HC[2]
 
 
+_CP = [None, -1, None, None]   # the last answer of _copy_pos: the word list (kept, so its id is never reused), the command index, the flag pattern, the answer
+
+
+def _copy_pos(v, i, flags):
+    """The indexes of the positional words after the copy command v[i] (the words that are no option and no `--`), or None when an option is not a plain one
+    (`flags`). Remembered for the last segment asked about: a segment of thousands of words asks once per settings word, and the answer is the same."""
+    if _CP[0] is not v or _CP[1] != i or _CP[2] is not flags:
+        pos, ended = [], False
+        for j in range(i + 1, len(v)):
+            a = v[j]
+            if not ended and a == "--":
+                ended = True
+            elif not ended and a.startswith("-") and len(a) > 1:
+                if not flags.fullmatch(a):
+                    pos = None
+                    break
+            else:
+                pos.append(j)
+        _CP[:] = [v, i, flags, pos]
+    return _CP[3]
+
+
 def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
     """Is word v[wi] (it names a settings file) a plain argument that only READS it, of the command whose name is v[i]? A reader of
     READERS (not as the value of one of its options, READER_VALUE_OPTS), a git subcommand of GIT_READERS (no --output, no external
@@ -2458,17 +2480,9 @@ def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
             r = _ps_copy(v, i)
             if r is not None:
                 return w == r[0] and not _copy_lands(r[1], r[0], pat, fold, ss) and not _may_vanish(r[1]) and not _has_comment(v, i)
-        flags = COPY_FLAGS_FOLD if fold else COPY_FLAGS
-        pos, ended = [], False
-        for j in range(i + 1, len(v)):
-            a = v[j]
-            if not ended and a == "--":
-                ended = True
-            elif not ended and a.startswith("-") and len(a) > 1:
-                if not flags.fullmatch(a):
-                    return False
-            else:
-                pos.append(j)
+        pos = _copy_pos(v, i, COPY_FLAGS_FOLD if fold else COPY_FLAGS)
+        if pos is None:
+            return False
         # 0.7.8 R2: the last word is the destination only when it cannot vanish and no comment follows
         return (len(pos) >= 2 and wi in pos and wi != pos[-1] and not (pat is not None and _copy_lands(v[pos[-1]], w, pat, fold, ss))
                 and not _may_vanish(v[pos[-1]]) and not _has_comment(v, i))
