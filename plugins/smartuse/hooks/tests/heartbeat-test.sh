@@ -832,7 +832,7 @@ PL1=$(printf '%s\n' "$OUT" | head -1); PL1=${PL1%$'\r'}
 case "$PL1" in "python: FAIL"*) echo "FAIL F4 d1 doctor's python line is a FAIL through the launcher: $PL1"; fail=1;; *" · isolated") echo "PASS F4 d1 doctor through the launcher: the python line ends '· isolated' ($PL1)";; *) echo "FAIL F4 d1 doctor through the launcher: the python line has no '· isolated' tail: $PL1"; fail=1;; esac
 OUT2=$(CLAUDE_PROJECT_DIR="$PW" PYTHONUTF8=1 "$REAL" "$H/heartbeat.py" --doctor </dev/null); N2=$(printf '%s\n' "$OUT2" | wc -l)
 PL2=$(printf '%s\n' "$OUT2" | head -1); PL2=${PL2%$'\r'}
-case "$PL2" in *" · not isolated (this Python did not start with -I -S: its PYTHON* variables and site folders are read; the hooks still run)") echo "PASS F4 d2 doctor, started with no flag: the python line ends with the not-isolated tail";; *) echo "FAIL F4 d2 doctor, started with no flag: the python line has no not-isolated tail: $PL2"; fail=1;; esac
+case "$PL2" in *" · not isolated (this Python did not start with -I -S: its site folders are read, and any PYTHON* variable that reaches it; the hooks still run)") echo "PASS F4 d2 doctor, started with no flag: the python line ends with the not-isolated tail";; *) echo "FAIL F4 d2 doctor, started with no flag: the python line has no not-isolated tail: $PL2"; fail=1;; esac
 case "$OUT2" in *"python: "*"plugin: smartuse "*"hooks registered: "*"SessionStart"*"heartbeat: live · last event "*"s ago"*"level: light · rules off: none"*"state folder: writable"*) ok3=1;; *) ok3=0;; esac
 case "$PL1$PL2" in *"FAIL"*) ok3=0;; esac
 [ "$ok3" = 1 ] && [ "$N" -le 8 ] && [ "$N2" -le 8 ] && echo "PASS F4 d3 doctor, both starts: at most eight lines ($N, $N2), the F7 order check passes unedited, no FAIL on the python line" || { echo "FAIL F4 d3 doctor pins (lines $N and $N2, order ok=$ok3): $OUT2"; fail=1; }
@@ -1059,6 +1059,84 @@ I7=$(IHOME="$HI" PYTHONPATH="$PLW" irun probe7 "" | tr -d '\r'); I7R=$(PYTHONPAT
 DWB='import sys; print(sys.flags.dont_write_bytecode)'
 O1=$(PYTHONDONTWRITEBYTECODE=1 bash "$IH/py.sh" -c "$DWB" | tr -d '\r'); O2=$( (unset PYTHONDONTWRITEBYTECODE; bash "$IH/py.sh" -c "$DWB") | tr -d '\r'); O3=$(PYTHONDONTWRITEBYTECODE= bash "$IH/py.sh" -c "$DWB" | tr -d '\r')
 [ "$O1" = 1 ] && [ "$O2" = 0 ] && [ "$O3" = 0 ] && echo "PASS 0.7.5 F1 i8 PYTHONDONTWRITEBYTECODE=1 reaches the start as -B (1); unset and empty do not (0, 0)" || { echo "FAIL 0.7.5 F1 i8 opt-out: set '$O1', unset '$O2', empty '$O3'"; fail=1; }
+# ===== 0.7.9 F3: the second try hands Python no start-up name of its own. A Python that cannot start isolated (a refusing stand-in alone on PATH) is started with no flag, so before F3 it read every PYTHON* name
+# of the session. Now every exported name that starts PYTHON, in any case, is unset first, but PYTHONHOME (the reason the start exists), PYTHONUTF8 (the launcher sets it) and PYTHONDONTWRITEBYTECODE (the documented opt-out).
+# The plants are the i1 / i1u ones on the same copy of the hooks ($IH); the clean second-try answers come first, through the same pipe, so an empty answer is read as "allowed". HOME is a fresh one with no remembered name.
+f3run() { # $1 hook (no .py), $2 the event on stdin, $3 an optional first launcher word -> stdout, then "rc=N"; stderr in $D/f3.err. $F3PATH (default: the refusing python3 alone) is PATH, $F3D (default $IH) the folder with py.sh
+  fh f3; printf '%s' "$2" | CLAUDE_PLUGIN_OPTION_STRICT=true CLAUDE_PROJECT_DIR="$PW" PLANT_MARK="$IMW" HOME="$D/f2h/f3" PATH="${F3PATH:-$F2/refuse}" "$BASH" "${F3D:-$IH}/py.sh" ${3:+"$3"} "${F3D:-$IH}/$1.py" 2>"$D/f3.err"; echo "rc=$?"
+}
+f3plant() { # $1 label, $2 hook, $3 event, $4 launcher word, $5 the clean second-try answer; the plant sits in the caller's environment. PASS = the clean answer, nothing on stderr, the marker never written, no remembered name written
+  local got ran=no; rm -f "$IMARK"; got=$(f3run "$2" "$3" "$4"); [ -e "$IMARK" ] && ran="yes ($(cat "$IMARK"))"
+  if [ "$got" = "$5" ] && [ "$ran" = no ] && [ ! -s "$D/f3.err" ] && [ ! -e "$(fcf f3)" ]; then echo "PASS $1"; else echo "FAIL $1: plant ran: $ran; answer '${got:0:160}' (clean '${5:0:60}'); stderr $(wc -c < "$D/f3.err" | tr -d ' ') bytes; name file '$(frd f3)'"; fail=1; fi
+}
+f3all() { # the probe, a deny and an allow event under the caller's environment -> $D/f3.all.out (stdout and rc lines) and $D/f3.all.err (all stderr)
+  : > "$D/f3.all.out"; : > "$D/f3.all.err"
+  f3run probe3 "" >> "$D/f3.all.out"; cat "$D/f3.err" >> "$D/f3.all.err"
+  f3run bash-guard "$BGEV" --guard >> "$D/f3.all.out"; cat "$D/f3.err" >> "$D/f3.all.err"
+  f3run bash-guard "$BGOK" --guard >> "$D/f3.all.out"; cat "$D/f3.err" >> "$D/f3.all.err"
+}
+cat > "$IH/probe9.py" <<'PROBE'
+import os, sys
+sys.stdout.write("%s|%s|%d\n" % (os.environ.get("PYTHONUTF8"), os.environ.get("PYTHONDONTWRITEBYTECODE"), sys.flags.dont_write_bytecode))
+PROBE
+CLN3_BG=$(f3run bash-guard "$BGEV" --guard); E1=$(wc -c < "$D/f3.err" | tr -d ' ')
+CLN3_OK=$(f3run bash-guard "$BGOK" --guard); E2=$(wc -c < "$D/f3.err" | tr -d ' ')
+CLN3_FG=$(f3run file-guard "$FGEV" --guard); E3=$(wc -c < "$D/f3.err" | tr -d ' ')
+CLN3_HB=$(f3run heartbeat "$HBEV"); E4=$(wc -c < "$D/f3.err" | tr -d ' ')
+case "$CLN3_BG|$CLN3_OK|$CLN3_FG|$CLN3_HB" in
+  *deny*"rc=0|rc=0|"*deny*"rc=0|rc=0") [ "$E1$E2$E3$E4" = 0000 ] && [ ! -e "$(fcf f3)" ] && echo "PASS 0.7.9 F3 reference: through the second try (a python that refuses -I, alone on PATH) in a clean shell the guards deny sudo ls and a doc-folder adapter write, allow echo hello, the heartbeat answers rc 0, stderr empty, nothing remembered" || { echo "FAIL 0.7.9 F3 reference: stderr bytes $E1 $E2 $E3 $E4, name file '$(frd f3)'"; fail=1; };;
+  *) echo "FAIL 0.7.9 F3 reference run: '$CLN3_BG' | '$CLN3_OK' | '$CLN3_FG' | '$CLN3_HB'"; fail=1;; esac
+# f1: the i1 plant (PYTHONPATH names a folder with a json.py) through the second try: the guard still denies, the plant never runs (before F3 it ran: the second try started Python with no flag)
+PYTHONPATH="$PLW" f3plant "0.7.9 F3 f1 PYTHONPATH names a folder with a json.py, second try: bash-guard still denies sudo ls, the plant never runs" bash-guard "$BGEV" --guard "$CLN3_BG"
+PYTHONPATH="$PLW" f3plant "0.7.9 F3 f1 the same plant, second try: bash-guard still allows echo hello" bash-guard "$BGOK" --guard "$CLN3_OK"
+PYTHONPATH="$PLW" f3plant "0.7.9 F3 f1 the same plant, second try: file-guard still denies the adapter write" file-guard "$FGEV" --guard "$CLN3_FG"
+PYTHONPATH="$PLW" f3plant "0.7.9 F3 f1 the same plant, second try: the heartbeat answers as before, the plant never runs" heartbeat "$HBEV" "" "$CLN3_HB"
+# f2: the i1u plant (the user site folder, moved by PYTHONUSERBASE) through the second try
+if [ -n "${US:-}" ]; then
+  rm -f "$IMARK"; PYTHONUSERBASE="$(wp "$UB")" PLANT_MARK="$IMW" "$REAL" -c "pass" >/dev/null 2>&1 || true
+  if [ -e "$IMARK" ]; then PYTHONUSERBASE="$(wp "$UB")" f3plant "0.7.9 F3 f2 a user site folder with usercustomize.py and a .pth line (PYTHONUSERBASE), second try: bash-guard still denies, neither runs" bash-guard "$BGEV" --guard "$CLN3_BG"
+  else echo "SKIP 0.7.9 F3 f2 user site plant: this interpreter does not read a user site folder from PYTHONUSERBASE, so the plant is not live"; fi
+else echo "SKIP 0.7.9 F3 f2 user site plant: the user site folder could not be worked out (see i1u)"; fi
+# f3: each row of i3's list, and three more start-up names, set in front of the launcher: the second try's probe, deny and allow answers equal the clean second-try run byte for byte
+f3all; cp "$D/f3.all.out" "$D/f3.clean.out"; cp "$D/f3.all.err" "$D/f3.clean.err"
+if [ ! -s "$D/f3.clean.err" ] && [ "$(od -An -tx1 < "$D/f3.clean.out" | tr -d ' \n' | cut -c1-4)" = c2b7 ]; then echo "PASS 0.7.9 F3 f3 reference: the clean second-try run has an empty stderr and prints the probe's · as UTF-8"; else echo "FAIL 0.7.9 F3 f3 reference run: stderr $(wc -c < "$D/f3.clean.err" | tr -d ' ') bytes, first bytes $(od -An -tx1 < "$D/f3.clean.out" | tr -d ' \n' | cut -c1-8)"; fail=1; fi
+for V in PYTHONWARNINGS=error PYTHONINSPECT=1 PYTHONVERBOSE=1 PYTHONOPTIMIZE=2 PYTHONDEVMODE=1 PYTHONPROFILEIMPORTTIME=1 PYTHONIOENCODING=cp1252 PYTHONPYCACHEPREFIX="$PFX" PYTHONDONTWRITEBYTECODE=1 PYTHONSTARTUP="$IMW" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1; do
+  rm -rf "$D/iso/pfx"; ( export "$V"; f3all )
+  HX=$(od -An -tx1 < "$D/f3.all.out" | tr -d ' \n' | cut -c1-4); PFXOK=yes; [ "${V%%=*}" = PYTHONPYCACHEPREFIX ] && [ -n "$(ls -A "$D/iso/pfx" 2>/dev/null)" ] && PFXOK=no
+  if cmp -s "$D/f3.all.out" "$D/f3.clean.out" && cmp -s "$D/f3.all.err" "$D/f3.clean.err" && [ "$HX" = c2b7 ] && [ "$PFXOK" = yes ]; then echo "PASS 0.7.9 F3 f3 ${V%%=*} set in front of the launcher, second try: probe, deny and allow answers equal the clean run byte for byte"
+  else echo "FAIL 0.7.9 F3 f3 ${V%%=*}, second try: answers differ from the clean run (stdout equal: $(cmp -s "$D/f3.all.out" "$D/f3.clean.out" && echo yes || echo no), stderr $(wc -c < "$D/f3.all.err" | tr -d ' ') bytes vs $(wc -c < "$D/f3.clean.err" | tr -d ' '), first bytes $HX, prefix folder empty: $PFXOK)"; fail=1; fi
+done
+# f4: a stand-in that needs PYTHONHOME to start (it exits 1 without it) still runs the hook: the name is kept. The control: without PYTHONHOME the same stand-in finds nothing and the launcher's answer is not the clean one.
+mkdir -p "$F2/needhome"
+printf '#!/bin/sh\ncase "$1" in -I) echo "Unknown option: -I" >&2; exit 2;; esac\n[ -n "$PYTHONHOME" ] || { echo "Fatal Python error: cannot find the standard library (PYTHONHOME is not set)" >&2; exit 1; }\nexec "%s" "$@"\n' "$REAL" > "$F2/needhome/python3"; chmod +x "$F2/needhome/python3"
+NH=$("$REAL" -c "import sys; sys.stdout.write(sys.base_prefix)" | tr -d '\r')
+G4=$(F3PATH="$F2/needhome" f3run bash-guard "$BGEV" --guard); [ "$G4" != "$CLN3_BG" ] && echo "PASS 0.7.9 F3 f4 control: the PYTHONHOME stand-in with no PYTHONHOME starts nothing, the guard's answer is not the clean one" || { echo "FAIL 0.7.9 F3 f4 control: the stand-in started without PYTHONHOME: '$G4'"; fail=1; }
+PYTHONHOME="$NH" F3PATH="$F2/needhome" f3plant "0.7.9 F3 f4 a python that needs PYTHONHOME still runs the hook through the second try: the name is kept, bash-guard denies sudo ls" bash-guard "$BGEV" --guard "$CLN3_BG"
+PYTHONHOME="$NH" PYTHONPATH="$PLW" F3PATH="$F2/needhome" f3plant "0.7.9 F3 f4 the same with the PYTHONPATH plant set: PYTHONHOME kept, PYTHONPATH cleared, the plant never runs" bash-guard "$BGEV" --guard "$CLN3_BG"
+# f5: the two carried names are kept (the shape of i8): PYTHONDONTWRITEBYTECODE=1 reaches the second try's Python (flag 1), PYTHONUTF8 is the launcher's 1 whatever the caller set
+F5=$(PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=0 PYTHONPATH="$PLW" f3run probe9 "" | tr -d '\r')
+[ "$F5" = "$(printf '1|1|1\nrc=0')" ] && echo "PASS 0.7.9 F3 f5 through the second try PYTHONUTF8=1 (the launcher's) and PYTHONDONTWRITEBYTECODE=1 are kept: the probe sees both and the bytecode flag" || { echo "FAIL 0.7.9 F3 f5 carried names: '$F5' (want 1|1|1)"; fail=1; }
+F5=$(PYTHONPATH="$PLW" f3run probe9 "" | tr -d '\r')
+[ "$F5" = "$(printf '1|None|0\nrc=0')" ] && echo "PASS 0.7.9 F3 f5 PYTHONDONTWRITEBYTECODE unset stays unset: the second try adds nothing (1|None|0)" || { echo "FAIL 0.7.9 F3 f5 unset opt-out: '$F5' (want 1|None|0)"; fail=1; }
+# f6: a mixed-case spelling is cleared. Windows reads Pythonpath as PYTHONPATH; elsewhere it is a name of its own that Python ignores, the plant is not live and the case is skipped
+rm -f "$IMARK"; Pythonpath="$PLW" PLANT_MARK="$IMW" "$REAL" -c "import json" >/dev/null 2>&1 || true
+if [ -e "$IMARK" ]; then Pythonpath="$PLW" f3plant "0.7.9 F3 f6 a mixed-case Pythonpath names a folder with a json.py, second try: bash-guard still denies sudo ls, the plant never runs" bash-guard "$BGEV" --guard "$CLN3_BG"
+else echo "SKIP 0.7.9 F3 f6 mixed-case plant: this system keeps Pythonpath and PYTHONPATH apart (only Windows reads them as one variable), so the plant is not live"; fi
+# f7, the stated cost as a pin: a hook's child sees no import-folder name through the second try (i7's probe: PYTHONUTF8|PYTHONPATH), and still sees it through the isolated start (i7, unedited, above)
+F7=$(PYTHONPATH="$PLW" f3run probe7 "" | tr -d '\r')
+[ "$F7" = "$(printf '1|None\nrc=0')" ] && [ "$I7" = "$(printf '%s\nrc=0' "$I7R")" ] && [ "${I7R#*|}" = "$PLW" ] && echo "PASS 0.7.9 F3 f7 the cost, pinned: through the second try a hook's environment has no PYTHONPATH ($F7); through the isolated start it is handed on as set (i7: $I7R)" || { echo "FAIL 0.7.9 F3 f7 environment: second try '$F7', isolated '$I7' (reference '$I7R')"; fail=1; }
+# f8: the start counts of p2 (2, one of them with -I) and r9 (4, three with -I) are unchanged with a plant set: the clearing is a builtin on a path that never starts a process of its own
+fh f8; rm -f "$F2/refuse/calls"; OUT=$(PYTHONPATH="$PLW" PATH="$F2/refuse" HOME="$D/f2h/f8" "$BASH" "$H/py.sh" -c "import sys, os; print(sys.flags.isolated, os.environ.get('PYTHONPATH'))" 2>&1; echo "rc=$?"); OUT=${OUT//$'\r'/}; NI=0; [ -f "$F2/refuse/calls" ] && NI=$(grep -c '^-I$' "$F2/refuse/calls" || true); NA=$(fcount "$F2/refuse/calls")
+[ "$OUT" = "$(printf '0 None\nrc=0')" ] && [ ! -e "$(fcf f8)" ] && [ "$NI" = 1 ] && [ "$NA" = 2 ] && echo "PASS 0.7.9 F3 f8 p2's counts with the plant set: the refusing python3 is started twice, -I reached it once, nothing written, PYTHONPATH gone from the hook" || { echo "FAIL 0.7.9 F3 f8 p2 counts: out '$OUT', file '$(frd f8)', -I calls $NI, all calls $NA (want 1 and 2)"; fail=1; }
+fh f8; printf 'python -I\n' > "$(fcf f8)"; rm -f "$F2/pyrefuse/calls"; OUT=$(PYTHONPATH="$PLW" PATH="$D/stub:$F2/pyrefuse" HOME="$D/f2h/f8" "$BASH" "$H/py.sh" -c "import os; print(os.environ.get('PYTHONPATH'))" 2>/dev/null; echo "rc=$?"); OUT=${OUT//$'\r'/}; NS=$(fcount "$F2/pyrefuse/calls"); NI=0; [ -f "$F2/pyrefuse/calls" ] && NI=$(grep -c '^-I$' "$F2/pyrefuse/calls" || true)
+[ "$OUT" = "$(printf 'None\nrc=0')" ] && [ "$NS" = 4 ] && [ "$NI" = 3 ] && echo "PASS 0.7.9 F3 f8 r9's counts with the plant set: $NS starts of the refusing python, $NI of them with -I (remembered, re-ask, probe), PYTHONPATH gone from the hook" || { echo "FAIL 0.7.9 F3 f8 r9 counts: out '$OUT', starts $NS, with -I $NI (want 4 and 3)"; fail=1; }
+# m3, a mutation: a copy of py.sh without the clearing line (the line that ends in "# F3-clear") fails f1: the plant runs (or the answer is not the clean one). The control is f1 above, which passed on the real file.
+mkdir -p "$D/f3m"; cp "$IH/bash-guard.py" "$D/f3m/"; sed '/# F3-clear$/d' "$IH/py.sh" > "$D/f3m/py.sh"
+if cmp -s "$IH/py.sh" "$D/f3m/py.sh"; then echo "FAIL 0.7.9 F3 m3 the mutation changed nothing (the line it removes moved)"; fail=1
+else
+  rm -f "$IMARK"; M3=$(PYTHONPATH="$PLW" F3D="$D/f3m" f3run bash-guard "$BGEV" --guard); M3R=no; [ -e "$IMARK" ] && M3R="yes ($(cat "$IMARK"))"
+  if [ "$M3R" != no ] || [ "$M3" != "$CLN3_BG" ]; then echo "PASS 0.7.9 F3 m3 a py.sh without the clearing fails f1: plant ran: $M3R; answer '${M3:0:60}'"; else echo "FAIL 0.7.9 F3 m3 a py.sh without the clearing passed f1: the plant is not what f1 tests"; fail=1; fi
+fi
 # s1: every import in the eight hooks/*.py files names the standard library, from one allowlist read with ast (the 23 names are what the files import today); where sys.stdlib_module_names exists (3.10+) each name is in it too. A relative import is BAD.
 s1check() { # file paths -> "OK ..." or "BAD ..."
   py - "$@" <<'PY'

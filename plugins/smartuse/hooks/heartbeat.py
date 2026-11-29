@@ -712,7 +712,7 @@ def doctor_lines(sdir, now=None):
     out = []
     v = sys.version_info
     iso = sys.flags.isolated and sys.flags.no_site   # 0.7.5 F4 (D-YK41): how py.sh started this Python; a tail, never a FAIL (the hooks run either way)
-    out.append(f"python: {v[0]}.{v[1]}.{v[2]} · {sys.executable} · " + ("isolated" if iso else "not isolated (this Python did not start with -I -S: its PYTHON* variables and site folders are read; the hooks still run)") if v >= (3, 9)
+    out.append(f"python: {v[0]}.{v[1]}.{v[2]} · {sys.executable} · " + ("isolated" if iso else "not isolated (this Python did not start with -I -S: its site folders are read, and any PYTHON* variable that reaches it; the hooks still run)") if v >= (3, 9)
                else f"python: FAIL · {v[0]}.{v[1]}.{v[2]} is older than 3.9: install Python 3.9 or newer and restart Claude Code")
     here = pathlib.Path(__file__).resolve().parent
     meta = read_dict(here.parent / ".claude-plugin" / "plugin.json")
