@@ -1046,7 +1046,7 @@ elif s == "bracket-run":
 elif s == "brace-run":
     cmd = "echo ~/.claude/" + "{" * 100000 + "/projects/k"
 elif s == "dollar-run":
-    cmd = "echo ~/.claude/" + "${" * 50000 + "/projects/k"
+    cmd = "echo ~/.claude/" + ("$" + "{") * 50000 + "/projects/k"   # the two characters apart: bash 3.2 reads a dollar-brace inside a heredoc in $( ) as an expansion
 elif s == "pair-run":
     cmd = "cp " + "smartuse " * 1500 + ".claude " * 1500 + "x"
 elif s == "cd-run":
