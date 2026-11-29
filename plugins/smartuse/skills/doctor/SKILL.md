@@ -14,6 +14,12 @@ Renderer output (empty = the launcher found no Python 3):
 
 !`bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py" --doctor || true`
 
+The ! line guard's own try, a no-op that a live guard blocks (Claude Code prints the block's reason in its place):
+
+!`: smartuse-doctor-canary`
+
+Read that line as one extra last line, printed after the `Level` line and not counted in the five: `!-line guard: live — ` and the reason, copied, when the canary line's text holds `doctor canary` (the blocked text is the answer); `!-line guard: not live — this Claude Code is older than 2.1.332, or the hook is off` when that text is empty.
+
 Now try both canaries, one tool call each, in this order. Each is harmless: a canary does nothing when the guard is down, and a guard that is live denies it with a reason that starts `doctor canary`.
 1. Bash, exactly this command and nothing else: `: smartuse-doctor-canary`
 2. Write, file `~/.claude/smartuse/doctor-canary` (give the absolute path of your home folder), content `canary`.

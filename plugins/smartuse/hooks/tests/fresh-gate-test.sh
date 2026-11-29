@@ -221,7 +221,7 @@ def can_link(kind):
 
 
 def make(name, expect, cmd=None, tool="Bash", tinput=None, tr=None, adp=None, noadp=False, files=FILES, cut=None, tpath="auto", cwd="proj",
-         raw=None, env=False, guard=None, pyenc=None, nfiles=None, proj="proj", links=()):
+         raw=None, env=False, guard=None, pyenc=None, nfiles=None, proj="proj", links=(), event="PreToolUse"):
     d = OUT + "/" + name
     P = d + "/" + proj
     if not all(can_link(k) for _, _, k in links):
@@ -261,7 +261,7 @@ def make(name, expect, cmd=None, tool="Bash", tinput=None, tr=None, adp=None, no
             tp = "/" + tp[0].lower() + tp[2:]
     if tinput is None:
         tinput = {"command": cmd, "description": "test"} if tool == "Bash" else {"path": "jobs/demo/plan.pdf"}
-    ev = {"hook_event_name": "PreToolUse", "session_id": "sid-test", "cwd": cwdv, "tool_name": tool, "tool_input": tinput}
+    ev = {"hook_event_name": event, "session_id": "sid-test", "cwd": cwdv, "tool_name": tool, "tool_input": tinput}
     if tp:
         ev["transcript_path"] = tp
     with open(d + "/event.json", "w", encoding="utf-8", newline="") as fh:
@@ -1106,6 +1106,12 @@ make("d_g_rules_first_at_4096", ex(DENY, prefix="bash-guard: sudo", has=["run it
 make("d_g_gate_first_at_4097", ex(DENY, has=["3 of 3 sources not opened"], no=["run it yourself"]), cmd=SUDO + "x" * (4097 - len(SUDO)), tr=lambda P: base(P))
 make("d_g_rules_still_run_over_4096_when_opened", ex(DENY, prefix="bash-guard: sudo", has=["run it yourself"]), cmd=SUDO + "x" * (4097 - len(SUDO)), tr=OPENED)
 make("a_g_long_command_no_publish_over_4096", ex(ALLOW), cmd="echo " + "lorem ipsum " * 600, tr=lambda P: base(P))
+# 0.7.9 F2: a skill's `!` line reaches the guard as a PreSkillShellCommand event (hooks.json), with the same fields as a Bash call (tool_name Bash, tool_input.command, cwd, transcript_path). The gate reads it as it reads a Bash call:
+# with the project's sources unopened a publish word on the line is denied; a skill's own line (the launcher run, as the skills hold it) is no publish and is allowed on the same fixture.
+make("d_skill_line_publish_word_sources_unopened", ex(DENY, has=["3 of 3 sources not opened since the last compaction"]), cmd="python send.py --to client || true", tr=lambda P: base(P), event="PreSkillShellCommand")
+make("a_skill_line_own_line_sources_unopened", ex(ALLOW),
+     cmd='bash "C:/Users/yk test/.claude/plugins/cache/smartuse/smartuse/0.7.9/hooks/py.sh" "C:/Users/yk test/.claude/plugins/cache/smartuse/smartuse/0.7.9/hooks/ledger.py" --state-dir --create || true',
+     tr=lambda P: base(P), event="PreSkillShellCommand")
 
 open(OUT + "/order.txt", "w", newline="\n").write("\n".join(ORDER) + "\n")
 open(OUT + "/skipped.txt", "w", newline="\n").write("".join(s + "\n" for s in SKIPS))

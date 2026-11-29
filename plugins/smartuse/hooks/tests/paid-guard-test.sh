@@ -604,11 +604,12 @@ CW=$(wp "$D/chk.py")
 
 # --- the harness: one PreToolUse event in the shape Claude Code sends (session_id, transcript_path, cwd, permission_mode, tool_use_id)
 PGTOOL=Bash   # the tool_name guard() sends: Bash, or PowerShell where a section sets it (F6, section 27)
+PGEV=PreToolUse   # the hook_event_name guard() sends: PreSkillShellCommand where section 40 sets it (0.7.9 F2), put back at its end
 : > "$D/none.jsonl"   # 0.7.0 F5: an empty transcript, the owner typed nothing (a MISSING one is a verification error, tested on its own in section 37)
 NONE=$(wp "$D/none.jsonl"); TPATH=; XEV=   # TPATH, when a case sets it, is the transcript_path the next guard calls send instead of NONE; XEV is extra event fields (a subagent's agent_id)
 guard() { # $1 = command, $2 = tool_use_id ("-" = none), $3 = cwd (default the project) -> $OUT (stdout) and $ERR (stderr)
   local tid=${2:-toolu_01} idf; idf=$(printf ',"tool_use_id":"%s"' "$tid"); [ "$tid" = "-" ] && idf=""
-  IN=$(printf '{"session_id":"sid-test","transcript_path":"%s","cwd":"%s","permission_mode":"bypassPermissions","hook_event_name":"PreToolUse","tool_name":"%s"%s%s,"tool_input":{"command":"%s"}}' "${TPATH:-$NONE}" "${3:-$PW}" "$PGTOOL" "$idf" "$XEV" "$(jstr "$1")")
+  IN=$(printf '{"session_id":"sid-test","transcript_path":"%s","cwd":"%s","permission_mode":"bypassPermissions","hook_event_name":"%s","tool_name":"%s"%s%s,"tool_input":{"command":"%s"}}' "${TPATH:-$NONE}" "${3:-$PW}" "$PGEV" "$PGTOOL" "$idf" "$XEV" "$(jstr "$1")")
   OUT=$(printf '%s' "$IN" | py "$G" 2>"$D/err"); ERR=$(cat "$D/err")
 }
 fresh() { rm -rf "$HOME/.claude/smartuse/projects" "$D/proj/.claude"; mkdir -p "$D/proj/.claude"; }   # a case starts with no state and no adapter
@@ -2542,6 +2543,32 @@ mkdir -p "$D/tl"; r=$(py "$CW" nocall "$(wp "$G")" "$(wp "$D/tl")" </dev/null 2>
 rm -rf "${D:?}/tl"
 # ===== 39j. 0.7.4 F3 r1, any OS, in process. paid_why picks the too-long words by the error the system gave (E1d: a name that does not fit is a FileNotFoundError on Windows past 259; a read-only counter is a PermissionError), not by the length.
 r=$(py "$CW" paidwhy "$(wp "$G")" </dev/null 2>&1); [ "$r" = ok ] && ok "39j F3 r1 paid_why: too long only on Windows, past 259, with a FileNotFoundError (a PermissionError or another error says not writable; 200 characters and not Windows never too long; no error object keeps the length rule); paid_write_json hands its error back through a list" || ko "39j paid_why: $r"
+# ===== 40. 0.7.9 F2: a paid script on a skill's ! line. The event is PreSkillShellCommand (hooks.json), tool_name Bash, tool_use_id <id>:inner:preamble-N (plan section 10, E2b), the same fields otherwise. The guard reads it as a Bash call.
+#      The counter claims one marker per tool_use_id, paid.<id cut to [A-Za-z0-9._-]>.<8 characters>.done, so the longer id makes a longer file name. The rule fixed before the run: with a go, the line is counted once
+#      or refused as "could not verify" with nothing spent; never allowed and not counted. Which of the two happens on this machine is the 40b line printed below.
+PGEV=PreSkillShellCommand; PGTOOL=Bash
+SKID='toolu_01SK:inner:preamble-1'
+fresh; mkpaid
+deny "40a a paid script on a skill's ! line with no go anywhere is denied (the line keeps its || true tail)" 'python render.py --images 6 || true' 'no go from the owner for render.py' "$SKID"
+case "$OUT" in *'[rule paid]"}}') ok "40a ... and the reason ends [rule paid], as through a Bash call";; *) ko "40a reason suffix: $OUT";; esac
+case "$IN" in *'"hook_event_name":"PreSkillShellCommand"'*) ok "40a ... and the event the case sent names PreSkillShellCommand";; *) ko "40a the event sent: $IN";; esac
+[ ! -e "$P" ] && ok "40a ... a deny writes nothing: no state dir" || ko "40a a deny created $P"
+fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'
+guard 'python render.py --images 1 || true' "$SKID"
+if [ -z "$OUT" ] && [ -z "$ERR" ]; then
+  [ "$(field used)" = 1 ] && ok "40b with the go the ! line is ALLOWED and COUNTED once: used 1 (the claim marker for the long id fits on this machine)" || ko "40b allowed but not counted once: used $(field used) (an allow that is not counted is the hole this case exists for)"
+  guard 'python render.py --images 1 || true' "$SKID"
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 1 ] && ok "40b ... the same id again (a second copy of the hook) passes and counts once: used still 1" || ko "40b the same id again: stdout '${OUT:0:200}', used $(field used)"
+  guard 'python render.py --images 1 || true' 'toolu_01SK:inner:preamble-2'
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 2 ] && ok "40b ... the skill's next line (preamble-2) is a new id and counts: used 2" || ko "40b the next line: stdout '${OUT:0:200}', used $(field used)"
+else
+  case "$OUT" in
+    *'could not verify the go'*'Nothing was spent. [rule paid]"}}') [ ! -e "$R" ] || [ "$(field used)" = 0 ]; r=$?
+      [ $r = 0 ] && ok "40b with the go the ! line is REFUSED as could not verify, nothing spent and nothing counted (the claim marker for the long id does not fit on this machine)" || ko "40b refused but counted: used $(field used)";;
+    *) ko "40b with the go the ! line was neither allowed nor refused as could not verify: stdout '${OUT:0:300}' stderr '${ERR:0:200}'";;
+  esac
+fi
+PGEV=PreToolUse
 TPATH=
 PGTOOL=Bash
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
