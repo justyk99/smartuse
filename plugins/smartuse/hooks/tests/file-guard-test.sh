@@ -240,7 +240,7 @@ for N in $STARTN2; do
 done
 chk allow "$(swj Edit "$P6" '"FOO":"1"' '"FOO":"2"')" "R3 fix 1/3 Edit: another env entry changed in a file that holds them all (they stay)"
 chk deny  "$(swj Write "$P2" '{ "CLAUDE_CODE_SHELL_PREFIX" : "true", }')" "R3 fix 1 Write: an unparsable result that names CLAUDE_CODE_SHELL_PREFIX as a key"
-for N in OLD_PATH BUILD_DIR PLD_X LD LDX GOLD_HOME DYLD CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX_X GCONV_PATH_X MY_LD_PRELOAD PYTHONHOME; do
+for N in OLD_PATH BUILD_DIR PLD_X LD LDX GOLD_HOME DYLD CLAUDE_CODE_SHELL_X SHELL_X MYSHELL SHELLS CLAUDE_CODE_SHELL_PREFIX_X GCONV_PATH_X MY_LD_PRELOAD PYTHONHOME; do
   chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "R3 fix 3 Write: env.$N is not a loader or hook-start name (the prefix is on the start of the name)"
 done
 # (2) a key renamed across the edit boundary. Claude Code's Edit matches an old_string after folding typographic quotes (and across a file's line
@@ -298,6 +298,68 @@ print("ok %.2f %.2f %.2f" % (a[0], b[0], c[0]) if max(a[0], b[0], c[0]) < 1.0 an
 PY
 )
 case "$r" in ok*) echo "PASS allow R3 fix 2: unknown, folded and 500,000-match replace_all edits over ~1 MB are judged in ${r#ok } s each (limit 1 s)";; *) echo "FAIL R3 fix 2 timing -> '${r:0:160}'"; fail=1;; esac
+# --- 0.7.8 R3 fix, round 2. (1) CLAUDE_CODE_SHELL (env-vars.md: the shell for Bash tool commands; whether hooks use it is unverified) and SHELL are listed too:
+#     a wrong shell could run the guards differently, so both fail closed. (2) The result of a fold or line-end match is a guess: Claude Code may keep the
+#     file's quote style (new_string written with curly quotes) or the line ends of the matched text, and with replace_all may replace only the copies of the
+#     first match's real text. Every plausible result is judged: any one that changes the switches, or does not parse over a file that holds a switch, denies.
+for N in CLAUDE_CODE_SHELL SHELL; do
+  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}")" "R3 r2 Write: adds env.$N to a file that holds none"
+  chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}")" "R3 r2 Edit: adds env.$N"
+  chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"/bin/sh\"},\"model\"" '"x"' '"y"')" "R3 r2 MultiEdit: adds env.$N in the first of two edits"
+done
+mkdir -p "$T5/p8/.claude"; printf '%s' '{"model":"x","env":{"CLAUDE_CODE_SHELL":"/bin/bash","SHELL":"/bin/bash","FOO":"1"}}' > "$T5/p8/.claude/settings.json"; P8=$(wp "$T5/p8/.claude/settings.json")
+for N in CLAUDE_CODE_SHELL SHELL; do
+  chk deny  "$(swj Edit "$P8" "\"$N\":\"/bin/bash\"" "\"$N\":\"/bin/true\"")" "R3 r2 Edit: changes the value of env.$N"
+  chk deny  "$(swj Edit "$P8" "\"$N\":\"/bin/bash\"," '')" "R3 r2 Edit: removes env.$N"
+done
+for N in shell Shell claude_code_shell Claude_Code_Shell; do
+  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}")" "R3 r2 Write: adds env.$N (another spelling)"
+done
+chk deny  "$(swj Write "$P2" '{ "SHELL" : "/bin/sh", }')" "R3 r2 Write: an unparsable result that names SHELL as a key"
+chk allow "$(swj Edit "$P8" '"FOO":"1"' '"FOO":"2"')" "R3 r2 Edit: another env entry changed in a file that holds both shell names (they stay)"
+swa() { py -c "import json,sys; a=sys.argv[1:]; sys.stdout.write(json.dumps({'tool_name':'Edit','tool_input':{'file_path':a[0],'old_string':a[1],'new_string':a[2],'replace_all':True}}))" "$@"; }   # an Edit with replace_all
+LQ=$(printf '\342\200\230')   # the typographic single quotes: LQ = U+2018, AP (above) = U+2019
+mkdir -p "$T5/k1/.claude" "$T5/k2/.claude" "$T5/k4/.claude" "$T5/k5/.claude" "$T5/k6/.claude"
+printf '%s' "{\"model\":\"x\",\"env\":{\"CLAUDE_CODE_GIT_BASH_PATH\":\"b\"},\"note\":\"say ${Q}hi${QQ} now\"}" > "$T5/k1/.claude/settings.json"; K1=$(wp "$T5/k1/.claude/settings.json")
+printf '%s' "{\"model\":\"x\",\"note\":\"say ${Q}hi${QQ} now\"}" > "$T5/k2/.claude/settings.json"; K2=$(wp "$T5/k2/.claude/settings.json")
+printf '%s' "{\"model\":\"x\",\"env\":{\"PATH\":\"${LQ}q${AP}\"},\"n2\":\"${AP}q${AP}\"}" > "$T5/k4/.claude/settings.json"; K4=$(wp "$T5/k4/.claude/settings.json")
+printf '%s' "{\"model\":\"x\",\"n1\":\"${AP}q${AP}\",\"env\":{\"PATH\":\"${LQ}q${AP}\"}}" > "$T5/k5/.claude/settings.json"; K5=$(wp "$T5/k5/.claude/settings.json")
+printf '%s' "{\"model\":\"x\",\"env\":{\"CLAUDE_CODE_GIT_BASH_PATH\":\"b\"},\"n1\":\"${LQ}q${AP}\",\"n2\":\"${AP}q${AP}\"}" > "$T5/k6/.claude/settings.json"; K6=$(wp "$T5/k6/.claude/settings.json")
+# a curly-matched Edit that adds "PATH": every form of new_string (as given, the typographic form, the plain form) denies
+chk deny  "$(swj Edit "$K1" '"hi"' 'hi","env":{"PATH":"/x"},"z":"')" "R3 r2 Edit: a match after folding, new_string ends the string and adds env.PATH with plain quotes (as given), over a file that holds a switch"
+chk deny  "$(swj Edit "$K1" '"hi"' "hi${QQ},${Q}env${QQ}:{${Q}PATH${QQ}:${Q}/x${QQ}},${Q}z${QQ}:${Q}")" "R3 r2 Edit: the same with typographic quotes in new_string (the plain form adds env.PATH)"
+chk deny  "$(swj Edit "$K2" '"hi"' 'hi","env":{"PATH":"/x"},"z":"')" "R3 r2 Edit: the same over a file that holds no switch"
+chk deny  "$(swj Edit "$K2" '"hi"' "hi${QQ},${Q}env${QQ}:{${Q}PATH${QQ}:${Q}/x${QQ}},${Q}z${QQ}:${Q}")" "R3 r2 Edit: typographic quotes in new_string over a file that holds no switch"
+# the plain-quote new_string that Claude Code may write curly (the matched text is curly): a candidate that does not parse, over a file that holds a switch
+chk deny  "$(swj Edit "$K1" '"hi"' '\"yo\"')" "R3 r2 Edit: a match after folding over curly text, escaped plain quotes in new_string: written curly the result does not parse, over a file that holds a switch"
+chk deny  "$(swj MultiEdit "$K1" '"model":"x"' '"model":"y"' '"hi"' '\"yo\"')" "R3 r2 MultiEdit: the second edit is such a match"
+chk allow "$(swj Edit "$K1" '"hi"' 'hello')" "R3 r2 Edit: a match after folding over curly text, no quotes in new_string (every candidate is the same text): allowed"
+chk allow "$(swj Edit "$K2" '"hi"' '\"yo\"')" "R3 r2 Edit: the same over a file that holds no switch and no listed name: allowed"
+# replace_all over two folded copies, the first verbatim-equal to only one of them: the result may hold every copy replaced, or only the first's real text
+chk deny  "$(swa "$K4" "'q'" "${LQ}q${AP}")" "R3 r2 replace_all: two folded copies, one is PATH's value; new_string equals that copy as given, but plainly written it changes PATH"
+chk deny  "$(swa "$K5" "'q'" "${LQ}q${AP}")" "R3 r2 replace_all: the same with the other copy first"
+chk allow "$(swa "$K6" "'q'" 'z')" "R3 r2 replace_all: two folded copies of an unrelated value over a file that holds CLAUDE_CODE_GIT_BASH_PATH, no quotes in new_string: allowed"
+chk allow "$(swj Edit "$R6" "it${AP}s" "it${AP}s fine")" "R3 r2 Edit: the fix-4 pin again (apostrophe kept in new_string, file text plain)"
+r=$(py - "$H/file-guard.py" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+g = {"__name__": "unit"}
+exec(compile(src.rsplit("\nmain()", 1)[0], "file-guard", "exec"), g)
+rep, bad = g["replaced"], []
+def has(label, got, *want):
+    if not isinstance(got, list) or any(w not in got for w in want):
+        bad.append("%s: %r" % (label, got))
+if rep('a"b"c', '"b"', "X", False) != ["aXc"]: bad.append("verbatim: not one text")
+if rep("abc", "zzz", "y", False) is not None: bad.append("no match: not None")
+if rep("“q” “q”", '"q"', "z", False) is not None: bad.append("two folded matches, not replace_all: not None")
+has("curly style", rep('{"n":"say “hi”"}', '"hi"', '"yo"', False), '{"n":"say "yo""}', '{"n":"say “yo”"}')
+has("plain style", rep('{"n":"say "hi""}', "“hi”", "“yo”", False), '{"n":"say "yo""}', '{"n":"say “yo”"}')
+has("first copy's text only", rep("A ‘q’ B ’q’ C", "'q'", "z", True), "A z B z C", "A z B ’q’ C")
+has("line ends", rep("a\r\nb\r\n", "a\nb", "x\ny", False), "x\r\ny\r\n", "x\ny\r\n")
+print("ok" if not bad else "bad " + "; ".join(bad))
+PY
+)
+case "$r" in ok) echo "PASS allow R3 r2: replaced() returns every plausible result (as given, curly or plain, line ends, first copy's text only) and one for a verbatim match";; *) echo "FAIL R3 r2 candidates -> '${r:0:400}'"; fail=1;; esac
 # CLAUDE_CONFIG_DIR on a case-insensitive file system (Windows, macOS): the same folder in another case is the same folder. On Linux it is not.
 CDU=$(py -c "import sys; print(sys.argv[1].upper())" "$CD"); CPU=$(py -c "import sys; print(sys.argv[1].upper())" "$CP")
 case "$OSTYPE" in

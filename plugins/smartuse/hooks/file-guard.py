@@ -64,10 +64,11 @@ SETTINGS_NAME = re.compile(r"^settings(\.local)?\.json$", re.I)
 # session"), CLAUDE_CODE_PLUGIN_SEED_DIR ("uses pre-cached plugins without re-cloning"); CLAUDE_CODE_PROCESS_WRAPPER ("Launch the processes Claude Code starts ...
 # through a corporate launcher": the docs do not say whether hooks are among them, so it is listed to be safe); GCONV_PATH (glibc loads its iconv modules from it).
 # The loader is named by prefix (LD_*, DYLD_*): the start of the upper-cased name, so OLD_PATH and BUILD_DIR pass. PYTHON* is not listed (PYTHONPATH is a pin).
+# 0.7.8 R3 fix 2: CLAUDE_CODE_SHELL (env-vars.md: the shell for Bash tool commands; whether hooks use it is unverified) and SHELL are listed to be safe: a wrong shell could run the guards differently.
 START_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CLAUDE_CONFIG_DIR",
              "CLAUDE_CODE_GIT_BASH_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
              "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR",
-             "CLAUDE_CODE_PROCESS_WRAPPER", "GCONV_PATH")
+             "CLAUDE_CODE_PROCESS_WRAPPER", "GCONV_PATH", "CLAUDE_CODE_SHELL", "SHELL")
 START_PREFIX = "BASH_FUNC_"
 START_PREFIXES = (START_PREFIX, "LD_", "DYLD_")
 _Q = "[\"“”]"   # a double quote, or the typographic one that Claude Code's Edit folds to a plain one
@@ -144,27 +145,35 @@ def read_settings(paths):   # the file as it is now: "" when it does not exist, 
         return b.decode("utf-8", "replace") if len(b) <= MAX_SETTINGS else None
     return ""
 
-def edited(tool, ti, before):   # the text the tool call would leave in the file; None when that cannot be known
+MAX_RESULTS = 32   # more plausible results than this (a MultiEdit of several folded matches): none is judged, the result counts as unknown
+
+def edited(tool, ti, before):   # the texts the tool call may leave in the file (a list: one, unless a match needed a fold or a line-end change); None when that cannot be known
     if tool == "Write":
         c = ti.get("content")
-        return c if isinstance(c, str) else None
+        return [c] if isinstance(c, str) else None
     edits = [ti] if tool == "Edit" else ti.get("edits") if tool == "MultiEdit" else None
     if before is None or not isinstance(edits, list):
         return None
-    text = before
+    texts = [before]
     for e in edits:
         o, n = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
         if not isinstance(o, str) or not isinstance(n, str):
             return None
-        if o == "":
-            if text.strip():
-                return None
-            text = n
-        else:
-            text = replaced(text, o, n, bool(e.get("replace_all")))
-            if text is None:
-                return None   # no reading of old_string matches: Claude Code's Edit may still match it its own way, so no result is predicted
-    return text
+        nxt = []
+        for text in texts:
+            if o == "":
+                if text.strip():
+                    return None
+                outs = [n]
+            else:
+                outs = replaced(text, o, n, bool(e.get("replace_all")))
+                if outs is None:
+                    return None   # no reading of old_string matches: Claude Code's Edit may still match it its own way, so no result is predicted
+            nxt += [t for t in outs if t not in nxt]
+        if len(nxt) > MAX_RESULTS:
+            return None
+        texts = nxt
+    return texts
 
 _FOLD = str.maketrans("“”‘’", "\"\"''")   # typographic quotes to plain ones, one character to one character: every position keeps
 
@@ -180,30 +189,77 @@ def occurrences(hay, needle, every):   # the offsets of the non-overlapping occu
         i = hay.find(needle, i + len(needle))
     return at
 
-def replaced(text, o, n, every):   # text with o replaced by n; None when no reading of o matches (exactly once, unless every)
+def line_ends(s, real):   # s with the line ends of `real` (the text a match covered in the file)
+    if "\r\n" in real:
+        return s.replace("\r\n", "\n").replace("\n", "\r\n")
+    return s.replace("\r\n", "\n") if "\n" in real else s
+
+def curly(s, real):   # s with its plain quotes written the typographic way `real` uses them: double ones if real holds “ or ”, single ones if it holds ‘ or ’ (opening after a start, a space or a bracket, else closing)
+    dq, sq = "“" in real or "”" in real, "‘" in real or "’" in real
+    if not ((dq and '"' in s) or (sq and "'" in s)):
+        return s
+    out = []
+    for i, c in enumerate(s):
+        if (c == '"' and dq) or (c == "'" and sq):
+            opening = i == 0 or s[i - 1] in " \t\r\n([{<"
+            out.append(("“" if opening else "”") if c == '"' else ("‘" if opening else "’"))
+        else:
+            out.append(c)
+    return "".join(out)
+
+# the ways Claude Code's Edit may write new_string over a match it found only after a fold or a line-end change (0.7.8 R3 fix 2): as given; its quotes
+# plain (the reverse of a typographic new_string); its line ends as the matched text's; its quotes typographic like the matched text's; both of those
+STYLES = (lambda n, real: n, lambda n, real: fold(n), line_ends, curly, lambda n, real: curly(line_ends(n, real), real))
+
+def replaced(text, o, n, every):   # the texts this edit may leave: one when o is in text verbatim; else every plausible one; None when no reading of o matches (exactly once, unless every)
     if o in text:
-        return text.replace(o, n) if every else text.replace(o, n, 1)
+        return [text.replace(o, n) if every else text.replace(o, n, 1)]
     # 0.7.8 R3 fix: Claude Code's Edit may match an old_string that is not in the file verbatim: typographic quotes folded to plain ones, and an old_string
     # whose line ends are LF over a CRLF file (or CRLF over an LF one). The same readings are tried; one that matches is spliced into the ORIGINAL text.
-    crlf = lambda s: s.replace("\r\n", "\n").replace("\n", "\r\n")
-    lf = lambda s: s.replace("\r\n", "\n")
-    readings = [(o, n)]
+    # 0.7.8 R3 fix 2: what Edit then writes is not known: new_string may keep the file's quote style and line ends, and replace_all may replace only the
+    # copies that are verbatim the first match's text. So every plausible result is returned (STYLES, for all the matches or only those copies; a style
+    # taken from the first match or from each match), and the caller judges all of them.
+    readings = [o]
     if "\n" in o and "\r\n" in text:
-        readings.append((crlf(o), crlf(n)))
+        readings.append(o.replace("\r\n", "\n").replace("\n", "\r\n"))
     if "\r\n" in o:
-        readings.append((lf(o), lf(n)))
+        readings.append(o.replace("\r\n", "\n"))
     ft = fold(text)
-    for ro, rn in readings:
+    outs, seen = [], set()
+    for ro in readings:
         for hay, needle in ((text, ro), (ft, fold(ro))):
             at = occurrences(hay, needle, every)
-            if at:
-                out, pos = [], 0
-                for i in at:
-                    out += [text[pos:i], rn]
-                    pos = i + len(ro)
-                out.append(text[pos:])
-                return "".join(out)
-    return None
+            if not at:
+                continue
+            ln = len(ro)
+            reals = [text[i:i + ln] for i in at]   # what each match covers in the file
+            first = reals[0]
+            same = reals.count(first) == len(reals)
+            groups = [range(len(at))] if same else [range(len(at)), [k for k, r in enumerate(reals) if r == first]]   # all the matches, or only the copies that are verbatim the first's text
+            for g, ks in enumerate(groups):
+                for style in STYLES:
+                    repls = [style(n, first)]   # one text for every copy (the first match's style) ...
+                    if not same and g == 0:
+                        cache = {}
+                        repls.append([cache[r] if r in cache else cache.setdefault(r, style(n, r)) for r in reals])   # ... or each copy's own
+                    for repl in repls:
+                        if isinstance(repl, list) and len(set(repl)) == 1:
+                            repl = repl[0]
+                        key = (g, repl if isinstance(repl, str) else tuple(repl))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        parts, pos = [], 0
+                        for k in ks:
+                            parts += [text[pos:at[k]], repl if isinstance(repl, str) else repl[k]]
+                            pos = at[k] + ln
+                        parts.append(text[pos:])
+                        t = "".join(parts)
+                        if t not in outs:
+                            outs.append(t)
+                        if len(outs) > MAX_RESULTS:
+                            return None
+    return outs or None
 
 # a name that an edit of unknown result could form across its boundary (a key renamed, a prefix or suffix cut off): any listed or switch name in the file text
 FILE_NAMES = tuple(n.upper() for n in START_ENV + START_PREFIXES) + ("PLUGINCONFIGS", "ENABLEDPLUGINS", "DISABLEALLHOOKS", OPTION_ENV)
@@ -214,15 +270,19 @@ def holds_name(text):   # typographic quotes folded; the env block's own key `"e
 
 def switch_change(tool, ti, paths):   # True: the call would change one of the three values (or cannot be shown not to)
     before = read_settings(paths)
-    after = edited(tool, ti, before)
+    afters = edited(tool, ti, before)
     bv = switch_values(before) if before is not None else None
-    if after is None:   # the result is unknown
-        if bv is not None and bv != EMPTY:   # the file holds a switch value and the call cannot be shown to keep it
-            return True
-        parts = [ti.get("content")] if tool == "Write" else [x for e in (ti.get("edits") or [ti]) if isinstance(e, dict) for x in (e.get("old_string"), e.get("new_string"))]
-        if SWITCH_NAMES.search("\n".join(p for p in parts if isinstance(p, str))):   # a file that holds none: decided by what the call names ...
-            return True
-        return isinstance(before, str) and holds_name(before)   # ... and by what the file holds: a name in it may be formed across the edit (0.7.8 R3 fix)
+    if afters is not None:   # 0.7.8 R3 fix 2: one result, or every plausible one (a fold or a line-end change): any that changes the switches denies
+        return any(result_changes(a, bv) for a in afters)
+    # the result is unknown
+    if bv is not None and bv != EMPTY:   # the file holds a switch value and the call cannot be shown to keep it
+        return True
+    parts = [ti.get("content")] if tool == "Write" else [x for e in (ti.get("edits") or [ti]) if isinstance(e, dict) for x in (e.get("old_string"), e.get("new_string"))]
+    if SWITCH_NAMES.search("\n".join(p for p in parts if isinstance(p, str))):   # a file that holds none: decided by what the call names ...
+        return True
+    return isinstance(before, str) and holds_name(before)   # ... and by what the file holds: a name in it may be formed across the edit (0.7.8 R3 fix)
+
+def result_changes(after, bv):   # True: this one result changes the switches (bv: the switch values of the file as it was, None when unknown)
     av = switch_values(after)
     if av is not None:
         return av != (EMPTY if bv is None else bv)   # the file as it was is unknown (unreadable or over 1 MB): anything the result holds is a change
