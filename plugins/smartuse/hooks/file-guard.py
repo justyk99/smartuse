@@ -151,6 +151,10 @@ MAX_RESULTS = 32   # more plausible results than this (a MultiEdit of several fo
 # time (like resolved(): it gives up, and the call is not checked) and MAX_WORK characters of texts built by the loose readings; when either is used up the
 # result is unknown (None), which denies when the file holds a switch or a listed name. More than MAX_LOOSE_EDITS edits: a loose match is unknown at once.
 # A verbatim match is neither counted nor capped (only the clock applies to it), so an ordinary MultiEdit is judged as before.
+# 0.7.8 R3 r4: a give-up (the budget used up, too many loose edits, too many results) is not "no reading matches": Claude Code may well apply such a call,
+# and the call's strings alone cannot show it forms no listed name (a key split across two edits). edited() returns GAVE_UP for it, and switch_change()
+# denies: a settings file edited that way is the owner's.
+GAVE_UP = ("gave up",)   # a sentinel: never a list of texts, never None
 WORK_SECONDS = 2.0
 MAX_WORK = 64 << 20
 MAX_LOOSE_EDITS = 64
@@ -179,18 +183,20 @@ def edited(tool, ti, before):   # the texts the tool call may leave in the file 
         nxt = []
         for text in texts:
             if not budget.spend():
-                return None   # out of time: the result cannot be known in time
+                return GAVE_UP   # out of time: the result cannot be known in time
             if o == "":
                 if text.strip():
                     return None
                 outs = [n]
             else:
                 outs = replaced(text, o, n, bool(e.get("replace_all")), budget, loose)
+                if outs is GAVE_UP:
+                    return GAVE_UP
                 if outs is None:
-                    return None   # no reading of old_string matches (or the budget is gone): Claude Code's Edit may still match it its own way, so no result is predicted
+                    return None   # no reading of old_string matches: Claude Code's Edit may still match it its own way, so no result is predicted
             nxt += [t for t in outs if t not in nxt]
         if len(nxt) > MAX_RESULTS:
-            return None
+            return GAVE_UP
         texts = nxt
     return texts
 
@@ -234,8 +240,8 @@ def replaced(text, o, n, every, budget=None, loose=True):   # the texts this edi
     if o in text:
         return [text.replace(o, n) if every else text.replace(o, n, 1)]
     budget = budget or Budget()
-    if not loose or not budget.spend(len(text)):   # too many edits for a loose match (MAX_LOOSE_EDITS), or no work left: unknown; fold(text) below is one build of the text
-        return None
+    if not loose or not budget.spend(len(text)):   # too many edits for a loose match (MAX_LOOSE_EDITS), or no work left: a give-up; fold(text) below is one build of the text
+        return GAVE_UP
     # 0.7.8 R3 fix: Claude Code's Edit may match an old_string that is not in the file verbatim: typographic quotes folded to plain ones, and an old_string
     # whose line ends are LF over a CRLF file (or CRLF over an LF one). The same readings are tried; one that matches is spliced into the ORIGINAL text.
     # 0.7.8 R3 fix 2: what Edit then writes is not known: new_string may keep the file's quote style and line ends, and replace_all may replace only the
@@ -278,11 +284,11 @@ def replaced(text, o, n, every, budget=None, loose=True):   # the texts this edi
                         parts.append(text[pos:])
                         t = "".join(parts)
                         if not budget.spend(len(t)):
-                            return None
+                            return GAVE_UP
                         if t not in outs:
                             outs.append(t)
                         if len(outs) > MAX_RESULTS:
-                            return None
+                            return GAVE_UP
     return outs or None
 
 # a name that an edit of unknown result could form across its boundary (a key renamed, a prefix or suffix cut off): any listed or switch name in the file text
@@ -295,6 +301,8 @@ def holds_name(text):   # typographic quotes folded; the env block's own key `"e
 def switch_change(tool, ti, paths):   # True: the call would change one of the three values (or cannot be shown not to)
     before = read_settings(paths)
     afters = edited(tool, ti, before)
+    if afters is GAVE_UP:   # 0.7.8 R3 r4: the result could not be worked out in budget, and Claude Code may still apply the call: denied
+        return True
     bv = switch_values(before) if before is not None else None
     if afters is not None:   # 0.7.8 R3 fix 2: one result, or every plausible one (a fold or a line-end change): any that changes the switches denies
         return any(result_changes(a, bv) for a in afters)
