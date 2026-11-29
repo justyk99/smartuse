@@ -321,33 +321,35 @@ same = lambda k: [{"old_string": '"hi"', "new_string": '"hi"'} for _ in range(k)
 res = {}
 res["a"] = judge('{"model":"x",' + hold + pad + curly + "}", same(200))     # over 64 edits: a loose match is unknown at once, the file holds a name
 res["b"] = judge('{"model":"x",' + hold + pad + curly + "}", same(64))      # 64 edits: the budget (2 s) runs out before the last, the file holds a name
-res["c"] = judge('{"model":"x",' + pad + curly + "}", same(200))            # the same shape, the file holds no name and no switch, the strings name none
+res["c"] = judge('{"model":"x",' + pad + curly + "}", same(200))            # the same shape, the file holds no name and no switch, the strings name none: a give-up, denied (R3 r4)
+res["f"] = judge('{"model":"x","env":{"FOO":"1"},' + pad + curly + "}", same(198) + [{"old_string": '"FOO":', "new_string": '"PA'}, {"old_string": '"1"', "new_string": 'TH":"/e"'}])   # a key split across two edits, past the loose limit: denied (R3 r4)
 res["d"] = judge('{"model":"x",' + hold + pad + "".join(',"k%d":"v%d"' % (i, i) for i in range(200)) + "}",
                  [{"old_string": '"k%d":"v%d"' % (i, i), "new_string": '"k%d":"w%d"' % (i, i)} for i in range(200)])   # 200 verbatim edits: judged as before (known result, no switch changed)
 res["e"] = judge('{"model":"x",' + pad + curly + "}", same(200)[:199] + [{"old_string": '"hi"', "new_string": 'x","PATH":"/e","y":"'}])   # the strings name a listed name: denied
-print("ok" if (res["a"][1], res["b"][1], res["c"][1], res["d"][1], res["e"][1]) == ("deny", "deny", "allow", "allow", "deny")
+print("ok" if (res["a"][1], res["b"][1], res["c"][1], res["d"][1], res["e"][1]) == ("deny", "deny", "deny", "allow", "deny") and res["f"][1] == "deny"
       and res["a"][0] < 3 and res["b"][0] < 4 and res["c"][0] < 3 and res["d"][0] < 3 and res["e"][0] < 3 else "bad %r" % (res,), res["a"][0], res["b"][0], res["c"][0], res["d"][0], res["e"][0])
 PY
 )
 case "$r" in ok*) set -- $r; echo "PASS deny R3 r3: 200 folded edits over ~1 MB that holds a listed name are denied in $2 s (limit 3 s); the same with 64 edits (the budget runs out) in $3 s (limit 4 s)"
-  echo "PASS allow R3 r3: the same 200 folded edits over a file that holds no switch and no listed name: unknown, nothing named, allowed in $4 s; 200 verbatim edits over ~1 MB are still judged ($5 s); the call's own strings naming PATH still deny ($6 s)";;
+  echo "PASS deny R3 r4: the same 200 folded edits over a file that holds no switch and no listed name: a give-up, denied in $4 s; a key split across two edits past the loose limit is denied; 200 verbatim edits over ~1 MB are still judged ($5 s); the call's own strings naming PATH still deny ($6 s)";;
   *) echo "FAIL R3 r3 work budget -> '${r:0:300}'"; fail=1;; esac
 r=$(py - "$H/file-guard.py" <<'PY'
 import sys
 src = open(sys.argv[1], encoding="utf-8").read()
 g = {"__name__": "unit"}
 exec(compile(src.rsplit("\nmain()", 1)[0], "file-guard", "exec"), g)
-rep, edi, Budget, bad = g["replaced"], g["edited"], g["Budget"], []
-if rep("“q”", '"q"', "z", False, None, False) is not None: bad.append("loose not allowed: not None")
+rep, edi, Budget, GU, bad = g["replaced"], g["edited"], g["Budget"], g["GAVE_UP"], []
+if rep("“q”", '"q"', "z", False, None, False) is not GU: bad.append("loose not allowed: not GAVE_UP")
 if rep('a"q"b', '"q"', "z", False, None, False) != ["azb"]: bad.append("verbatim with loose False: not one text")
 b = Budget(); b.left = 10
-if rep("“q” " + "a" * 20, '"q"', "z", False, b) is not None: bad.append("characters used up: not None")
+if rep("“q” " + "a" * 20, '"q"', "z", False, b) is not GU: bad.append("characters used up: not GAVE_UP")
 b = Budget(); b.end = 0
-if rep("“q”", '"q"', "z", False, b) is not None: bad.append("time used up: not None")
+if rep("“q”", '"q"', "z", False, b) is not GU: bad.append("time used up: not GAVE_UP")
+if rep("“q”", '"x"', "z", False) is not None: bad.append("no reading matches: not None")
 if rep("“q”", '"q"', "z", False) != ["z"]: bad.append("fresh budget: not one text")
 fk = "".join("“k%d” " % i for i in range(65))   # 65 keys in typographic quotes: each edit below matches only after a fold
 loose = lambda k: {"file_path": "x", "edits": [{"old_string": '"k%d"' % i, "new_string": "z%d" % i} for i in range(k)]}
-if edi("MultiEdit", loose(65), fk) is not None: bad.append("65 loose edits: not None")
+if edi("MultiEdit", loose(65), fk) is not GU: bad.append("65 loose edits: not GAVE_UP")
 r64 = edi("MultiEdit", loose(64), fk)
 if not isinstance(r64, list) or len(r64) != 1 or "z63" not in r64[0] or "“k64”" not in r64[0]: bad.append("64 loose edits: not one computed text")
 many = lambda k, o: {"file_path": "x", "edits": [{"old_string": o, "new_string": "z"} for _ in range(k)]}
@@ -355,7 +357,7 @@ if edi("MultiEdit", many(65, "q"), "q" * 70) != ["z" * 65 + "q" * 5]: bad.append
 print("ok" if not bad else "bad " + "; ".join(bad))
 PY
 )
-case "$r" in ok) echo "PASS allow R3 r3: replaced() gives up (None) when loose readings are not allowed, the characters or the time are used up; a verbatim match is never capped; edited() allows 64 loose edits and not 65";; *) echo "FAIL R3 r3 budget units -> '${r:0:400}'"; fail=1;; esac
+case "$r" in ok) echo "PASS allow R3 r3: replaced() gives up (GAVE_UP, R3 r4) when loose readings are not allowed, the characters or the time are used up; a verbatim match is never capped; edited() allows 64 loose edits and not 65";; *) echo "FAIL R3 r3 budget units -> '${r:0:400}'"; fail=1;; esac
 # --- 0.7.8 R3 fix, round 2. (1) CLAUDE_CODE_SHELL (env-vars.md: the shell for Bash tool commands; whether hooks use it is unverified) and SHELL are listed too:
 #     a wrong shell could run the guards differently, so both fail closed. (2) The result of a fold or line-end match is a guess: Claude Code may keep the
 #     file's quote style (new_string written with curly quotes) or the line ends of the matched text, and with replace_all may replace only the copies of the
