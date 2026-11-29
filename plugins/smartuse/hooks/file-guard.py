@@ -65,12 +65,13 @@ SETTINGS_NAME = re.compile(r"^settings(\.local)?\.json$", re.I)
 # through a corporate launcher": the docs do not say whether hooks are among them, so it is listed to be safe); GCONV_PATH (glibc loads its iconv modules from it).
 # The loader is named by prefix (LD_*, DYLD_*): the start of the upper-cased name, so OLD_PATH and BUILD_DIR pass. PYTHON* is not listed (PYTHONPATH is a pin).
 # 0.7.8 R3 fix 2: CLAUDE_CODE_SHELL (env-vars.md: the shell for Bash tool commands; whether hooks use it is unverified) and SHELL are listed to be safe: a wrong shell could run the guards differently.
+# 0.7.9 R1: __BASH_FUNC is another spelling of an exported function (reported for Apple's bash 3.2), named by prefix like BASH_FUNC_.
 START_ENV = ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CLAUDE_CONFIG_DIR",
              "CLAUDE_CODE_GIT_BASH_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
              "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR",
              "CLAUDE_CODE_PROCESS_WRAPPER", "GCONV_PATH", "CLAUDE_CODE_SHELL", "SHELL")
 START_PREFIX = "BASH_FUNC_"
-START_PREFIXES = (START_PREFIX, "LD_", "DYLD_")
+START_PREFIXES = (START_PREFIX, "__BASH_FUNC", "LD_", "DYLD_")
 _Q = "[\"“”]"   # a double quote, or the typographic one that Claude Code's Edit folds to a plain one
 # those names as quoted JSON keys only (a hook command that holds the word PATH is not caught); the block's own key `env` (exactly lower case) is not the variable ENV
 _START_KEY = _Q + "(?:(?-i:(?!env" + _Q + "))ENV|" + "|".join(n for n in START_ENV if n != "ENV") + "|(?:" + "|".join(START_PREFIXES) + ")[^\"“”]*)" + _Q + r"\s*:"
