@@ -802,6 +802,11 @@ if inj.count(": smartuse-doctor-canary") != 1:
     bad.append("the canary is injected %d times as exactly `: smartuse-doctor-canary` (want 1); the injected lines: %s" % (inj.count(": smartuse-doctor-canary"), [x[:40] for x in inj]))
 if "Bash(: smartuse-doctor-canary)" not in fm:
     bad.append("allowed-tools lacks the exact grant Bash(: smartuse-doctor-canary)")
+for rd in ("`!-line guard: live — ` and the reason, copied, when the canary line's text holds `doctor canary`",
+           "`!-line guard: not live — this Claude Code is older than 2.1.332, or the hook is off` when that text is empty",
+           "`!-line guard: unclear — ` and the text, copied, when the text is not empty and does not hold `doctor canary`"):
+    if rd not in t:
+        bad.append("the reading sentence lacks: " + rd[:40])   # R2: three readings, live, not live, unclear (a text that is not empty and not the canary's reason)
 print("BAD " + "; ".join(bad) if bad else "OK")
 PY
 }
@@ -809,7 +814,8 @@ DC=$(dcheck "$H/../skills/doctor/SKILL.md")
 [ "$DC" = OK ] && echo "PASS F2 d4 doctor: one injected ! line holds exactly the canary, and its grant is in allowed-tools" || { echo "FAIL F2 d4 doctor: $DC"; fail=1; }
 sed 's/^!`: smartuse-doctor-canary`$/!`: smartuse-doctor-canary || true`/' "$H/../skills/doctor/SKILL.md" > "$D/doctor-tail.md"
 sed '/^  - .Bash(: smartuse-doctor-canary).$/d' "$H/../skills/doctor/SKILL.md" > "$D/doctor-nogrant.md"
-for MK in tail nogrant; do
+sed 's/; `!-line guard: unclear [^;]*$//' "$H/../skills/doctor/SKILL.md" > "$D/doctor-nounclear.md"
+for MK in tail nogrant nounclear; do
   MR=$(dcheck "$D/doctor-$MK.md")
   case "$MR" in BAD*) echo "PASS F2 d4 mutation $MK: doctor's canary line is BAD: ${MR:0:90}";; *) echo "FAIL F2 d4 mutation $MK is not BAD: $MR"; fail=1;; esac
 done

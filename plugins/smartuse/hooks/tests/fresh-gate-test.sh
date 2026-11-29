@@ -261,6 +261,9 @@ def make(name, expect, cmd=None, tool="Bash", tinput=None, tr=None, adp=None, no
             tp = "/" + tp[0].lower() + tp[2:]
     if tinput is None:
         tinput = {"command": cmd, "description": "test"} if tool == "Bash" else {"path": "jobs/demo/plan.pdf"}
+        if event == "PreSkillShellCommand":
+            tinput = {"command": cmd}   # E2g: a skill line's tool_input holds only the command, no description
+    assert event != "PreSkillShellCommand" or sorted(tinput) == ["command"], "a PreSkillShellCommand event's tool_input holds only command (E2g): " + repr(sorted(tinput))
     ev = {"hook_event_name": event, "session_id": "sid-test", "cwd": cwdv, "tool_name": tool, "tool_input": tinput}
     if tp:
         ev["transcript_path"] = tp
