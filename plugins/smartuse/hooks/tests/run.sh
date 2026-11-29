@@ -1750,13 +1750,72 @@ scheck deny:'doctor canary' - 'sudo' $'  : smartuse-doctor-canary \n'
 scheck allow - - ': smartuse-doctor-canary-x'
 scheck allow - - ': smartuse-doctor-canary || true'
 ssame ': smartuse-doctor-canary' Bash 'doctor canary'
-# q5: an event with tool_use_id, transcript_path or cwd left out (any two, all three): no traceback, an answer by the rules
+# q5: an event with tool_use_id, transcript_path or cwd left out (any two, all three): no traceback, an answer by the rules. These first rows run lines that read none of the three, so they prove no traceback only; the rows after them reach the code that reads each
 for q5m in i t c it ic tc itc; do
   scheck deny:'[rule sudo]' true - 'sudo ls' Bash "$q5m"
   scheck allow true - 'echo hello' Bash "$q5m"
   scheck deny:'doctor canary' true - ': smartuse-doctor-canary' Bash "$q5m"
 done
 scheck allow - - 'git status' PowerShell itc
+# q5 (R2): the fields the guard reads on this event are tool_use_id (the paid counter's claim marker), transcript_path (the fresh-source gate; the typed go) and cwd (the project). The rows above leave each one out on lines that read none of
+#     them (sudo, echo, the canary): they prove "no traceback" only. These rows run the two checks that DO read them, each on a project of its own (q5p paid, q5n paid with no go, q5f fresh-source), and pin the answer to the words:
+#     paid with a go, id present: the same id twice counts once (used 1); id missing: nothing to claim, every call counts (used 2); transcript_path or cwd missing: allowed and counted (an adapter go needs no transcript);
+#     paid with no go and no transcript: refused, "no go from the owner" · fresh-source armed: a transcript_path missing is refused "the event names no transcript"; present (empty) it is read: "1 of 1 sources not opened".
+q5w() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+q5run() { # $1 = fields left out (i tool_use_id, t transcript_path, c cwd; the process then runs in the project), $2 = the project folder, $3 = the command, $4 = tool_use_id (default a typed skill's) -> Q5OUT (stdout), Q5ERR (stderr)
+  local pw tp="" ti="" cw="" id=${4:-a4f117f9-0a83-4d10-9b5e-ab08bf28970b:inner:preamble-0}
+  pw=$(q5w "$2")
+  case "${1:-}" in *t*) ;; *) tp=",\"transcript_path\":\"$pw/none.jsonl\"";; esac
+  case "${1:-}" in *i*) ;; *) ti=",\"tool_use_id\":\"$id\"";; esac
+  case "${1:-}" in *c*) ;; *) cw=",\"cwd\":\"$pw\"";; esac
+  printf -v Q5IN '{"hook_event_name":"PreSkillShellCommand","session_id":"q","prompt_id":"p","permission_mode":"default","invoked_by":"user","tool_name":"Bash","tool_input":{"command":"%s"}%s%s%s}' "$(jstr "$3")" "$tp" "$ti" "$cw"
+  Q5OUT=$(cd "$2" && printf '%s' "$Q5IN" | bash "$H/py.sh" "$G" 2>"$PD/q5.err"); Q5ERR=$(cat "$PD/q5.err")
+}
+q5want() { # $1 = label, $2 = allow | deny:<text the answer must hold>; judges the last q5run (a message on stderr is a failure whatever the answer)
+  local want=${2%%:*} has="" got
+  [ "$2" != "$want" ] && has=${2#*:}
+  if [ -n "$Q5ERR" ]; then got="stderr ${Q5ERR:0:120}"
+  elif [ "$want" = allow ]; then got=$([ -z "$Q5OUT" ] && echo allow || echo "deny ${Q5OUT:0:160}")
+  else case "$Q5OUT" in *"$has"*) got=deny;; *) got="an answer without '$has': ${Q5OUT:0:160}";; esac; fi
+  if [ "$got" = "$want" ]; then echo "PASS $want  skill-line q5 $1"; else echo "FAIL expected $want got $got  skill-line q5 $1"; fail=1; fi
+}
+q5used() { local f; f=$(ls "$HOME"/.claude/smartuse/projects/*/paid-runs.json 2>/dev/null | head -1); if [ -n "$f" ]; then grep -o '"used": *[0-9]*' "$f" | head -1 | tr -dc '0-9'; else printf none; fi; }   # the counter's `used` (the one entry), or none
+q5reset() { rm -rf "$HOME/.claude/smartuse/projects"; }
+q5used_is() { # $1 = label, $2 = the used the counter must hold
+  local u; u=$(q5used)
+  if [ "$u" = "$2" ]; then echo "PASS allow  skill-line q5 $1: the counter holds used $u"; else echo "FAIL skill-line q5 $1: the counter holds used '$u' (want $2)"; fail=1; fi
+}
+Q5NOGO='no go from the owner for render.py'; Q5NOTR='could not verify which sources were opened (the event names no transcript)'; Q5NOTOPEN='1 of 1 sources not opened in this session'
+mkdir -p "$PD/q5p" "$PD/q5n" "$PD/q5f/jobs" "$PD/q5f/.claude" "$PD/q5p/.claude"
+printf 'import %s\nprint("would call")\n' openai > "$PD/q5p/render.py"; cp "$PD/q5p/render.py" "$PD/q5n/render.py"   # the SDK line is never spelled whole in this file: a script that names one is a paid call to the guard
+printf 'paid: render.py x 20, cap RM5, test ok\n' > "$PD/q5p/.claude/smartuse.local.md"
+printf 'x' > "$PD/q5f/jobs/plan.pdf"; printf -- '---\nsources: jobs/plan.pdf\npublish: python send.py\n---\n' > "$PD/q5f/.claude/smartuse.local.md"
+: > "$PD/q5p/none.jsonl"; : > "$PD/q5n/none.jsonl"; : > "$PD/q5f/none.jsonl"
+Q5LINE='python render.py --images 1 || true'
+# paid, an adapter go: the id is what the counter claims
+q5reset; q5run "" "$PD/q5p" "$Q5LINE"; q5want "paid, go, all fields: allowed" allow; q5used_is "paid, go, all fields: counted once" 1
+q5run "" "$PD/q5p" "$Q5LINE"; q5want "paid, go, the same id again (a second copy of the hook): allowed" allow; q5used_is "paid, go, the same id again: counted once, not twice" 1
+q5run "" "$PD/q5p" "$Q5LINE" 'b5e228a0-1b94-4e21-8c6f-bc19cf039c1c:inner:preamble-0'; q5want "paid, go, another id with the same :inner:preamble-0 tail: allowed" allow; q5used_is "paid, go, another id with the same tail: counted as a second run" 2
+q5reset; q5run i "$PD/q5p" "$Q5LINE"; q5want "paid, go, tool_use_id missing: allowed" allow; q5used_is "paid, go, tool_use_id missing: counted (used 1), nothing to claim" 1
+q5run i "$PD/q5p" "$Q5LINE"; q5want "paid, go, tool_use_id missing again: allowed" allow; q5used_is "paid, go, tool_use_id missing again: counted again (used 2), no claim to dedupe by" 2
+# paid, an adapter go: transcript_path and cwd are not needed to read it
+q5reset; q5run t "$PD/q5p" "$Q5LINE"; q5want "paid, go, transcript_path missing: allowed" allow; q5used_is "paid, go, transcript_path missing: counted once" 1
+q5reset; q5run c "$PD/q5p" "$Q5LINE"; q5want "paid, go, cwd missing (the process runs in the project): allowed" allow; q5used_is "paid, go, cwd missing: counted once" 1
+q5reset; q5run itc "$PD/q5p" "$Q5LINE"; q5want "paid, go, all three missing: allowed" allow; q5used_is "paid, go, all three missing: counted once" 1
+q5run itc "$PD/q5p" "$Q5LINE"; q5used_is "paid, go, all three missing again: counted again" 2
+# paid, no go anywhere: a typed go is read from the transcript, and there is none to read
+q5reset
+q5run t "$PD/q5n" "$Q5LINE"; q5want "paid, no go, transcript_path missing: refused, no go from the owner" "deny:$Q5NOGO"
+q5run it "$PD/q5n" "$Q5LINE"; q5want "paid, no go, tool_use_id and transcript_path missing: refused, no go from the owner" "deny:$Q5NOGO"
+q5run "" "$PD/q5n" "$Q5LINE"; q5want "paid, no go, an empty transcript: refused, no go from the owner" "deny:$Q5NOGO"
+# fresh-source armed (sources: and publish: in the adapter), the sources never opened
+q5run "" "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, all fields, an empty transcript: the transcript is read, 1 of 1 sources not opened" "deny:$Q5NOTOPEN"
+q5run t "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, transcript_path missing: refused, the event names no transcript" "deny:$Q5NOTR"
+q5run it "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, tool_use_id and transcript_path missing: refused, the event names no transcript" "deny:$Q5NOTR"
+q5run itc "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, all three missing: refused, the event names no transcript" "deny:$Q5NOTR"
+q5run i "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, tool_use_id missing: the gate does not read it, the transcript is read, 1 of 1 sources not opened" "deny:$Q5NOTOPEN"
+q5run c "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, cwd missing (the process runs in the project): the adapter is found, 1 of 1 sources not opened" "deny:$Q5NOTOPEN"
+q5reset
 # q6: a long dense line is decided inside a second, inside the process (the 25 KB text of `sudo ` words, then a real sudo), through this event's fields
 q6=$(py - "$G" "$PJ" <<'PY'
 import contextlib, io, json, sys, time, types

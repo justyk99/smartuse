@@ -571,6 +571,13 @@ elif mode == "ltime":    # ltime GUARD PROJECT: F4b step 1, the folder lookup in
             else:
                 os.environ[k] = v
     print("ok" if not bad else "; ".join(bad))
+elif mode == "mutate":   # mutate SRC DST KIND: a scratch copy of the guard with one change (R2): suffix = the claim marker is keyed on the text after the last colon of tool_use_id only; nosub = agent_id is ignored
+    src = open(sys.argv[2], encoding="utf-8", newline="").read()
+    old, new = {"suffix": ('str(data.get("tool_use_id") or ""))', 'str(data.get("tool_use_id") or "").rsplit(":", 1)[-1])'),
+                "nosub": ('sub = bool(data.get("agent_id"))', 'sub = False')}[sys.argv[4]]
+    assert src.count(old) == 1, "the line to change was found %d times" % src.count(old)
+    open(sys.argv[3], "w", encoding="utf-8", newline="").write(src.replace(old, new))
+    print("ok")
 elif mode == "ekey":     # ekey FILE KEY FIELD: the field of the entry KEY of paid-runs.json, as JSON ("missing" when there is no such entry)
     d = json.load(open(sys.argv[2], encoding="utf-8")); e = d.get(sys.argv[3])
     print(json.dumps(e.get(sys.argv[4])) if isinstance(e, dict) else "missing")
@@ -2547,26 +2554,88 @@ r=$(py "$CW" paidwhy "$(wp "$G")" </dev/null 2>&1); [ "$r" = ok ] && ok "39j F3 
 #      The counter claims one marker per tool_use_id, paid.<id cut to [A-Za-z0-9._-]>.<8 characters>.done, so the longer id makes a longer file name. The rule fixed before the run: with a go, the line is counted once
 #      or refused as "could not verify" with nothing spent; never allowed and not counted. Which of the two happens on this machine is the 40b line printed below.
 PGEV=PreSkillShellCommand; PGTOOL=Bash
-SKID='toolu_01SK:inner:preamble-1'
+# R2 (E2g, Claude Code 2.1.332): the id is unique per call and has two shapes. A typed skill: <36-character uuid>:inner:preamble-N (53 characters). A Claude-invoked skill or a subagent: toolu_<24>:preamble-N (41).
+# The :preamble-N tail repeats across calls; the base does not. So every case below sends a real-shaped id, and two different ids with the same :preamble-0 tail are two calls.
+UA='a4f117f9-0a83-4d10-9b5e-ab08bf28970b:inner:preamble-0'; UB='c7d2e5b1-3f06-4a98-b1d4-5e90a7c3f812:inner:preamble-0'   # typed skill, same tail, different base
+TA='toolu_01HGoThwndV9YEng74W3SZzU:preamble-0'; TB='toolu_01XyZ9KmNpQrStUvWx3AbCdE:preamble-0'                           # Claude-invoked or subagent, same tail, different base
+[ "${#UA}" = 53 ] && [ "${#UB}" = 53 ] && [ "${#TA}" = 41 ] && [ "${#TB}" = 41 ] && ok "40 the four ids have the real shapes: two of 53 characters (uuid:inner:preamble-0) and two of 41 (toolu_<24>:preamble-0)" || ko "40 id lengths: ${#UA} ${#UB} ${#TA} ${#TB}"
+RUN40='python render.py --images 1 || true'
 fresh; mkpaid
-deny "40a a paid script on a skill's ! line with no go anywhere is denied (the line keeps its || true tail)" 'python render.py --images 6 || true' 'no go from the owner for render.py' "$SKID"
+deny "40a a paid script on a skill's ! line with no go anywhere is denied, typed-skill id (the line keeps its || true tail)" 'python render.py --images 6 || true' 'no go from the owner for render.py' "$UA"
 case "$OUT" in *'[rule paid]"}}') ok "40a ... and the reason ends [rule paid], as through a Bash call";; *) ko "40a reason suffix: $OUT";; esac
 case "$IN" in *'"hook_event_name":"PreSkillShellCommand"'*) ok "40a ... and the event the case sent names PreSkillShellCommand";; *) ko "40a the event sent: $IN";; esac
 [ ! -e "$P" ] && ok "40a ... a deny writes nothing: no state dir" || ko "40a a deny created $P"
+deny "40a the same, Claude-invoked id (toolu_<24>:preamble-0)" 'python render.py --images 6 || true' 'no go from the owner for render.py' "$TA"
+[ ! -e "$P" ] && ok "40a ... nothing written either" || ko "40a a deny created $P"
 fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'
-guard 'python render.py --images 1 || true' "$SKID"
+SKOK=0
+guard "$RUN40" "$UA"
 if [ -z "$OUT" ] && [ -z "$ERR" ]; then
-  [ "$(field used)" = 1 ] && ok "40b with the go the ! line is ALLOWED and COUNTED once: used 1 (the claim marker for the long id fits on this machine)" || ko "40b allowed but not counted once: used $(field used) (an allow that is not counted is the hole this case exists for)"
-  guard 'python render.py --images 1 || true' "$SKID"
+  SKOK=1
+  [ "$(field used)" = 1 ] && ok "40b with the go the ! line is ALLOWED and COUNTED once: used 1 (the claim marker for the 53-character id fits on this machine)" || ko "40b allowed but not counted once: used $(field used) (an allow that is not counted is the hole this case exists for)"
+  guard "$RUN40" "$UA"
   [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 1 ] && ok "40b ... the same id again (a second copy of the hook) passes and counts once: used still 1" || ko "40b the same id again: stdout '${OUT:0:200}', used $(field used)"
-  guard 'python render.py --images 1 || true' 'toolu_01SK:inner:preamble-2'
-  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 2 ] && ok "40b ... the skill's next line (preamble-2) is a new id and counts: used 2" || ko "40b the next line: stdout '${OUT:0:200}', used $(field used)"
+  guard "$RUN40" "$UB"
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 2 ] && ok "40b ... a different typed-skill id with the SAME :inner:preamble-0 tail is another call and counts: used 2" || ko "40b two ids, one tail: stdout '${OUT:0:200}', used $(field used)"
+  guard "$RUN40" "${UA%preamble-0}preamble-1"
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 3 ] && ok "40b ... the same base's next line (preamble-1) is a new id and counts: used 3" || ko "40b the next line: stdout '${OUT:0:200}', used $(field used)"
+  fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'
+  guard "$RUN40" "$TA"; guard "$RUN40" "$TA"
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 1 ] && ok "40b Claude-invoked id: allowed and counted once, the same id again counts once (used 1)" || ko "40b toolu id: stdout '${OUT:0:200}', used $(field used)"
+  guard "$RUN40" "$TB"
+  [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 2 ] && ok "40b ... a different toolu_ id with the SAME :preamble-0 tail is another call and counts: used 2" || ko "40b two toolu ids, one tail: stdout '${OUT:0:200}', used $(field used)"
 else
   case "$OUT" in
     *'could not verify the go'*'Nothing was spent. [rule paid]"}}') [ ! -e "$R" ] || [ "$(field used)" = 0 ]; r=$?
-      [ $r = 0 ] && ok "40b with the go the ! line is REFUSED as could not verify, nothing spent and nothing counted (the claim marker for the long id does not fit on this machine)" || ko "40b refused but counted: used $(field used)";;
+      [ $r = 0 ] && ok "40b with the go the ! line is REFUSED as could not verify, nothing spent and nothing counted (the claim marker for the 53-character id does not fit on this machine)" || ko "40b refused but counted: used $(field used)";;
     *) ko "40b with the go the ! line was neither allowed nor refused as could not verify: stdout '${OUT:0:300}' stderr '${ERR:0:200}'";;
   esac
+fi
+if [ "$SKOK" != 1 ]; then skip "40c-40g skipped: the claim marker for a real-shaped id does not fit on this machine (40b above says so)"; else
+  # 40c two bases with one tail: a guard that keys the claim on the tail would count ONE run. The mutation is a scratch copy of the guard (the real file is untouched); the case must see used 1 on it, 2 on the real one
+  scen_pair() { fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'; guard "$RUN40" "$1"; guard "$RUN40" "$2"; USED=$(field used); }
+  scen_sub() { fresh; mkpaid; XEV=',"agent_id":"aae04201d6c931cd8","agent_type":"general-purpose","invoked_by":"claude"'; tp e1; guard 'python render.py --n 1 || true' "$TA"; TPATH=; XEV=; SUBOUT=$OUT; }
+  py "$CW" mutate "$(wp "$G")" "$(wp "$D/guard-suffix.py")" suffix </dev/null >"$D/mut.out" 2>&1; [ "$(cat "$D/mut.out")" = ok ] && ok "40c a scratch copy of the guard is made that keys the claim marker on the :preamble-N tail only (the real bash-guard.py is not touched)" || ko "40c mutation build: $(cat "$D/mut.out")"
+  G0=$G
+  G=$(wp "$D/guard-suffix.py"); scen_pair "$UA" "$UB"; U1=$USED; scen_pair "$TA" "$TB"; U2=$USED; G=$G0
+  [ "$U1" = 1 ] && [ "$U2" = 1 ] && ok "40c the tail-keyed guard counts one run for two ids with one tail (typed $U1, toolu $U2): the two-ids cases of 40b FAIL on it" || ko "40c the tail-keyed guard counted typed $U1, toolu $U2 (wanted 1 and 1: the case cannot tell a tail-keyed guard)"
+  scen_pair "$UA" "$UB"; [ "$USED" = 2 ] && ok "40c the real guard counts the two typed-skill ids as two runs (used 2)" || ko "40c real guard, typed ids: used $USED"
+  scen_pair "$TA" "$TB"; [ "$USED" = 2 ] && ok "40c ... and the two toolu_ ids as two runs (used 2)" || ko "40c real guard, toolu ids: used $USED"
+  # 40d after paid stop, a new real-shaped id is denied (the stop typed in the session wins over the adapter go)
+  for ID in "$UB" "$TB"; do
+    fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'
+    guard "$RUN40" "$UA"
+    [ -z "$OUT" ] && [ "$(field used)" = 1 ] || ko "40d the run before the stop was not counted once: stdout '${OUT:0:200}', used $(field used)"
+    tdeny "40d after paid stop a new id (${#ID} characters) is denied" stop_only "$RUN40" 'the owner said \"paid stop\"' "$ID"
+    [ "$(field used)" = 1 ] && ok "40d ... and nothing more is counted: used still 1" || ko "40d used after the stop: $(field used)"
+  done
+  # 40e a go of 1 run, used up: the next real-shaped id is denied
+  for ID in "$UB" "$TB"; do
+    fresh; mkpaid; adapter 'paid: render.py x 1, cap RM5\n'
+    guard "$RUN40" "$UA"
+    [ -z "$OUT" ] && [ -z "$ERR" ] && [ "$(field used)" = 1 ] && ok "40e a go of 1 run: the first id (${#UA} characters) is allowed and counted: used 1" || ko "40e first run: stdout '${OUT:0:200}', used $(field used)"
+    deny "40e ... the next id (${#ID} characters) is denied: the go is used up (1 of 1)" "$RUN40" 'the go for render.py is used up (1 of 1)' "$ID"
+    [ "$(field used)" = 1 ] && ok "40e ... used stays 1" || ko "40e used after the refusal: $(field used)"
+  done
+  # 40f a subagent's skill line: agent_id and agent_type (and invoked_by claude) in the event, a typed go only in the main session's transcript: refused as the Bash route refuses it (37f); the adapter go still allows it
+  fresh; mkpaid
+  XEV=',"agent_id":"aae04201d6c931cd8","agent_type":"general-purpose","invoked_by":"claude"'
+  tdeny "40f a subagent's skill line (agent_id) does not use a typed go: refused, as the Bash route refuses it" e1 'python render.py --n 1 || true' 'no go from the owner for render.py' "$TA"
+  case "$OUT" in *'A subagent cannot use a typed go'*'.claude/smartuse.local.md'*) ok "40f ... and the reason says subagents need the adapter go (the paid: line in .claude/smartuse.local.md)";; *) ko "40f subagent reason: $OUT";; esac
+  case "$IN" in *'"hook_event_name":"PreSkillShellCommand"'*'"agent_id":"aae04201d6c931cd8"'*) ok "40f ... and the event the case sent is a PreSkillShellCommand with agent_id";; *) ko "40f the event sent: $IN";; esac
+  [ ! -e "$P" ] && ok "40f ... nothing was written" || ko "40f a deny created $P"
+  adapter 'paid: render.py x 10, cap RM5, count none\n'
+  tallow "40f ... with an adapter go the subagent's skill line passes" e1 'python render.py --n 1 || true' "$TB"
+  [ "$(field used)" = 1 ] && [ "$(field go_from)" = '"adapter"' ] && ok "40f ... counted on the adapter go: used 1" || ko "40f adapter go for the subagent: $(cat "$R" 2>&1)"
+  XEV=
+  fresh; mkpaid
+  tallow "40f control: the same typed go on a main-agent skill line (no agent_id) is used and passes" e1 'python render.py --n 1 || true' "$TA"
+  [ "$(ekey session:u-go1 used)" = 1 ] && ok "40f ... counted on the typed go: session:u-go1 used 1" || ko "40f main agent, typed go: $(cat "$R" 2>&1)"
+  # 40g the same subagent case on a guard that ignores agent_id (a scratch copy): the typed go would be used, so the 40f denial FAILS on it
+  py "$CW" mutate "$(wp "$G")" "$(wp "$D/guard-nosub.py")" nosub </dev/null >"$D/mut.out" 2>&1; [ "$(cat "$D/mut.out")" = ok ] && ok "40g a scratch copy of the guard is made that ignores agent_id (the real file is not touched)" || ko "40g mutation build: $(cat "$D/mut.out")"
+  G=$(wp "$D/guard-nosub.py"); scen_sub; G=$G0
+  [ -z "$SUBOUT" ] && ok "40g the agent_id-blind guard lets the subagent's skill line run on the typed go: the 40f denial FAILS on it" || ko "40g the agent_id-blind guard still denied: ${SUBOUT:0:200}"
+  scen_sub; case "$SUBOUT" in *'no go from the owner for render.py'*) ok "40g the real guard denies the same event";; *) ko "40g real guard: '${SUBOUT:0:200}'";; esac
 fi
 PGEV=PreToolUse
 TPATH=
