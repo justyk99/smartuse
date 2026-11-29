@@ -147,7 +147,7 @@ case "$r" in ok*) echo "PASS deny a 30 KB settings file of 1,500 env entries is 
 STARTN="BASH_ENV ENV SHELLOPTS BASHOPTS PATH HOME USERPROFILE HOMEDRIVE HOMEPATH CLAUDE_CONFIG_DIR CLAUDE_CODE_GIT_BASH_PATH LD_PRELOAD LD_LIBRARY_PATH DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH BASH_FUNC_x%%"
 # v1: Write, Edit and MultiEdit that add each listed name to a file that holds none
 for N in $STARTN; do
-  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v1 Write: adds env.$N to a file that holds none"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk deny  "$(swj Write "$P2" "$J")" "F3 v1 Write: adds env.$N to a file that holds none"
   chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"v\"}")" "F3 v1 Edit: adds env.$N"
   chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"v\"},\"model\"" '"x"' '"y"')" "F3 v1 MultiEdit: adds env.$N in the first of two edits"
 done
@@ -163,7 +163,7 @@ chk allow "$(swj Write "$P4" "$(cat "$T5/p4/.claude/settings.json")")" "F3 v2 Wr
 chk allow "$(swj Edit "$P4" '"FOO":"1"' '"FOO":"2"')" "F3 v2 Edit: another env entry changed in a file that holds them all (they stay)"
 # v3: lower-case and mixed-case spellings, and an exported function's name
 for N in bash_env Bash_Env path Path home HoMe userProfile homedrive homepath claude_config_dir Claude_Code_Git_Bash_Path ld_preload Ld_Library_Path dyld_insert_libraries Dyld_Library_Path shellopts bashopts env Env bash_func_x%% Bash_Func_x%% BASH_FUNC_x%% BASH_FUNC_; do
-  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v3 Write: adds env.$N (another spelling)"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk deny  "$(swj Write "$P2" "$J")" "F3 v3 Write: adds env.$N (another spelling)"
 done
 chk deny  "$(swj Edit "$P2" '"model":"x"' '"model":"x","env":{"bash_func_x%%":"() { echo hi; }"}')" "F3 v3 Edit: an exported function with its real value"
 # v4: a result that cannot be parsed, or cannot be computed
@@ -183,11 +183,11 @@ chk allow "$(swj Edit "$P2" '"nothing-like-this"' '"env":{"FOO":"1"}')" "F3 v4 E
 mkdir -p "$T5/p5/.claude"
 printf '%s' '{"model":"x","permissions":{"allow":["Bash(ls)"]},"hooks":{},"statusLine":{"type":"command","command":"echo $PATH"},"outputStyle":"a","env":{"PATH":"/a","FOO":"1","ANTHROPIC_MODEL":"m","MAX_THINKING_TOKENS":"1","BASH_DEFAULT_TIMEOUT_MS":"1","CLAUDE_CODE_USE_POWERSHELL_TOOL":"1"}}' > "$T5/p5/.claude/settings.json"; P5=$(wp "$T5/p5/.claude/settings.json")
 for N in FOO ANTHROPIC_MODEL MAX_THINKING_TOKENS BASH_DEFAULT_TIMEOUT_MS CLAUDE_CODE_USE_POWERSHELL_TOOL; do
-  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"8000\"}}")" "F3 v5 Write: adds env.$N"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"8000\"}}"; chk allow "$(swj Write "$P2" "$J")" "F3 v5 Write: adds env.$N"
   chk allow "$(swj Edit "$P5" "\"$N\":\"" "\"$N\":\"9")" "F3 v5 Edit: changes env.$N in a file whose env holds PATH"
 done
 for N in NODE_PATH GOPATH PYTHONPATH MY_HOME BASH_ENV_X PATHEXT BASH_FUNC; do
-  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "F3 v5 Write: env.$N only holds a listed name"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk allow "$(swj Write "$P2" "$J")" "F3 v5 Write: env.$N only holds a listed name"
 done
 chk allow "$(swj Edit "$P5" '"model":"x"' '"model":"y"')" "F3 v5 Edit: model, in a file whose env holds PATH"
 chk allow "$(swj Edit "$P5" '"Bash(ls)"' '"Bash(ls)","Bash(pwd)"')" "F3 v5 Edit: permissions, in a file whose env holds PATH"
@@ -228,7 +228,7 @@ chke "SMARTUSE_NO_SUCH=1" allow "$(swj Write "$CP2" '{"env":{"BASH_ENV":"/x.sh"}
 #     prefix (LD_*, DYLD_*), plus GCONV_PATH by name. PYTHON* is not listed: PYTHONPATH stays a pin, the launcher's own fallback is the next release's work.
 STARTN2="CLAUDE_CODE_SHELL_PREFIX CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_PLUGIN_CACHE_DIR CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_SEED_DIR CLAUDE_CODE_PROCESS_WRAPPER GCONV_PATH LD_AUDIT LD_DEBUG LD_BIND_NOW DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX LD_FOO ld_audit Dyld_Print_Libraries claude_code_shell_prefix Gconv_Path"
 for N in $STARTN2; do
-  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"true\"}}")" "R3 fix 1/3 Write: adds env.$N to a file that holds none"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"true\"}}"; chk deny  "$(swj Write "$P2" "$J")" "R3 fix 1/3 Write: adds env.$N to a file that holds none"
   chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"true\"}")" "R3 fix 1/3 Edit: adds env.$N"
   chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"true\"},\"model\"" '"x"' '"y"')" "R3 fix 1/3 MultiEdit: adds env.$N in the first of two edits"
 done
@@ -241,7 +241,7 @@ done
 chk allow "$(swj Edit "$P6" '"FOO":"1"' '"FOO":"2"')" "R3 fix 1/3 Edit: another env entry changed in a file that holds them all (they stay)"
 chk deny  "$(swj Write "$P2" '{ "CLAUDE_CODE_SHELL_PREFIX" : "true", }')" "R3 fix 1 Write: an unparsable result that names CLAUDE_CODE_SHELL_PREFIX as a key"
 for N in OLD_PATH BUILD_DIR PLD_X LD LDX GOLD_HOME DYLD CLAUDE_CODE_SHELL_X SHELL_X MYSHELL SHELLS CLAUDE_CODE_SHELL_PREFIX_X GCONV_PATH_X MY_LD_PRELOAD PYTHONHOME; do
-  chk allow "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}")" "R3 fix 3 Write: env.$N is not a loader or hook-start name (the prefix is on the start of the name)"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk allow "$(swj Write "$P2" "$J")" "R3 fix 3 Write: env.$N is not a loader or hook-start name (the prefix is on the start of the name)"
 done
 # (2) a key renamed across the edit boundary. Claude Code's Edit matches an old_string after folding typographic quotes (and across a file's line
 #     ends), so the guard tries the same readings: a reading that matches once is spliced in and the result is compared; none -> the result is unknown.
@@ -363,7 +363,7 @@ case "$r" in ok) echo "PASS allow R3 r3: replaced() gives up (GAVE_UP, R3 r4) wh
 #     file's quote style (new_string written with curly quotes) or the line ends of the matched text, and with replace_all may replace only the copies of the
 #     first match's real text. Every plausible result is judged: any one that changes the switches, or does not parse over a file that holds a switch, denies.
 for N in CLAUDE_CODE_SHELL SHELL; do
-  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}")" "R3 r2 Write: adds env.$N to a file that holds none"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}"; chk deny  "$(swj Write "$P2" "$J")" "R3 r2 Write: adds env.$N to a file that holds none"
   chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}")" "R3 r2 Edit: adds env.$N"
   chk deny  "$(swj MultiEdit "$P2" '"model"' "\"env\":{\"$N\":\"/bin/sh\"},\"model\"" '"x"' '"y"')" "R3 r2 MultiEdit: adds env.$N in the first of two edits"
 done
@@ -373,7 +373,7 @@ for N in CLAUDE_CODE_SHELL SHELL; do
   chk deny  "$(swj Edit "$P8" "\"$N\":\"/bin/bash\"," '')" "R3 r2 Edit: removes env.$N"
 done
 for N in shell Shell claude_code_shell Claude_Code_Shell; do
-  chk deny  "$(swj Write "$P2" "{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}")" "R3 r2 Write: adds env.$N (another spelling)"
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"/bin/sh\"}}"; chk deny  "$(swj Write "$P2" "$J")" "R3 r2 Write: adds env.$N (another spelling)"
 done
 chk deny  "$(swj Write "$P2" '{ "SHELL" : "/bin/sh", }')" "R3 r2 Write: an unparsable result that names SHELL as a key"
 chk allow "$(swj Edit "$P8" '"FOO":"1"' '"FOO":"2"')" "R3 r2 Edit: another env entry changed in a file that holds both shell names (they stay)"
