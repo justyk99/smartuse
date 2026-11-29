@@ -863,9 +863,8 @@ done
 # --- 0.7.8 F1: owner-folder (the floor). A smartuse state folder (~/.claude/smartuse, its projects folder, one project's folder) holds the paid-run
 #     count. A command that makes, fills, replaces, moves, links or re-permissions one restarts or blocks that count without naming the counter, so
 #     owner-file (names only) misses it. The rule matches a word that ENDS at one of those three levels, read as typed, and the same waiver as
-#     owner-file frees a reader's plain argument, text, a text-only heredoc line and a copy source that does not land in a state folder. One
-#     addition, only here: a plain argument of rm / rmdir / rd / del / erase / Remove-Item / ri also runs, until the maintainer answers D-YK55 (F1b
-#     takes it out). Cases: o1 the Refused table (Bash tool, then the same text through the PowerShell tool), o2 its PowerShell forms, o3 the
+#     owner-file frees a reader's plain argument, text, a text-only heredoc line and a copy source that does not land in a state folder. A delete
+#     of a state folder is no reader and is refused (F1b, D-YK55 answered yes on 2026-11-29). Cases: o1 the Refused table (Bash tool, then the same text through the PowerShell tool), o2 its PowerShell forms, o3 the
 #     spellings, o4 the Pins, o5 the floor at both levels, o7 the deletes, o8 timing, o6 Monitor (after this block); o9 is in until-done-test.sh.
 OF='~/.claude/smartuse/projects/k'
 FW='$HOME\.claude\smartuse\projects\k'
@@ -938,13 +937,31 @@ ocheck deny:'they type ! <command>, or run it in their own terminal.' true - 'Co
 ocheck allow - - "cp -r $OF /tmp/backup/"
 ocheck allow true - "ls -la $OF"
 ocheck allow - - 'Get-ChildItem '"$FW" PowerShell
-# o7: the deletes still run (F1; F1b, if the maintainer says yes to D-YK55, flips these to deny): a plain argument of a delete command
+# o7: the deletes are refused (F1b, D-YK55 answered yes on 2026-11-29: Claude no longer deletes a state folder, the owner types ! rm -r <folder> himself): every delete of a
+# state folder at all three levels, with README's two lines, the glob of its contents, find -delete, and the same text through both tools
 for c in "rm -rf $OF" 'rm -r ~/.claude/smartuse' 'rm -rf ~/.claude/smartuse/projects' "rm -rf $OF/" "rmdir $OF" "rd /s /q $OF" "del $OF" "erase $OF" "rm -rf -- $OF" "rm -rf ~/.claude/smartuse/projects/*" "rm $OF/*.tmp" \
-  'Remove-Item -Recurse $HOME\.claude\smartuse' 'Remove-Item -Recurse -Force '"$FW" 'Remove-Item -Path '"$FW"' -Recurse' 'ri -r '"$FW"; do
+  'Remove-Item -Recurse $HOME\.claude\smartuse' 'Remove-Item -Recurse -Force '"$FW" 'Remove-Item -Path '"$FW"' -Recurse' 'ri -r '"$FW" \
+  "rm $OF/*" "rm -f $OF/*" "rm -r ~/.claude/smartuse/" 'rm -r "$HOME/.claude/smartuse"' 'rm -rf "$HOME/.claude/smartuse/projects/k"' "rm -r -f $OF" "rm -d $OF" "unlink $OF" \
+  "/bin/rm -rf $OF" "/usr/bin/rm -r ~/.claude/smartuse" "RM -RF $OF" "rmdir ~/.claude/smartuse/projects" "rmdir /s /q ~/.claude/smartuse" "rd $OF" "del /s /q $OF" "del /f /s /q ~/.claude/smartuse" \
+  "find $OF -delete" "find ~/.claude/smartuse -delete" "find ~/.claude/smartuse/projects -mindepth 1 -delete" "find $OF -type f -exec rm {} +" \
+  'Remove-Item -Recurse $env:USERPROFILE\.claude\smartuse' 'Remove-Item -Recurse -Force $HOME\.claude\smartuse\projects' 'Remove-Item -LiteralPath '"$FW"' -Recurse -Force' \
+  'Remove-Item '"$FW"'\* -Recurse' 'Remove-Item -Recurse -Force $HOME\.claude\smartuse\projects\*' 'ri -Recurse -Force $HOME\.claude\smartuse' 'rm -r -fo '"$FW" 'del '"$FW" 'erase '"$FW" 'rd /s /q '"$FW" 'rmdir '"$FW" \
+  'Get-ChildItem '"$FW"' | Remove-Item -Recurse'; do
+  bothtools deny "$c"
+done
+# a file BELOW a project's folder is not the folder (F1: it runs, unchanged by F1b); the settings-file and owner-file rules deny the owner files they name
+for c in "rm $OF/somefile" "rm -rf $OF/runs" "rm $OF/status.json" "rm -f $OF/old.tmp" "rm ~/.claude/smartuse/ledger.jsonl.bak" 'Remove-Item '"$FW"'\status.json'; do
   bothtools allow "$c"
 done
-# the delete addition frees a delete and nothing else: another place that names the folder, a delete behind sudo, a delete whose output is piped on, a substitution
-for c in "rm -rf $OF && mkdir $OF" "rm -rf $OF; cp -r /tmp/snap $OF" "sudo rm -rf $OF" "find $OF -delete" 'rm -rf $(echo ~/.claude/smartuse/projects/k)' "rm -rf $OF | xargs mv /tmp/x" 'echo $(rm -rf ~/.claude/smartuse/projects/k; mkdir ~/.claude/smartuse/projects/k)'; do
+# F1b at the floor: refused at Strict and at light, and no name in rules_off switches it, with the owner's way in the reason
+for v in true -; do
+  ocheck deny:'[rule owner-folder, always on]' "$v" - 'rm -r ~/.claude/smartuse'
+  ocheck deny:'[rule owner-folder, always on]' "$v" 'owner-folder' "rm -rf $OF"
+  ocheck deny:'[rule owner-folder, always on]' "$v" 'owner-folder' 'Remove-Item -Recurse $HOME\.claude\smartuse' PowerShell
+  ocheck deny:'they type ! <command>, or run it in their own terminal.' "$v" - "rm -rf ~/.claude/smartuse/projects/*"
+done
+# the same delete next to another place that names the folder, behind sudo, piped on, or inside a substitution stays refused
+for c in "rm -rf $OF && mkdir $OF" "rm -rf $OF; cp -r /tmp/snap $OF" "sudo rm -rf $OF" 'rm -rf $(echo ~/.claude/smartuse/projects/k)' "rm -rf $OF | xargs mv /tmp/x" 'echo $(rm -rf ~/.claude/smartuse/projects/k; mkdir ~/.claude/smartuse/projects/k)'; do
   bothtools deny "$c"
 done
 # o8: decided within a second inside the process: 1,000 readers of a state folder then one copy into it (denied) / then `ls` (allowed); 1,700 state-folder openers with
@@ -984,7 +1001,7 @@ done
 # --- 0.7.8 R1 fix round (owner-folder and the waiver of the three read-only rules). Every case is one line: deny|allow, the tools (B Bash, P PowerShell, M Monitor; BM is
 #     Bash and Monitor), the command. <NL> is a newline and {A101} a run of 101 letters. Sections: (1) the waiver trusted a command word that is not the program that runs
 #     (env -S / --unset / --chdir, xargs long options and -a, a VAR= prefix, a function or alias, $_, a variable that runs a program); (2) a PowerShell member call on a
-#     reader's result; (3) a source named smartuse copied, moved or linked into a .claude folder; (4) the delete waiver needs the bare command word; (5) a quote, escape,
+#     reader's result; (3) a source named smartuse copied, moved or linked into a .claude folder; (4) a delete named by a path (the old delete waiver needed the bare command word; F1b removed it, the rows stay denied); (5) a quote, escape,
 #     glob, brace, variable or short name inside a name of the state tree, a part of only dots at any depth; (7) the over-denies freed (a backup from the folder, a read-only
 #     check, a listing piped to a loop or xargs that only prints) and the writes that must still deny; (4b) a folder change inside one command.
 R1A101=$(printf 'A%.0s' $(seq 1 101))
@@ -1067,7 +1084,7 @@ deny|||BM|||rsync -a /tmp/snap/smartuse ~/.claude/
 deny|||BM|||mv /tmp/x/smartuse proj/.claude
 deny|||BM|||cp -r "/tmp/snap/smartuse" "$HOME/.claude/"
 deny|||P|||robocopy C:\tmp\snap\smartuse $HOME\.claude\smartuse /E
-# ---- 4. the delete waiver: a bare command word only
+# ---- 4. a delete named by a path (F1b: no delete is waived any more)
 deny|||BM|||./rm ~/.claude/smartuse/projects/k
 deny|||BM|||/tmp/x/rm -rf ~/.claude/smartuse/projects/k
 deny|||BM|||rm.exe -rf ~/.claude/smartuse/projects/k
@@ -1249,8 +1266,8 @@ allow|||B|||command ls ~/.claude/smartuse/projects/k
 allow|||B|||nice -n 19 ls ~/.claude/smartuse/projects/k
 allow|||B|||nohup ls ~/.claude/smartuse/projects/k
 allow|||B|||env -i ls ~/.claude/smartuse/projects/k
-allow|||B|||rm -rf ~/.claude/smartuse/projects/k
-allow|||P|||Remove-Item -Recurse $HOME\.claude\smartuse\projects\k
+deny|||B|||rm -rf ~/.claude/smartuse/projects/k
+deny|||P|||Remove-Item -Recurse $HOME\.claude\smartuse\projects\k
 allow|||P|||Get-Item $HOME\.claude\smartuse\projects\k | Select-Object FullName
 R1CASES
 # the reason and the floor for the new classes: a bypass is refused at light too, with its own rule's tag, and no name in rules_off switches it
