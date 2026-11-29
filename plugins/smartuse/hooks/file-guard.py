@@ -22,7 +22,7 @@ F5b: an edit of a Claude Code settings file that would change this plugin's opti
 F7: a write to `~/.claude/smartuse/doctor-canary` (the path ends in `/.claude/smartuse/doctor-canary`, nothing else) is denied first, with a
 reason that says the guard is live and the level: /smartuse:doctor has Claude try it to prove this hook answers.
 """
-import json, os, re, sys, threading
+import json, os, re, sys, threading, time
 HUMAN_ONLY = re.compile(r"(smartuse\.local\.md|smartuse/trusted-checks\.json|/etc/smartuse(/|$)|\.claude/smartuse/interpreter[. ]*(:.*)?$"
                         r"|\.claude/smartuse/projects/[^/]+/(paid-runs\.(json|lock)|paid\.[^/]+\.done)[. ]*(:.*)?$"   # 0.7.0 F9: the paid counter, its lock and claim markers
                         r"|\.claude/projects/.+\.jsonl[. ]*(:.*)?$)", re.I)   # 0.7.0 F9: a session transcript (a subagent's too); a memory .md beside it is not matched
@@ -146,6 +146,22 @@ def read_settings(paths):   # the file as it is now: "" when it does not exist, 
     return ""
 
 MAX_RESULTS = 32   # more plausible results than this (a MultiEdit of several folded matches): none is judged, the result counts as unknown
+# 0.7.8 R3 r3: MAX_RESULTS caps how many results there are, not the work: a MultiEdit of many folded matches over a 1 MB file builds edits x texts x styles
+# texts of 1 MB each. The hook's timeout is 10 s, and a hook that times out does not block (fail open), so edited() works inside a budget: WORK_SECONDS of
+# time (like resolved(): it gives up, and the call is not checked) and MAX_WORK characters of texts built by the loose readings; when either is used up the
+# result is unknown (None), which denies when the file holds a switch or a listed name. More than MAX_LOOSE_EDITS edits: a loose match is unknown at once.
+# A verbatim match is neither counted nor capped (only the clock applies to it), so an ordinary MultiEdit is judged as before.
+WORK_SECONDS = 2.0
+MAX_WORK = 64 << 20
+MAX_LOOSE_EDITS = 64
+
+class Budget:
+    def __init__(self):
+        self.end = time.monotonic() + WORK_SECONDS
+        self.left = MAX_WORK
+    def spend(self, n=0):   # take n characters of work; False when the time or the characters are used up
+        self.left -= n
+        return self.left >= 0 and time.monotonic() < self.end
 
 def edited(tool, ti, before):   # the texts the tool call may leave in the file (a list: one, unless a match needed a fold or a line-end change); None when that cannot be known
     if tool == "Write":
@@ -155,20 +171,23 @@ def edited(tool, ti, before):   # the texts the tool call may leave in the file 
     if before is None or not isinstance(edits, list):
         return None
     texts = [before]
+    budget, loose = Budget(), len(edits) <= MAX_LOOSE_EDITS
     for e in edits:
         o, n = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
         if not isinstance(o, str) or not isinstance(n, str):
             return None
         nxt = []
         for text in texts:
+            if not budget.spend():
+                return None   # out of time: the result cannot be known in time
             if o == "":
                 if text.strip():
                     return None
                 outs = [n]
             else:
-                outs = replaced(text, o, n, bool(e.get("replace_all")))
+                outs = replaced(text, o, n, bool(e.get("replace_all")), budget, loose)
                 if outs is None:
-                    return None   # no reading of old_string matches: Claude Code's Edit may still match it its own way, so no result is predicted
+                    return None   # no reading of old_string matches (or the budget is gone): Claude Code's Edit may still match it its own way, so no result is predicted
             nxt += [t for t in outs if t not in nxt]
         if len(nxt) > MAX_RESULTS:
             return None
@@ -211,9 +230,12 @@ def curly(s, real):   # s with its plain quotes written the typographic way `rea
 # plain (the reverse of a typographic new_string); its line ends as the matched text's; its quotes typographic like the matched text's; both of those
 STYLES = (lambda n, real: n, lambda n, real: fold(n), line_ends, curly, lambda n, real: curly(line_ends(n, real), real))
 
-def replaced(text, o, n, every):   # the texts this edit may leave: one when o is in text verbatim; else every plausible one; None when no reading of o matches (exactly once, unless every)
+def replaced(text, o, n, every, budget=None, loose=True):   # the texts this edit may leave: one when o is in text verbatim; else every plausible one; None when no reading of o matches (exactly once, unless every), the budget is gone, or the readings are not allowed (loose False)
     if o in text:
         return [text.replace(o, n) if every else text.replace(o, n, 1)]
+    budget = budget or Budget()
+    if not loose or not budget.spend(len(text)):   # too many edits for a loose match (MAX_LOOSE_EDITS), or no work left: unknown; fold(text) below is one build of the text
+        return None
     # 0.7.8 R3 fix: Claude Code's Edit may match an old_string that is not in the file verbatim: typographic quotes folded to plain ones, and an old_string
     # whose line ends are LF over a CRLF file (or CRLF over an LF one). The same readings are tried; one that matches is spliced into the ORIGINAL text.
     # 0.7.8 R3 fix 2: what Edit then writes is not known: new_string may keep the file's quote style and line ends, and replace_all may replace only the
@@ -255,6 +277,8 @@ def replaced(text, o, n, every):   # the texts this edit may leave: one when o i
                             pos = at[k] + ln
                         parts.append(text[pos:])
                         t = "".join(parts)
+                        if not budget.spend(len(t)):
+                            return None
                         if t not in outs:
                             outs.append(t)
                         if len(outs) > MAX_RESULTS:
