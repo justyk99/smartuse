@@ -346,7 +346,7 @@ RC=0; OUT=$(PATH="$D/stub" HOME="$D/home7" "$BASH" "$H/py.sh" --say-missing -c "
 HW=$(py - "$H/hooks.json" <<'PY'
 import json, sys
 h = json.load(open(sys.argv[1]))["hooks"]
-want = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" --say-missing "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py"'
+want = 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" --say-missing "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py"'   # 0.7.9 F1: every hooks.json command starts bash -p
 bad = []
 for ev, ents in h.items():
     for ent in ents:
@@ -597,7 +597,7 @@ def script(hd):
 for ev in h:
     for _, hd in handlers(ev):
         s = script(hd)
-        if s is None or not hd.get("command", "").startswith('bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"'):
+        if s is None or not hd.get("command", "").startswith('bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"'):   # 0.7.9 F1: -p right after bash
             bad.append("not a smartuse launcher command: %s %s" % (ev, hd.get("command")))
         if ev == "PreSkillShellCommand" and s != "bash-guard":   # 0.7.9 F2: only the guard sits under the event a skill's `!` lines raise; no heartbeat handler (a `!` line is not a tool call the status file counts)
             bad.append("PreSkillShellCommand holds a %s handler, only bash-guard may" % s)
@@ -716,7 +716,7 @@ hgcheck() { py - "$1" <<'PY'
 import json, sys
 h = json.load(open(sys.argv[1]))["hooks"]
 bad, pre = [], h["PreToolUse"]
-want = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" --guard "${CLAUDE_PLUGIN_ROOT}/hooks/%s.py"'
+want = 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" --guard "${CLAUDE_PLUGIN_ROOT}/hooks/%s.py"'   # 0.7.9 F1: -p right after bash
 n = 0
 for ev, ents in h.items():
     for ent in ents:
@@ -774,7 +774,7 @@ elif kind == "m3":
 elif kind == "m4":
     ent["hooks"][0]["command"] = ent["hooks"][0]["command"].replace("bash-guard.py", "file-guard.py")
 elif kind == "m5":
-    ent["hooks"].append({"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py"', "timeout": 5})
+    ent["hooks"].append({"type": "command", "command": 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py"', "timeout": 5})
 elif kind == "m6":
     ent["hooks"][0]["onFailure"] = "block"
 elif kind == "m7":
@@ -1089,12 +1089,13 @@ case "$S1" in "OK 8 files"*) echo "PASS 0.7.5 F1 s1 the eight hook files import 
 mkdir -p "$D/s1"; cp "$H/watch.py" "$D/s1/watch-mut.py"; printf '\nimport yaml\n' >> "$D/s1/watch-mut.py"
 S1M=$(s1check "$D/s1/watch-mut.py")
 case "$S1M" in "BAD watch-mut.py:"*"imports yaml"*) echo "PASS 0.7.5 F1 m2 an import yaml added to a copy of a hook is BAD: $S1M";; *) echo "FAIL 0.7.5 F1 m2 a copy with import yaml: $S1M"; fail=1;; esac
-# t1: every command in hooks.json and settings.json, and every `!` line of a skill, that names a .py file starts with the launcher (bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"); prose that only mentions a hook script is not a command. The hooks.json half also exists at the launcher check above.
+# t1: every command in hooks.json and settings.json, and every `!` line of a skill, that names a .py file starts with the launcher (bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"; in hooks.json, since 0.7.9 F1, bash -p "..."); prose that only mentions a hook script is not a command. The hooks.json half also exists at the launcher check above.
 t1check() { # $1 = a plugin folder (hooks/hooks.json, settings.json, skills/*/SKILL.md) -> "OK ..." or "BAD ..."
   py - "$1" <<'PY'
 import glob, json, os, re, sys
 root = sys.argv[1]
 LAUNCH = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"'
+LAUNCHP = 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"'   # 0.7.9 F1: hooks.json only; settings.json and the skills keep LAUNCH
 bad, n = [], 0
 def cmds(o):
     if isinstance(o, dict):
@@ -1110,7 +1111,7 @@ for rel in ("hooks/hooks.json", "settings.json"):
     for c in cmds(json.load(open(os.path.join(root, rel), encoding="utf-8"))):
         if ".py" in c:
             n += 1
-            if not c.startswith(LAUNCH + " "):
+            if not c.startswith((LAUNCHP if rel == "hooks/hooks.json" else LAUNCH) + " "):
                 bad.append("%s: %s" % (rel, c[:80]))
 for f in sorted(glob.glob(os.path.join(root, "skills", "*", "SKILL.md"))):
     for ln, line in enumerate(open(f, encoding="utf-8"), 1):
@@ -1127,7 +1128,7 @@ T1=$(t1check "$H/..")
 case "$T1" in OK*) echo "PASS 0.7.5 F1 t1 $T1";; *) echo "FAIL 0.7.5 F1 t1 a command starts a hook without the launcher: $T1"; fail=1;; esac
 for KIND in hooks/hooks.json settings.json skills/status/SKILL.md; do
   rm -rf "$D/t1m"; mkdir -p "$D/t1m/hooks"; cp "$H/hooks.json" "$D/t1m/hooks/"; cp "$H/../settings.json" "$D/t1m/"; cp -r "$H/../skills" "$D/t1m/"
-  sed -E 's#bash \\?"\$\{CLAUDE_PLUGIN_ROOT\}/hooks/py\.sh\\?" #python3 #' "$D/t1m/$KIND" > "$D/t1m/mut.tmp"; mv "$D/t1m/mut.tmp" "$D/t1m/$KIND"
+  sed -E 's#bash (-p )?\\?"\$\{CLAUDE_PLUGIN_ROOT\}/hooks/py\.sh\\?" #python3 #' "$D/t1m/$KIND" > "$D/t1m/mut.tmp"; mv "$D/t1m/mut.tmp" "$D/t1m/$KIND"
   T1M=$(t1check "$D/t1m")
   case "$T1M" in BAD*) echo "PASS 0.7.5 F1 t1 mutation: $KIND with python3 in place of the launcher is BAD";; *) echo "FAIL 0.7.5 F1 t1 mutation in $KIND was not caught: $T1M"; fail=1;; esac
 done
@@ -1815,5 +1816,137 @@ else
   CMPM=$(fncmp "$D/hb-mut.py" "$H/bash-guard.py")
   case "$CMPM" in "BAD counter_in differs between hb-mut.py and bash-guard.py"*) echo "PASS F2 m2 one character of counter_in changed in a copy is BAD: $CMPM";; *) echo "FAIL F2 m2 a one-character change to counter_in: $CMPM"; fail=1;; esac
 fi
+
+# ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. bash -p reads no start-up file (BASH_ENV, ENV), imports no exported function and ignores SHELLOPTS, BASHOPTS, CDPATH and GLOBIGNORE, so the launcher's own bash is
+# not switched off or steered by the session's environment (Windows: the first shell that Claude Code starts still reads them; SECURITY.md says so). The commands of settings.json and the skills keep their text.
+# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (19 or 20 of them: 20 with F2's PreSkillShellCommand entry); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
+ROOT=$(wp "$H/.."); ROOT=${ROOT%/}
+h2check() { py - "$1" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))["hooks"]
+PRE = 'bash -p "' + chr(36) + '{CLAUDE_PLUGIN_ROOT}/hooks/py.sh" '
+n, bad = 0, []
+for ev, ents in h.items():
+    for ent in ents:
+        for hd in ent.get("hooks", []):
+            n += 1
+            c = hd.get("command", "")
+            if not c.startswith(PRE):
+                bad.append("%s: %s" % (ev, c[:70]))
+if n not in (19, 20):
+    bad.append("%d handlers, expected 20 (19 without the PreSkillShellCommand entry)" % n)
+print("BAD " + "; ".join(bad) if bad else "OK %d of %d handlers start with bash -p" % (n, n))
+PY
+}
+h2norm() { py - "$H/hooks.json" "$1" "$2" <<'PY'
+import json, sys
+src, dst, drop = sys.argv[1], sys.argv[2], sys.argv[3]
+d = json.load(open(src))
+hs = [hd for ents in d["hooks"].values() for ent in ents for hd in ent.get("hooks", [])]
+for hd in hs:
+    if not hd["command"].startswith("bash -p "):
+        hd["command"] = hd["command"].replace("bash ", "bash -p ", 1)
+if drop == "one":
+    hs[-1]["command"] = hs[-1]["command"].replace("bash -p ", "bash ", 1)
+json.dump(d, open(dst, "w"))
+PY
+}
+H2=$(h2check "$H/hooks.json")
+case "$H2" in OK*) echo "PASS 0.7.9 F1 h2 hooks.json: $H2";; *) echo "FAIL 0.7.9 F1 h2 hooks.json: $H2"; fail=1;; esac
+h2norm "$D/hooks-h2ok.json" all; h2norm "$D/hooks-h2bad.json" one
+H2C=$(h2check "$D/hooks-h2ok.json")
+case "$H2C" in OK*) echo "PASS 0.7.9 F1 h2 control: a copy with every handler normalised to the form is OK: $H2C";; *) echo "FAIL 0.7.9 F1 h2 control: $H2C"; fail=1;; esac
+H2M=$(h2check "$D/hooks-h2bad.json")
+case "$H2M" in BAD*) echo "PASS 0.7.9 F1 m-h2 a copy with one handler without -p is BAD: $(printf '%s' "$H2M" | cut -c1-110)";; *) echo "FAIL 0.7.9 F1 m-h2 one handler without -p was not caught: $H2M"; fail=1;; esac
+
+# --- s1 to s6: the start itself. The command text is read from hooks.json (the guard's, the SessionStart heartbeat's), the plugin root is filled in, and the words are started DIRECTLY (env, then the words; no shell reads them first, so what is
+# measured is the launcher's own bash). The first word `bash` is replaced by $BASH (the same program, by full path: s5 starts it with a PATH that holds no bash). The plants: s1 BASH_ENV naming a file that writes a mark; s2 exported
+# functions named like command words py.sh uses (export, command, hash, read), each writing a mark; s3 SHELLOPTS (noexec stops a shell from running commands, xtrace prints every command, a bad value); s6 POSIXLY_CORRECT.
+# A control starts the same line without -p: its marks must show (a plant that the control cannot see proves nothing).
+hstart() { py - "$H/hooks.json" "$1" "$2" <<'PY' | tr -d '\r'
+import json, sys
+src, root, mark = sys.argv[1:4]
+for ents in json.load(open(src))["hooks"].values():
+    for ent in ents:
+        for hd in ent.get("hooks", []):
+            if mark in hd["command"]:
+                print(hd["command"].replace(chr(36) + "{CLAUDE_PLUGIN_ROOT}", root)); sys.exit()
+print("NONE")
+PY
+}
+SD="$D/s0"; mkdir -p "$SD"; MARK="$SD/mark"
+printf '%s\n' 'echo benv >> "$MARKF"' > "$SD/plant-env.sh"
+printf '%s\n' 'command() { echo command >> "$MARKF"; builtin command "$@"; }' 'hash() { echo hash >> "$MARKF"; builtin hash "$@"; }' 'read() { echo read >> "$MARKF"; builtin read "$@"; }' 'export() { echo export >> "$MARKF"; builtin export "$@"; }' > "$SD/plant-fn.sh"
+srun() { # $1 = a hooks.json command with the root filled in, $2.. = NAME=value for env (SFN=1 in the caller's environment exports the planted functions) -> the event on stdin; stdout, stderr and exit code are the start's own
+  local cmd=$1; shift
+  ( ea=("$@"); cmd=${cmd#bash }; eval "set -- $cmd"
+    if [ -n "${SFN:-}" ]; then . "$SD/plant-fn.sh"; builtin export -f command hash read export; fi
+    exec env ${ea[@]+"${ea[@]}"} "$BASH" "$@" )
+}
+sgo() { # $1 = command, $2 = event JSON, $3.. = env assignments -> SO (stdout) SE (stderr) SR (exit code); MARK is emptied first
+  local c=$1 e=$2; shift 2; : > "$MARK"
+  SR=0; SO=$(printf '%s' "$e" | srun "$c" CLAUDE_PROJECT_DIR="$PW" MARKF="$MARK" "$@" 2>"$SD/err") || SR=$?; SE=$(cat "$SD/err")
+}
+GCMD=$(hstart "$ROOT" bash-guard.py); SCMD=$(hstart "$ROOT" --say-missing)
+case "$GCMD" in 'bash -p "'*) echo "PASS 0.7.9 F1 s0 the start is built from hooks.json: $GCMD" | cut -c1-170;; *) echo "FAIL 0.7.9 F1 s0 the guard's start is not 'bash -p ...': $GCMD"; fail=1;; esac
+NCMD=$GCMD; case "$GCMD" in "bash -p "*) NCMD="bash ${GCMD#bash -p }";; esac   # the same line without -p: the control (on the base file this is the line itself)
+# the clean runs: nothing planted. Light and Strict, a denied and an allowed command
+sgo "$GCMD" "$BGEV"; RDL_O=$SO; RDL_E=$SE; RDL_R=$SR
+sgo "$GCMD" "$BGOK"; RAL_O=$SO; RAL_E=$SE; RAL_R=$SR
+sgo "$GCMD" "$BGEV" CLAUDE_PLUGIN_OPTION_STRICT=true; RDS_O=$SO; RDS_E=$SE; RDS_R=$SR
+sgo "$GCMD" "$BGOK" CLAUDE_PLUGIN_OPTION_STRICT=true; RAS_O=$SO; RAS_E=$SE; RAS_R=$SR
+case "$RDL_O$RDS_O" in *deny*deny*) [ -z "$RAL_O" ] && [ -z "$RAS_O" ] && [ "$RDL_R$RAL_R$RDS_R$RAS_R" = 0000 ] && echo "PASS 0.7.9 F1 s0 the clean runs: sudo ls is denied and echo hello allowed, light and Strict, exit 0" || { echo "FAIL 0.7.9 F1 s0 the clean allow runs: '$RAL_O' '$RAS_O' rc $RDL_R$RAL_R$RDS_R$RAS_R"; fail=1; };; *) echo "FAIL 0.7.9 F1 s0 the clean runs do not deny sudo ls: '$RDL_O' '$RDS_O' $RDL_E"; fail=1;; esac
+same() { # $1 = label, then the answer (SO SE SR) against the clean reference $2 $3 $4
+  if [ "$SO" = "$3" ] && [ "$SE" = "$4" ] && [ "$SR" = "$5" ]; then echo "PASS 0.7.9 F1 $1"; else echo "FAIL 0.7.9 F1 $1: stdout '$(printf '%s' "$SO" | cut -c1-80)' stderr '$(printf '%s' "$SE" | cut -c1-120)' rc $SR; clean: stdout '$(printf '%s' "$3" | cut -c1-80)' stderr '$(printf '%s' "$4" | cut -c1-80)' rc $5"; fail=1; fi
+}
+# s1: the start-up-file plant. Control first (the line without -p reads it), then the real line.
+sgo "$NCMD" "$BGOK" BASH_ENV="$SD/plant-env.sh"
+if [ -s "$MARK" ]; then echo "PASS 0.7.9 F1 s1 control: the line without -p reads BASH_ENV ($(wc -l < "$MARK" | tr -d ' ') mark(s)), so the harness sees the plant"; else echo "FAIL 0.7.9 F1 s1 control: the line without -p left no mark: the plant is not seen on this machine"; fail=1; fi
+sgo "$GCMD" "$BGOK" BASH_ENV="$SD/plant-env.sh"
+if [ ! -s "$MARK" ]; then echo "PASS 0.7.9 F1 s1 BASH_ENV naming a file that writes a mark: the launcher's bash leaves no mark"; else echo "FAIL 0.7.9 F1 s1 the launcher's bash read BASH_ENV: $(tr '\n' ' ' < "$MARK")"; fail=1; fi
+same "s1 the answer with the plant equals the clean run (echo hello allowed)" x "$RAL_O" "$RAL_E" "$RAL_R"
+# s2: exported functions named like command words
+SFN=1 sgo "$NCMD" "$BGOK"
+if [ -s "$MARK" ]; then echo "PASS 0.7.9 F1 s2 control: the line without -p runs an exported function named like a command word ($(tr '\n' ' ' < "$MARK"))"; else echo "FAIL 0.7.9 F1 s2 control: the line without -p ran no planted function"; fail=1; fi
+SFN=1 sgo "$GCMD" "$BGOK"
+if [ ! -s "$MARK" ]; then echo "PASS 0.7.9 F1 s2 exported functions named export, command, hash and read: none runs in the launcher"; else echo "FAIL 0.7.9 F1 s2 a planted function ran: $(tr '\n' ' ' < "$MARK")"; fail=1; fi
+same "s2 the answer with the functions equals the clean run" x "$RAL_O" "$RAL_E" "$RAL_R"
+# s3: SHELLOPTS. noexec makes a shell read and run nothing (the guard would go silent), xtrace prints every command, the last is not an option name
+for SOV in noexec xtrace not-an-option; do
+  sgo "$GCMD" "$BGEV" SHELLOPTS="$SOV"
+  same "s3 SHELLOPTS=$SOV: the launcher still denies sudo ls, same stdout, stderr and exit code as the clean run" x "$RDL_O" "$RDL_E" "$RDL_R"
+done
+# s4: the guard through the start, with every plant at once (BASH_ENV, the functions, SHELLOPTS=xtrace): sudo ls denied and echo hello allowed, the same bytes as the clean run, light and Strict
+for SM in light Strict; do
+  if [ $SM = Strict ]; then SX=CLAUDE_PLUGIN_OPTION_STRICT=true; XD=("$RDS_O" "$RDS_E" "$RDS_R" "$RAS_O" "$RAS_E" "$RAS_R"); else SX=CLAUDE_PLUGIN_OPTION_STRICT=; XD=("$RDL_O" "$RDL_E" "$RDL_R" "$RAL_O" "$RAL_E" "$RAL_R"); fi
+  SFN=1 sgo "$GCMD" "$BGEV" BASH_ENV="$SD/plant-env.sh" SHELLOPTS=xtrace "$SX"
+  case "$SO" in *deny*) same "s4 $SM: sudo ls is denied under every plant, the same bytes as the clean run" x "${XD[0]}" "${XD[1]}" "${XD[2]}";; *) echo "FAIL 0.7.9 F1 s4 $SM: sudo ls was not denied under the plants: '$SO' $SE"; fail=1;; esac
+  [ ! -s "$MARK" ] || { echo "FAIL 0.7.9 F1 s4 $SM: a plant left a mark: $(tr '\n' ' ' < "$MARK")"; fail=1; }
+  SFN=1 sgo "$GCMD" "$BGOK" BASH_ENV="$SD/plant-env.sh" SHELLOPTS=xtrace "$SX"
+  [ -z "$SO" ] && same "s4 $SM: echo hello is allowed under every plant (nothing printed), the same bytes as the clean run" x "${XD[3]}" "${XD[4]}" "${XD[5]}" || { echo "FAIL 0.7.9 F1 s4 $SM: echo hello printed '$SO'"; fail=1; }
+done
+# s5: no interpreter (PATH holds the stub only, HOME has no remembered name): --say-missing and --guard give their sentence and exit 2, as the cases at the top of this file; clean and with the plants
+GSTART=$(hstart "$ROOT" file-guard.py)
+for PL in clean planted; do
+  if [ $PL = planted ]; then PLV=(BASH_ENV="$SD/plant-env.sh" SHELLOPTS=xtrace); else PLV=(X5=1); fi
+  SFN=; [ $PL = planted ] && SFN=1
+  SFN=$SFN sgo "$SCMD" '{}' PATH="$D/stub" HOME="$D/home4" ${PLV[@]+"${PLV[@]}"}
+  [ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$MISSING" ] && echo "PASS 0.7.9 F1 s5 $PL: --say-missing with no interpreter, the sentence on stderr, exit 2, empty stdout" || { echo "FAIL 0.7.9 F1 s5 $PL --say-missing: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
+  SFN=$SFN sgo "$GSTART" '{}' PATH="$D/stub" HOME="$D/home4" CLAUDE_PLUGIN_OPTION_STRICT=true ${PLV[@]+"${PLV[@]}"}
+  [ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$GUARDSAY" ] && echo "PASS 0.7.9 F1 s5 $PL: --guard, Strict, no interpreter: the sentence on stderr, exit 2, empty stdout" || { echo "FAIL 0.7.9 F1 s5 $PL --guard Strict: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
+  SFN=$SFN sgo "$GSTART" '{}' PATH="$D/stub" HOME="$D/home4" CLAUDE_PLUGIN_OPTION_STRICT=off ${PLV[@]+"${PLV[@]}"}
+  [ "$SO" = "" ] && [ "$SR" = 0 ] && [ -z "$SE" ] && echo "PASS 0.7.9 F1 s5 $PL: --guard, light, no interpreter: silent, exit 0" || { echo "FAIL 0.7.9 F1 s5 $PL --guard light: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
+done
+SFN=
+# s6: the same under bash's POSIX-mode variable: the answers equal the clean run's, and the no-interpreter sentences stay
+POS=POSIXLY_CORRECT=y
+sgo "$GCMD" "$BGEV" "$POS"; same "s6 POSIXLY_CORRECT, sudo ls, light: denied, the clean run's bytes" x "$RDL_O" "$RDL_E" "$RDL_R"
+sgo "$GCMD" "$BGOK" "$POS"; same "s6 POSIXLY_CORRECT, echo hello, light: allowed, the clean run's bytes" x "$RAL_O" "$RAL_E" "$RAL_R"
+sgo "$GCMD" "$BGEV" "$POS" CLAUDE_PLUGIN_OPTION_STRICT=true; same "s6 POSIXLY_CORRECT, sudo ls, Strict: denied, the clean run's bytes" x "$RDS_O" "$RDS_E" "$RDS_R"
+sgo "$GCMD" "$BGOK" "$POS" CLAUDE_PLUGIN_OPTION_STRICT=true; same "s6 POSIXLY_CORRECT, echo hello, Strict: allowed, the clean run's bytes" x "$RAS_O" "$RAS_E" "$RAS_R"
+sgo "$SCMD" '{}' "$POS" PATH="$D/stub" HOME="$D/home4"
+[ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$MISSING" ] && echo "PASS 0.7.9 F1 s6 POSIXLY_CORRECT: --say-missing with no interpreter, the sentence, exit 2" || { echo "FAIL 0.7.9 F1 s6 --say-missing: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
+sgo "$GSTART" '{}' "$POS" PATH="$D/stub" HOME="$D/home4" CLAUDE_PLUGIN_OPTION_STRICT=true
+[ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$GUARDSAY" ] && echo "PASS 0.7.9 F1 s6 POSIXLY_CORRECT: --guard, Strict, no interpreter: the sentence, exit 2" || { echo "FAIL 0.7.9 F1 s6 --guard Strict: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
 
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

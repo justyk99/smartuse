@@ -304,7 +304,7 @@ elif mode == "scrub":      # scrub <recall.py> <check>: e-mail masking through t
         print("ok" if not bad and secs < 2.0 else "%s in %.1f s" % (bad or "right results", secs))
 elif mode == "hooks":      # hooks <hooks.json>: the PreCompact entry and the second SessionStart command
     d = json.load(open(sys.argv[2], encoding="utf-8"))
-    want = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/recall.py"'
+    want = 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/recall.py"'   # 0.7.9 F1: -p right after bash
     pc = d["hooks"].get("PreCompact") or []
     if not (len(pc) == 1 and pc[0].get("matcher") == "manual|auto" and len(pc[0]["hooks"]) == 1):
         print("PreCompact: %r" % pc); sys.exit()
