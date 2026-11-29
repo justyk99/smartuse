@@ -16,15 +16,18 @@
 # read up to 16 characters and written only when ~/.claude/smartuse/ already exists (the hooks create it) and the file is a
 # regular file or a new one (never a symlink, a FIFO or another special file), so a first event costs no extra process.
 # Every Python this file starts (the remembered name, the probe, the proven path, the candidate itself) gets the same flags, $ISO = -I -S -X utf8, so no PYTHON* variable and no site folder changes how a hook
-# starts. bash itself is not isolated: it reads its own start-up settings and PATH from the session's environment before this file's first line (SECURITY.md). -I: every PYTHON* variable is ignored (a PYTHONPATH folder with a json.py, a
+# starts. The launcher's own bash is started by hooks.json in the shell form `bash -p "<path>/py.sh" …` (0.7.9 F1): -p stops it reading BASH_ENV and ENV, importing exported functions and honouring SHELLOPTS and BASHOPTS; PATH, HOME, POSIXLY_CORRECT and BASH_COMPAT still reach it, and the first shell Claude Code starts that command with (Git Bash on Windows; `sh -c` on macOS and Linux, bash on macOS and some Linux) still reads what that shell reads (SECURITY.md). -I: every PYTHON* variable is ignored (a PYTHONPATH folder with a json.py, a
 # wrong PYTHONHOME), the user site folder is left out, and no entry for the working folder or the script's folder goes on sys.path. -S: `site` is never imported,
 # so no .pth line and no sitecustomize in the interpreter's own site folder runs (-I alone still reads them). -X utf8 is the UTF-8 mode PYTHONUTF8=1 gave every hook (on
 # Windows, stdin/stdout and open() would otherwise use the ANSI code page), by option, because -I ignores the variable. The probe carries the flags too, so an
 # interpreter that refuses one fails the probe and is skipped, as the Store stub is. One variable is carried over, as -B: PYTHONDONTWRITEBYTECODE, the documented opt-out
-# of the bytecode cache below. PYTHONUTF8=1 is still exported and nothing is unset: a hook's own child process (until-done's check:) inherits the environment as before.
+# of the bytecode cache below. PYTHONUTF8=1 is still exported, and on the starts above nothing is unset: a hook's own child process (until-done's check:) inherits the environment as before.
 # The file's -I is a proof for the Python PATH gave that name then, not the one it gives now. So the remembered start is not an exec: Python exits 2 on an option it does not know,
 # exit 2 blocks a call, and on a 2 the same name is asked once more with the flags. It starts: the 2 is the hook's own and is handed on. It refuses: the event is unread, and the probe below runs. A Python that cannot start isolated (it refuses a flag, or needs PYTHONHOME to find its library) still runs the hooks: when all three candidates
 # failed the isolated probe, a second try starts them the 0.7.4 way (no flags, a WindowsApps hit skipped: the Store stub was already started once), and writes nothing, so it is never remembered.
+# That start has no flag to ignore PYTHON* names, so (0.7.9 F3) just before its loop every exported name that starts PYTHON, in any case (Windows reads a mixed-case spelling as the same variable), is unset by bash builtins
+# (compgen -e lists the names: one subshell, on this path only; no env program), but three: PYTHONHOME (a Python that cannot find its library without it is why this start exists), PYTHONUTF8 (set above) and PYTHONDONTWRITEBYTECODE (the opt-out).
+# Not cleared: the interpreter's own site folders (-S is not given) and a name outside the prefix. So on such a machine a hook's own child process (until-done's check:) no longer inherits those names; the remembered and the isolated starts hand the environment on untouched.
 # One optional FIRST word, --say-missing (an exact comparison, dropped before the hook path; in any later position it reaches the
 # interpreter untouched): with no interpreter the launcher prints one fixed sentence on stderr and exits 2 instead of exiting 0 in
 # silence. Only the SessionStart heartbeat command carries it: the docs say a SessionStart hook that exits 2 "shows stderr to user
@@ -74,6 +77,7 @@ for cand in "python3" "python" "py -3"; do
   exec $cand $ISO "$@"
 done
 # No candidate started isolated: the 0.7.4 start, a second try. Never remembered (nothing is written), never spent on a Store alias (a WindowsApps hit was started once above), no flag at all.
+for V in $(compgen -e); do case "$V" in PYTHONHOME|PYTHONUTF8|PYTHONDONTWRITEBYTECODE) ;; [Pp][Yy][Tt][Hh][Oo][Nn]*) unset -v "$V";; esac; done   # F3-clear
 for cand in "python3" "python" "py -3"; do
   R=$(command -v "${cand%% *}" 2>/dev/null); [ -n "$R" ] || continue
   case "$R" in *[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Aa][Pp][Pp][Ss]*) continue;; esac
