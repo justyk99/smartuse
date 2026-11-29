@@ -1817,8 +1817,9 @@ else
   case "$CMPM" in "BAD counter_in differs between hb-mut.py and bash-guard.py"*) echo "PASS F2 m2 one character of counter_in changed in a copy is BAD: $CMPM";; *) echo "FAIL F2 m2 a one-character change to counter_in: $CMPM"; fail=1;; esac
 fi
 
-# ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. bash -p reads no start-up file (BASH_ENV, ENV), imports no exported function and ignores SHELLOPTS, BASHOPTS, CDPATH and GLOBIGNORE, so the launcher's own bash is
-# not switched off or steered by the session's environment (Windows: the first shell that Claude Code starts still reads them; SECURITY.md says so). The commands of settings.json and the skills keep their text.
+# ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. `-p` stops the launcher's bash from reading BASH_ENV/ENV, importing exported functions and honouring SHELLOPTS/BASHOPTS; PATH, HOME, POSIXLY_CORRECT and
+# BASH_COMPAT still reach it. The first shell Claude Code starts the command with (Git Bash on Windows; `sh -c` on macOS and Linux, which is bash on macOS and some Linux) still reads what that shell reads, including exported
+# functions and SHELLOPTS where `sh` is bash. The commands of settings.json and the skills keep their text.
 # h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (19 or 20 of them: 20 with F2's PreSkillShellCommand entry); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
 ROOT=$(wp "$H/.."); ROOT=${ROOT%/}
 h2check() { py - "$1" <<'PY'
@@ -1851,8 +1852,8 @@ if drop == "one":
 json.dump(d, open(dst, "w"))
 PY
 }
-H2=$(h2check "$H/hooks.json")
-case "$H2" in OK*) echo "PASS 0.7.9 F1 h2 hooks.json: $H2";; *) echo "FAIL 0.7.9 F1 h2 hooks.json: $H2"; fail=1;; esac
+H2R=$(h2check "$H/hooks.json")
+case "$H2R" in OK*) echo "PASS 0.7.9 F1 h2 hooks.json: $H2R";; *) echo "FAIL 0.7.9 F1 h2 hooks.json: $H2R"; fail=1;; esac
 h2norm "$D/hooks-h2ok.json" all; h2norm "$D/hooks-h2bad.json" one
 H2C=$(h2check "$D/hooks-h2ok.json")
 case "$H2C" in OK*) echo "PASS 0.7.9 F1 h2 control: a copy with every handler normalised to the form is OK: $H2C";; *) echo "FAIL 0.7.9 F1 h2 control: $H2C"; fail=1;; esac
@@ -1913,6 +1914,15 @@ if [ ! -s "$MARK" ]; then echo "PASS 0.7.9 F1 s2 exported functions named export
 same "s2 the answer with the functions equals the clean run" x "$RAL_O" "$RAL_E" "$RAL_R"
 # s3: SHELLOPTS. noexec makes a shell read and run nothing (the guard would go silent), xtrace prints every command, the last is not an option name
 for SOV in noexec xtrace not-an-option; do
+  # control: the line without -p must differ from the clean run (noexec: empty stdout; xtrace: a trace on stderr; not-an-option: an error); a value that does not differ here proves nothing, so it is a SKIP, never a vacuous PASS
+  sgo "$NCMD" "$BGEV" SHELLOPTS="$SOV"
+  case "$SOV" in
+    noexec) [ -z "$SO" ] && [ -n "$RDL_O" ] && SD3=1 || SD3=0;;
+    xtrace) case "$SE" in *"+ "*) [ "$SE" != "$RDL_E" ] && SD3=1 || SD3=0;; *) SD3=0;; esac;;
+    *) [ "$SE" != "$RDL_E" ] && [ -n "$SE" ] && SD3=1 || SD3=0;;
+  esac
+  if [ $SD3 = 1 ]; then echo "PASS 0.7.9 F1 s3 control: the line without -p is changed by SHELLOPTS=$SOV (stdout '$(printf '%s' "$SO" | cut -c1-20)', stderr '$(printf '%s' "$SE" | head -n 1 | cut -c1-60)', rc $SR), so the harness sees the plant"
+  else echo "SKIP 0.7.9 F1 s3 control SHELLOPTS=$SOV: the line without -p is not changed on this bash ($BASH_VERSION): stdout '$(printf '%s' "$SO" | cut -c1-20)', stderr '$(printf '%s' "$SE" | head -n 1 | cut -c1-60)', rc $SR"; fi
   sgo "$GCMD" "$BGEV" SHELLOPTS="$SOV"
   same "s3 SHELLOPTS=$SOV: the launcher still denies sudo ls, same stdout, stderr and exit code as the clean run" x "$RDL_O" "$RDL_E" "$RDL_R"
 done

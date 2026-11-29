@@ -166,6 +166,23 @@ for N in bash_env Bash_Env path Path home HoMe userProfile homedrive homepath cl
   J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk deny  "$(swj Write "$P2" "$J")" "F3 v3 Write: adds env.$N (another spelling)"
 done
 chk deny  "$(swj Edit "$P2" '"model":"x"' '"model":"x","env":{"bash_func_x%%":"() { echo hi; }"}')" "F3 v3 Edit: an exported function with its real value"
+# v3b (0.7.9 R1): another spelling of an exported function, as Apple's /bin/bash 3.2 writes it: __BASH_FUNC<name>() (the name in angle brackets, then ()).
+#     Quoted items: the names hold < > ( ), and the fixtures go through swj (json.dumps), not through hand-written JSON escapes. The reason is SWITCH_WHY.
+for N in '__BASH_FUNC<bash>()' '__bash_func<bash>()' '__Bash_Func<x>()' '__BASH_FUNC'; do
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"() { :; }\"}}"
+  chk deny  "$(swj Write "$P2" "$J")" "F3 v3b Write: adds env.$N (Apple's spelling of an exported function)"
+  chk deny  "$(swj Edit "$P2" '"model":"x"' "\"model\":\"x\",\"env\":{\"$N\":\"() { :; }\"}")" "F3 v3b Edit: adds env.$N"
+  out=$(printf '%s' "$(swj Write "$P2" "$J")" | bash "$H/py.sh" "$H/file-guard.py")
+  case "$out" in *"switches or the environment its hooks start in"*) echo "PASS deny F3 v3b the reason for env.$N is SWITCH_WHY";; *) echo "FAIL F3 v3b reason for env.$N -> '${out:0:80}'"; fail=1;; esac
+done
+chk deny  "$(swj Edit "$P4" '"FOO":"1"' '"FOO":"1","__BASH_FUNC<bash>()":"() { :; }"')" "F3 v3b Edit: adds Apple's exported function to a file that holds all the listed names (only the addition differs)"
+chk deny  "$(swj Write "$P2" '{"__BASH_FUNC<bash>()":"() { :; }",}')" "F3 v4 Write: an unparsable result that names Apple's exported function as a key"
+chk deny  "$(swj Edit "$P2" '"nothing-like-this"' '"__BASH_FUNC<bash>()":"() { :; }"')" "F3 v4 Edit: old_string not found, new_string names Apple's exported function as a key"
+# a prefix matches the start of the name only (OLD_PATH and BUILD_DIR pass for LD_ the same way): a name that holds the word later passes
+for N in MY__BASH_FUNC_NOTE X__BASH_FUNC__ __BASH_FUN; do
+  J="{\"model\":\"x\",\"env\":{\"$N\":\"v\"}}"; chk allow "$(swj Write "$P2" "$J")" "F3 v3b Write: env.$N only holds the prefix inside or short of it (pinned: the prefix is matched at the start)"
+done
+chk allow "$(swj Write "$P2" '{ "MY__BASH_FUNC_NOTE": "x",}')" "F3 v3b Write: an unparsable result with a key that holds the prefix inside the name (pinned: passes)"
 # v4: a result that cannot be parsed, or cannot be computed
 chk deny  "$(swj Write "$P2" '{ "PATH": "/x", }')" "F3 v4 Write: an unparsable result that names PATH as a key"
 chk deny  "$(swj Write "$P2" '{ "bash_env" : "x", }')" "F3 v4 Write: an unparsable result that names bash_env as a key (lower case, a space before the colon)"
