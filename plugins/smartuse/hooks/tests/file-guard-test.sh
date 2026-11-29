@@ -298,6 +298,64 @@ print("ok %.2f %.2f %.2f" % (a[0], b[0], c[0]) if max(a[0], b[0], c[0]) < 1.0 an
 PY
 )
 case "$r" in ok*) echo "PASS allow R3 fix 2: unknown, folded and 500,000-match replace_all edits over ~1 MB are judged in ${r#ok } s each (limit 1 s)";; *) echo "FAIL R3 fix 2 timing -> '${r:0:160}'"; fail=1;; esac
+# --- 0.7.8 R3 r3: the work is capped, not only the number of results. A MultiEdit of many edits, each matched only after a fold, over a ~1 MB settings file builds
+#     edits x texts x styles texts of 1 MB (on e58260c: 200 edits took 24 s here, 64 edits 7.7 s; the hook's timeout is 10 s, and a timed-out hook lets the edit through).
+#     Now edited() has a budget (2 s, 64 MB of built text; more than 64 edits: a loose match is unknown at once). Out of budget = unknown: denied when the file holds a switch or a
+#     listed name, else judged by the call's strings. A verbatim match is not capped, so an ordinary MultiEdit is judged as before.
+r=$(py - "$H/file-guard.py" "$(wp "$T5/wk/.claude/settings.json")" <<'PY'
+import contextlib, io, json, os, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
+LQ, RQ = "“", "”"
+def judge(body, edits):
+    open(sys.argv[2], "w", encoding="utf-8", newline="").write(body)
+    sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps({"tool_name": "MultiEdit", "tool_input": {"file_path": sys.argv[2], "edits": edits}}).encode()))
+    out = io.StringIO(); t0 = time.monotonic()
+    with contextlib.redirect_stdout(out):
+        exec(compile(src, "file-guard", "exec"), {"__name__": "timing"})
+    return round(time.monotonic() - t0, 2), "deny" if out.getvalue().strip() else "allow"
+hold = '"env":{"XPATH":"e"},'   # a name that an unknown result could form across an edit: listed (PATH) with a letter in front, no switch value
+pad = '"pad":"' + "a" * 1000000 + '"'
+curly = ',"n":"say ' + LQ + "hi" + RQ + ' now"'
+same = lambda k: [{"old_string": '"hi"', "new_string": '"hi"'} for _ in range(k)]   # the same folded match each time: two plausible texts, each a fresh 1 MB build
+res = {}
+res["a"] = judge('{"model":"x",' + hold + pad + curly + "}", same(200))     # over 64 edits: a loose match is unknown at once, the file holds a name
+res["b"] = judge('{"model":"x",' + hold + pad + curly + "}", same(64))      # 64 edits: the budget (2 s) runs out before the last, the file holds a name
+res["c"] = judge('{"model":"x",' + pad + curly + "}", same(200))            # the same shape, the file holds no name and no switch, the strings name none
+res["d"] = judge('{"model":"x",' + hold + pad + "".join(',"k%d":"v%d"' % (i, i) for i in range(200)) + "}",
+                 [{"old_string": '"k%d":"v%d"' % (i, i), "new_string": '"k%d":"w%d"' % (i, i)} for i in range(200)])   # 200 verbatim edits: judged as before (known result, no switch changed)
+res["e"] = judge('{"model":"x",' + pad + curly + "}", same(200)[:199] + [{"old_string": '"hi"', "new_string": 'x","PATH":"/e","y":"'}])   # the strings name a listed name: denied
+print("ok" if (res["a"][1], res["b"][1], res["c"][1], res["d"][1], res["e"][1]) == ("deny", "deny", "allow", "allow", "deny")
+      and res["a"][0] < 3 and res["b"][0] < 4 and res["c"][0] < 3 and res["d"][0] < 3 and res["e"][0] < 3 else "bad %r" % (res,), res["a"][0], res["b"][0], res["c"][0], res["d"][0], res["e"][0])
+PY
+)
+case "$r" in ok*) set -- $r; echo "PASS deny R3 r3: 200 folded edits over ~1 MB that holds a listed name are denied in $2 s (limit 3 s); the same with 64 edits (the budget runs out) in $3 s (limit 4 s)"
+  echo "PASS allow R3 r3: the same 200 folded edits over a file that holds no switch and no listed name: unknown, nothing named, allowed in $4 s; 200 verbatim edits over ~1 MB are still judged ($5 s); the call's own strings naming PATH still deny ($6 s)";;
+  *) echo "FAIL R3 r3 work budget -> '${r:0:300}'"; fail=1;; esac
+r=$(py - "$H/file-guard.py" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+g = {"__name__": "unit"}
+exec(compile(src.rsplit("\nmain()", 1)[0], "file-guard", "exec"), g)
+rep, edi, Budget, bad = g["replaced"], g["edited"], g["Budget"], []
+if rep("“q”", '"q"', "z", False, None, False) is not None: bad.append("loose not allowed: not None")
+if rep('a"q"b', '"q"', "z", False, None, False) != ["azb"]: bad.append("verbatim with loose False: not one text")
+b = Budget(); b.left = 10
+if rep("“q” " + "a" * 20, '"q"', "z", False, b) is not None: bad.append("characters used up: not None")
+b = Budget(); b.end = 0
+if rep("“q”", '"q"', "z", False, b) is not None: bad.append("time used up: not None")
+if rep("“q”", '"q"', "z", False) != ["z"]: bad.append("fresh budget: not one text")
+fk = "".join("“k%d” " % i for i in range(65))   # 65 keys in typographic quotes: each edit below matches only after a fold
+loose = lambda k: {"file_path": "x", "edits": [{"old_string": '"k%d"' % i, "new_string": "z%d" % i} for i in range(k)]}
+if edi("MultiEdit", loose(65), fk) is not None: bad.append("65 loose edits: not None")
+r64 = edi("MultiEdit", loose(64), fk)
+if not isinstance(r64, list) or len(r64) != 1 or "z63" not in r64[0] or "“k64”" not in r64[0]: bad.append("64 loose edits: not one computed text")
+many = lambda k, o: {"file_path": "x", "edits": [{"old_string": o, "new_string": "z"} for _ in range(k)]}
+if edi("MultiEdit", many(65, "q"), "q" * 70) != ["z" * 65 + "q" * 5]: bad.append("65 verbatim edits: not computed")
+print("ok" if not bad else "bad " + "; ".join(bad))
+PY
+)
+case "$r" in ok) echo "PASS allow R3 r3: replaced() gives up (None) when loose readings are not allowed, the characters or the time are used up; a verbatim match is never capped; edited() allows 64 loose edits and not 65";; *) echo "FAIL R3 r3 budget units -> '${r:0:400}'"; fail=1;; esac
 # --- 0.7.8 R3 fix, round 2. (1) CLAUDE_CODE_SHELL (env-vars.md: the shell for Bash tool commands; whether hooks use it is unverified) and SHELL are listed too:
 #     a wrong shell could run the guards differently, so both fail closed. (2) The result of a fold or line-end match is a guess: Claude Code may keep the
 #     file's quote style (new_string written with curly quotes) or the line ends of the matched text, and with replace_all may replace only the copies of the
