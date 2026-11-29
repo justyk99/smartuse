@@ -1617,4 +1617,160 @@ while IFS= read -r line || [ -n "$line" ]; do
     D1252) paidcheck deny "$rest" cp1252;;
   esac
 done < "$H/tests/paid-cases.txt"
+# --- 0.7.9 F2: a skill's `!` line reaches the guard as a PreSkillShellCommand event (hooks.json: the entry with the matcher Bash|PowerShell, the guard's own command), so bash-guard.py reads it
+#     as it reads a Bash call. The event is what Claude Code 2.1.332 sends (plan §10 E2b): hook_event_name, tool_name Bash, tool_input with only `command` (the plugin root and $ARGUMENTS already
+#     substituted), tool_use_id `<id>:inner:preamble-N`, and session_id, transcript_path, cwd, permission_mode, prompt_id, effort, command_name, command_source, invoked_by. Nothing of this reads those
+#     names but the three the guard uses (tool_name, tool_input, and for the fresh-source and paid gates transcript_path, cwd and tool_use_id): q5 leaves each of them out. Strict is exported at the top; q3 sets the level itself.
+#     q1 one deny row per rule name (cases-f2.txt: the same tag, byte for byte the answer of the same command as a PreToolUse call; the floor in both tools) · q2 every `!` line the skills hold, read from the
+#     SKILL.md files here, as Claude Code injects them (a mark that starts a line or follows a space; `name=!` is text), whole, $ARGUMENTS as 5 and empty, the root a path with a space, at Strict and at light: allowed
+#     · q3 the switches · q4 the canary · q5 fields left out · q6 a long dense line decided inside a second.
+SKROOT='C:/Users/yk test/.claude/plugins/cache/smartuse/smartuse/0.7.9'   # the plugin root as Claude Code substitutes it: slashes, with a space in it
+skev() { # builds the event in SKEV. $1 = command, $2 = tool (Bash), $3 = fields left out: i tool_use_id, t transcript_path, c cwd (none), $4 = event name (PreSkillShellCommand)
+  local tp='' ti='' cw=''
+  case "${3:-}" in *t*) ;; *) tp=",\"transcript_path\":\"$PJ/none.jsonl\"";; esac
+  case "${3:-}" in *i*) ;; *) ti=",\"tool_use_id\":\"toolu_q:inner:preamble-1\"";; esac
+  case "${3:-}" in *c*) ;; *) cw=",\"cwd\":\"$PJ\"";; esac
+  printf -v SKEV '{"hook_event_name":"%s","session_id":"q","prompt_id":"p","permission_mode":"default","effort":"low","command_name":"smartuse:x","command_source":"plugin","invoked_by":"user","tool_name":"%s","tool_input":{"command":"%s"}%s%s%s}' "${4:-PreSkillShellCommand}" "${2:-Bash}" "$(jstr "$1")" "$tp" "$ti" "$cw"
+}
+scheck() { # $1 = allow | deny | deny:<text the reason must hold>, $2 = STRICT option (- = not set), $3 = RULES_OFF option (- = not set), $4 = command, $5 = tool (Bash), $6 = fields left out (skev), $7 = event name
+  local ea=() eb=() want="${1%%:*}" has="" got err
+  [ "$1" != "$want" ] && has="${1#*:}"
+  if [ "$2" = - ]; then ea+=(-u CLAUDE_PLUGIN_OPTION_STRICT); else eb+=("CLAUDE_PLUGIN_OPTION_STRICT=$2"); fi
+  if [ "$3" = - ]; then ea+=(-u CLAUDE_PLUGIN_OPTION_RULES_OFF); else eb+=("CLAUDE_PLUGIN_OPTION_RULES_OFF=$3"); fi
+  ea+=("${eb[@]}")
+  skev "$4" "${5:-Bash}" "${6:-}" "${7:-}"
+  out=$(cd "$PD/proj" && printf '%s' "$SKEV" | env "${ea[@]}" bash "$H/py.sh" "$G" 2>"$PD/sc.err")
+  err=$(cat "$PD/sc.err")
+  if [ "$want" = deny ]; then got=$([ -n "$out" ] && echo deny || echo allow); else got=$([ -z "$out" ] && echo allow || echo deny); fi
+  if [ "$got" = "$want" ] && [ -n "$has" ]; then case "$out" in *"$has"*) ;; *) got="deny without '$has' in '${out:0:200}'";; esac; fi
+  [ -z "$err" ] || got="a message on stderr: ${err:0:120}"   # a traceback is a failure whatever the answer
+  lbl=${4//$'\n'/ }; lbl=${lbl:0:60}
+  if [ "$got" = "$want" ]; then echo "PASS $want  skill-line [strict=$2 off=$3 miss=${6:--}] ${5:-Bash}: $lbl"; else echo "FAIL expected $1 got $got  skill-line [strict=$2 off=$3 miss=${6:--}] ${5:-Bash}: $lbl"; fail=1; fi
+}
+ssame() { # $1 = command, $2 = tool, $3 = text the answer must hold: the answer to the PreSkillShellCommand event is byte for byte the answer to the same command as a PreToolUse call (Strict, as exported)
+  local a b
+  skev "$1" "$2" "" PreSkillShellCommand; a=$(cd "$PD/proj" && printf '%s' "$SKEV" | bash "$H/py.sh" "$G" 2>&1)
+  skev "$1" "$2" "" PreToolUse; b=$(cd "$PD/proj" && printf '%s' "$SKEV" | bash "$H/py.sh" "$G" 2>&1)
+  lbl=${1//$'\n'/ }; lbl=${lbl:0:50}
+  if [ -n "$a" ] && [ "$a" = "$b" ] && case "$a" in *"$3"*) true;; *) false;; esac; then echo "PASS deny  skill-line q1 $2 same answer as a PreToolUse call, holds '$3': $lbl"; else echo "FAIL skill-line $2 $lbl: skill event '${a:0:120}' / tool event '${b:0:120}' (want equal and holding '$3')"; fail=1; fi
+}
+# q1: one deny row per rule name (cases-f2.txt), the same answer as the Bash call; the floor rules also through PowerShell
+while IFS= read -r q1line; do
+  case "$q1line" in R'|||'*) ;; *) continue;; esac
+  q1r=${q1line#R|||}; q1n=${q1r%%|||*}; q1r=${q1r#*|||}; q1t=${q1r%%|||*}; q1c=${q1r#*|||}
+  case "$q1t" in P) q1tool=PowerShell;; *) q1tool=Bash;; esac
+  ssame "$q1c" "$q1tool" "[rule $q1n"
+done < "$H/tests/cases-f2.txt"
+q1have=$(sed -n 's/^R|||\([^|]*\)|||.*/\1/p' "$H/tests/cases-f2.txt" | sort -u | tr '\n' ' ')
+q1want=$(py - "$G" <<'PY' | tr -d '\r'
+import ast, sys
+for n in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
+    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "RULE_NAMES" for t in n.targets):
+        print(" ".join(sorted(ast.literal_eval(n.value))) + " ")
+PY
+)
+q1n=$(printf '%s' "$q1want" | wc -w | tr -d ' ')
+if [ -n "$q1want" ] && [ "$q1have" = "$q1want" ]; then echo "PASS deny  skill-line q1 cases-f2.txt holds a row for each of the $q1n names in RULE_NAMES (a rule added later needs its row)"; else echo "FAIL skill-line q1 rows [$q1have] differ from RULE_NAMES [$q1want]"; fail=1; fi
+# q2: the `!` lines of the skills, whole, as Claude Code injects them. The reader is self-tested on a sample (a `name=!` mark is text) before it reads the files.
+py - "$H/.." "$PD/q2.txt" "$PJ" "$SKROOT" <<'PY' > "$PD/q2.info"
+import glob, json, os, re, sys
+root, out, pj, skroot = sys.argv[1:5]
+VAR = "$" + "{CLAUDE_PLUGIN_ROOT}"
+MARK = re.compile(r"(?:^|(?<=\s))!`([^`]*)`")   # Claude Code injects a mark that starts a line or follows white space; `name=!` stays text (E2c)
+def injected(text):
+    spans, fence, buf = [], False, []
+    for line in text.split("\n"):
+        s = line.strip()
+        if s.startswith("```"):
+            if fence:
+                spans.append("\n".join(buf)); fence, buf = False, []
+            else:
+                fence = s.startswith("```!")
+            continue
+        if fence:
+            buf.append(line)
+        else:
+            spans += MARK.findall(line)
+    return spans
+sample = "- a: !`echo 1` b=!`echo 2` c=!`echo 3`\nx !`echo 4`\n!`echo 5`\n```!\necho 6\necho 7\n```\n"
+if injected(sample) != ["echo 1", "echo 4", "echo 5", "echo 6\necho 7"]:
+    print("BAD the reader of `!` lines fails its sample: %r" % injected(sample)); sys.exit(0)
+rows, per = [], {}
+for p in sorted(glob.glob(os.path.join(root, "skills", "*", "SKILL.md"))):
+    name = os.path.basename(os.path.dirname(p))
+    for i, cmd in enumerate(injected(open(p, encoding="utf-8", newline="").read()), 1):
+        per[name] = per.get(name, 0) + 1
+        for args in (["5", ""] if "$ARGUMENTS" in cmd else [None]):
+            c = cmd.replace(VAR, skroot).replace("$CLAUDE_PLUGIN_ROOT", skroot)
+            if args is not None:
+                c = c.replace("$ARGUMENTS", args)
+            ev = {"hook_event_name": "PreSkillShellCommand", "session_id": "q", "prompt_id": "p", "permission_mode": "default", "effort": "low", "command_name": "smartuse:" + name,
+                  "command_source": "plugin", "invoked_by": "user", "tool_name": "Bash", "tool_input": {"command": c}, "tool_use_id": "toolu_q:inner:preamble-%d" % i,
+                  "transcript_path": pj + "/none.jsonl", "cwd": pj}
+            rows.append("%s:%d%s|||%s" % (name, i, "" if args is None else " args=%r" % args, json.dumps(ev)))
+open(out, "w", encoding="utf-8", newline="\n").write("\n".join(rows) + "\n")
+print("OK %d events from %d injected lines in %d skills: %s" % (len(rows), sum(per.values()), len(per), " ".join("%s %d" % kv for kv in sorted(per.items()))))
+PY
+q2info=$(cat "$PD/q2.info")
+case "$q2info" in "OK "*) echo "PASS allow  skill-line q2 reads the skills: ${q2info#OK }";; *) echo "FAIL skill-line q2 reader: $q2info"; fail=1;; esac
+if [ "${q2info#OK }" != "$q2info" ]; then
+  for q2lvl in true -; do   # Strict, then light
+    while IFS= read -r q2line; do
+      q2lbl=${q2line%%|||*}; q2ev=${q2line#*|||}
+      if [ "$q2lvl" = - ]; then q2out=$(cd "$PD/proj" && printf '%s' "$q2ev" | env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" "$G" 2>&1); else q2out=$(cd "$PD/proj" && printf '%s' "$q2ev" | bash "$H/py.sh" "$G" 2>&1); fi
+      case "$q2ev" in
+        *'"command": ": smartuse-doctor-canary"'*)   # doctor's own canary line is the one line that is meant to be blocked (q4 tests it in full)
+          case "$q2out" in *"doctor canary"*) echo "PASS deny  skill-line q2 [strict=$q2lvl] $q2lbl is the canary: blocked, as it must be";; *) echo "FAIL skill-line q2 [strict=$q2lvl] $q2lbl is the canary and was not blocked: ${q2out:0:200}"; fail=1;; esac;;
+        *) if [ -z "$q2out" ]; then echo "PASS allow  skill-line q2 [strict=$q2lvl] $q2lbl"; else echo "FAIL skill-line q2 [strict=$q2lvl] $q2lbl was not allowed: ${q2out:0:200}"; fail=1; fi;;
+      esac
+    done < "$PD/q2.txt"
+  done
+fi
+# q3: the switches reach this event as they reach a Bash call: the two light rules, Rules off naming a rule, a floor name that does not switch its rule
+for q3t in Bash PowerShell; do
+  scheck allow - - 'git push --force-with-lease origin x' "$q3t"
+  scheck allow - - 'cat ~/.claude.json' "$q3t"
+  scheck deny:'[rule force-with-lease]' true - 'git push --force-with-lease origin x' "$q3t"
+  scheck deny:'[rule claude-json]' true - 'cat ~/.claude.json' "$q3t"
+  scheck deny:'[rule force-push]' - - 'git push --force origin x' "$q3t"
+  scheck allow - 'force-push' 'git push --force origin x' "$q3t"
+  scheck deny:'[rule force-push]' true 'force-push' 'git push --force origin x' "$q3t"
+  scheck deny:'[rule sudo]' - 'force-push' 'sudo ls' "$q3t"
+  scheck deny:'[rule config-switch, always on]' - 'config-switch' 'claude plugin disable smartuse' "$q3t"
+  scheck deny:'[rule config-switch, always on]' - 'human-only,trust-pin,config-switch,settings-file,sudo' 'claude plugin disable smartuse' "$q3t"
+done
+scheck deny:'[rule owner-folder, always on]' - 'owner-folder' 'cp -r /tmp/snap ~/.claude/smartuse/projects/k'
+scheck deny:'[rule human-only, always on]' - 'human-only' 'echo x > .claude/smartuse.local.md'
+# q4: the canary (doctor's `!` line is exactly it): its own reason, at both levels, in both tools, the same words as the Bash call's; a tail makes it another command
+scheck deny:'doctor canary' - - ': smartuse-doctor-canary'
+scheck deny:'level: light' - - ': smartuse-doctor-canary'
+scheck deny:'level: strict' true - ': smartuse-doctor-canary'
+scheck deny:'doctor canary' - - ': smartuse-doctor-canary' PowerShell
+scheck deny:'doctor canary' - 'sudo' $'  : smartuse-doctor-canary \n'
+scheck allow - - ': smartuse-doctor-canary-x'
+scheck allow - - ': smartuse-doctor-canary || true'
+ssame ': smartuse-doctor-canary' Bash 'doctor canary'
+# q5: an event with tool_use_id, transcript_path or cwd left out (any two, all three): no traceback, an answer by the rules
+for q5m in i t c it ic tc itc; do
+  scheck deny:'[rule sudo]' true - 'sudo ls' Bash "$q5m"
+  scheck allow true - 'echo hello' Bash "$q5m"
+  scheck deny:'doctor canary' true - ': smartuse-doctor-canary' Bash "$q5m"
+done
+scheck allow - - 'git status' PowerShell itc
+# q6: a long dense line is decided inside a second, inside the process (the 25 KB text of `sudo ` words, then a real sudo), through this event's fields
+q6=$(py - "$G" "$PJ" <<'PY'
+import contextlib, io, json, sys, time, types
+src = open(sys.argv[1], encoding="utf-8").read()
+cmd = 'echo "' + "sudo " * 5000 + '"; sudo ls'
+ev = {"hook_event_name": "PreSkillShellCommand", "session_id": "q", "tool_name": "Bash", "tool_input": {"command": cmd}, "tool_use_id": "toolu_q:inner:preamble-1", "transcript_path": sys.argv[2] + "/none.jsonl", "cwd": sys.argv[2]}
+sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(json.dumps(ev).encode()))
+out = io.StringIO()
+t0 = time.monotonic()
+with contextlib.redirect_stdout(out):
+    exec(compile(src, "bash-guard", "exec"), {"__name__": "timing"})
+dt = time.monotonic() - t0
+print(("ok %.2f" % dt) if "bash-guard: sudo" in out.getvalue() and dt < 1.0 else "bad %.2f %s" % (dt, out.getvalue()[:60]))
+PY
+)
+case "$q6" in ok*) echo "PASS deny  skill-line q6 a 25 KB dense line then a real sudo: decided in ${q6#ok } s inside the process (limit 1 s)";; *) echo "FAIL skill-line q6 timing -> '${q6:0:80}'"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

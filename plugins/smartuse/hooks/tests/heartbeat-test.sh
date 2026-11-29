@@ -583,7 +583,7 @@ js "d['tool_calls']==20" && echo "PASS F1 twenty events at once: status.json par
 # hooks.json: the three heartbeat tool handlers are async; no guard, ledger, until-done, wait-gate or recall handler is; the
 # blocking smartuse handlers a tool call waits on (PreToolUse + PostToolUse entries whose matcher fits) are
 # Bash 1, Read 0, Write 1 now and 3, 2, 3 when "async" is ignored (0.6.0: nothing was async).
-HC=$(py - "$H/hooks.json" <<'PY'
+hccheck() { py - "$1" <<'PY'
 import json, re, sys
 h = json.load(open(sys.argv[1]))["hooks"]
 bad = []
@@ -599,6 +599,8 @@ for ev in h:
         s = script(hd)
         if s is None or not hd.get("command", "").startswith('bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh"'):
             bad.append("not a smartuse launcher command: %s %s" % (ev, hd.get("command")))
+        if ev == "PreSkillShellCommand" and s != "bash-guard":   # 0.7.9 F2: only the guard sits under the event a skill's `!` lines raise; no heartbeat handler (a `!` line is not a tool call the status file counts)
+            bad.append("PreSkillShellCommand holds a %s handler, only bash-guard may" % s)
         tool_hb = s == "heartbeat" and ev in ("PreToolUse", "PostToolUse", "PostToolUseFailure")
         if tool_hb:
             if hd.get("async") is not True or hd.get("timeout") != 5:
@@ -629,7 +631,8 @@ print("BAD" if bad else "OK")
 for b in bad:
     print(b)
 PY
-)
+}
+HC=$(hccheck "$H/hooks.json")
 case "$HC" in *$'\n'OK*) echo "PASS F1 hooks.json: $(printf '%s\n' "$HC" | head -1)";; *) echo "FAIL F1 hooks.json: $HC"; fail=1;; esac
 # --- 0.6.1 F5b: the switch is visible. SessionStart stores `config` (strict, rules_off, wait_gate: the CLAUDE_PLUGIN_OPTION_* texts as the
 # hook sees them; None when unset) in status.json. While valid rule names are off and strict is not on, --line ends ` · N rule(s) off` and
@@ -709,7 +712,7 @@ OUT=$(CLAUDE_PLUGIN_OPTION_STRICT=true PATH="$D/stub:$D/real:$PATH" HOME="$D/hom
 [ "$OUT" = ran ] && echo "PASS F6 --guard with an interpreter: the word is dropped, the interpreter runs" || { echo "FAIL F6 --guard with an interpreter: '$OUT'"; fail=1; }
 OUT=$(PATH="$D/stub:$D/real:$PATH" HOME="$D/home6" bash "$H/py.sh" -c "import sys; print(' '.join(sys.argv[1:]))" --guard x 2>&1) || true
 [ "$OUT" = "--guard x" ] && echo "PASS F6 --guard in a later position reaches Python untouched" || { echo "FAIL F6 later --guard: '$OUT'"; fail=1; }
-HG=$(py - "$H/hooks.json" <<'PY'
+hgcheck() { py - "$1" <<'PY'
 import json, sys
 h = json.load(open(sys.argv[1]))["hooks"]
 bad, pre = [], h["PreToolUse"]
@@ -721,7 +724,7 @@ for ev, ents in h.items():
             c = hd.get("command", "")
             if "--guard" in c:
                 n += 1
-                if ev != "PreToolUse" or c not in (want % "bash-guard", want % "file-guard") or hd.get("async") or hd.get("timeout") != 10:
+                if ev not in ("PreToolUse", "PreSkillShellCommand") or c not in (want % "bash-guard", want % "file-guard") or hd.get("async") or hd.get("timeout") != 10:   # 0.7.9 F2: the two events that may carry a guard
                     bad.append("unexpected --guard: %s %r" % (ev, hd))
             elif ("bash-guard.py" in c or "file-guard.py" in c):
                 bad.append("a guard command without --guard: %s" % c)
@@ -729,12 +732,87 @@ bash = [e for e in pre if e.get("matcher") == "Bash|PowerShell|Monitor"]   # 0.7
 mcp = [e for e in pre if str(e.get("matcher", "")).startswith("mcp__")]
 if len(bash) != 1 or len(mcp) != 1 or bash[0]["hooks"] != mcp[0]["hooks"]:
     bad.append("the Bash|PowerShell|Monitor entry and the mcp tool entry must keep identical commands")
-if n != 3:
-    bad.append("%d --guard commands, expected 3" % n)
+skill = h.get("PreSkillShellCommand")   # 0.7.9 F2: a skill's `!` lines pass the guard: one entry, the matcher Bash|PowerShell, one handler equal to the Bash entry's (the guard, blocking, timeout 10, no onFailure)
+if not isinstance(skill, list) or len(skill) != 1 or skill[0].get("matcher") != "Bash|PowerShell":
+    bad.append("PreSkillShellCommand must be one entry with the matcher Bash|PowerShell")
+elif len(bash) == 1 and (skill[0].get("hooks") != bash[0]["hooks"] or [x.get("command") for x in skill[0]["hooks"]] != [want % "bash-guard"]):
+    bad.append("the PreSkillShellCommand handler must equal the Bash entry's: the bash guard, blocking, timeout 10")
+if n != 4:
+    bad.append("%d --guard commands, expected 4" % n)
 print("BAD " + "; ".join(bad) if bad else "OK")
 PY
-)
-[ "$HG" = OK ] && echo "PASS F6 hooks.json: exactly the three guard commands carry --guard (blocking, timeout 10); the Bash and mcp entries are identical" || { echo "FAIL F6 hooks.json: $HG"; fail=1; }
+}
+HG=$(hgcheck "$H/hooks.json")
+[ "$HG" = OK ] && echo "PASS F6 hooks.json: exactly four guard commands carry --guard (blocking, timeout 10), under PreToolUse and PreSkillShellCommand only; the Bash and mcp entries are identical, and the PreSkillShellCommand handler equals the Bash entry's" || { echo "FAIL F6 hooks.json: $HG"; fail=1; }
+# --- 0.7.9 F2, h1: no handler in the file has an `onFailure` key or a `shell` key (neither was measured on any route; the `shell` key would also choose the program that starts the guard). One check function, run on the real file and on mutated copies.
+h1check() { py - "$1" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))["hooks"]
+bad = ["%s: %s" % (ev, k) for ev, ents in h.items() for ent in ents for hd in ent.get("hooks", []) for k in ("onFailure", "shell") if k in hd]
+print("BAD " + "; ".join(bad) if bad else "OK")
+PY
+}
+H1=$(h1check "$H/hooks.json")
+[ "$H1" = OK ] && echo "PASS F2 h1 hooks.json: no handler has an onFailure key or a shell key" || { echo "FAIL F2 h1 hooks.json: $H1"; fail=1; }
+# the mutations (each a copy of the real file with one change; the check named must call it BAD): m1 the entry removed (the base file, the
+# state before F2), m2 the matcher widened to *, m3 the handler made async, m4 the handler pointed at the file guard, m5 a heartbeat handler added under the event,
+# m6 an onFailure key, m7 a shell key, m8 the timeout changed. A pin that a hand-made change cannot turn red is not a pin.
+hmut() { py - "$H/hooks.json" "$2" "$1" <<'PY'
+import json, sys
+src, dst, kind = sys.argv[1:4]
+d = json.load(open(src))
+h = d["hooks"]
+if kind != "m1" and "PreSkillShellCommand" not in h:   # a file without the entry (the base): the entry as it should be is added first, so each mutation is the one change on top of a good file
+    h["PreSkillShellCommand"] = [{"matcher": "Bash|PowerShell", "hooks": json.loads(json.dumps(h["PreToolUse"][0]["hooks"]))}]
+ent = h.get("PreSkillShellCommand", [{}])[0]
+if kind == "m1":
+    h.pop("PreSkillShellCommand", None)
+elif kind == "m2":
+    ent["matcher"] = "*"
+elif kind == "m3":
+    ent["hooks"][0]["async"] = True
+elif kind == "m4":
+    ent["hooks"][0]["command"] = ent["hooks"][0]["command"].replace("bash-guard.py", "file-guard.py")
+elif kind == "m5":
+    ent["hooks"].append({"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py"', "timeout": 5})
+elif kind == "m6":
+    ent["hooks"][0]["onFailure"] = "block"
+elif kind == "m7":
+    ent["hooks"][0]["shell"] = "powershell"
+elif kind == "m8":
+    ent["hooks"][0]["timeout"] = 30
+json.dump(d, open(dst, "w"))
+PY
+}
+for MUT in "m1 hg" "m2 hg" "m3 hg" "m4 hg" "m5 hc" "m6 h1" "m7 h1" "m8 hg"; do
+  MK=${MUT%% *}; MC=${MUT##* }
+  hmut "$MK" "$D/hooks-$MK.json"
+  case "$MC" in hg) MR=$(hgcheck "$D/hooks-$MK.json");; hc) MR=$(hccheck "$D/hooks-$MK.json");; *) MR=$(h1check "$D/hooks-$MK.json");; esac
+  case "$MR" in BAD*|*$'\n'BAD*) echo "PASS F2 $MK hooks.json mutation is BAD in $MC: $(printf '%s' "$MR" | tr '\n' ' ' | cut -c1-110)";; *) echo "FAIL F2 $MK hooks.json mutation is not BAD in $MC: $MR"; fail=1;; esac
+done
+# --- 0.7.9 F2, d4: doctor's canary line. The guard reads the canary as the whole trimmed command, so the `!` line holds exactly `: smartuse-doctor-canary` (a `|| true` tail would make it another command, allowed and silent) and
+# is injected once (Claude Code injects a mark that starts a line or follows a space); the skill grants that exact command (without the grant Claude Code aborts the skill at its permission check, E2a).
+dcheck() { py - "$1" <<'PY'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8", newline="").read()
+inj = re.findall(r"(?:^|(?<=\s))!`([^`]*)`", t, re.M)
+fm = t.split("\n---", 1)[0]
+bad = []
+if inj.count(": smartuse-doctor-canary") != 1:
+    bad.append("the canary is injected %d times as exactly `: smartuse-doctor-canary` (want 1); the injected lines: %s" % (inj.count(": smartuse-doctor-canary"), [x[:40] for x in inj]))
+if "Bash(: smartuse-doctor-canary)" not in fm:
+    bad.append("allowed-tools lacks the exact grant Bash(: smartuse-doctor-canary)")
+print("BAD " + "; ".join(bad) if bad else "OK")
+PY
+}
+DC=$(dcheck "$H/../skills/doctor/SKILL.md")
+[ "$DC" = OK ] && echo "PASS F2 d4 doctor: one injected ! line holds exactly the canary, and its grant is in allowed-tools" || { echo "FAIL F2 d4 doctor: $DC"; fail=1; }
+sed 's/^!`: smartuse-doctor-canary`$/!`: smartuse-doctor-canary || true`/' "$H/../skills/doctor/SKILL.md" > "$D/doctor-tail.md"
+sed '/^  - .Bash(: smartuse-doctor-canary).$/d' "$H/../skills/doctor/SKILL.md" > "$D/doctor-nogrant.md"
+for MK in tail nogrant; do
+  MR=$(dcheck "$D/doctor-$MK.md")
+  case "$MR" in BAD*) echo "PASS F2 d4 mutation $MK: doctor's canary line is BAD: ${MR:0:90}";; *) echo "FAIL F2 d4 mutation $MK is not BAD: $MR"; fail=1;; esac
+done
 # --- 0.6.1 F7: --doctor, the read-only renderer behind /smartuse:doctor. At most eight lines: the Python, the plugin version, the events hooks.json
 # registers, the age of the last heartbeat event, the level + rules off + any unknown name (from the stored `config`), whether the state folder
 # can be written. A failing line carries its fix. It never creates the state folder.
