@@ -164,8 +164,9 @@ RULES = [
     # from a part ([. ]*), trailing separators, then the end of the word (a blank, a quote, the end, a separator, a redirect, `)`, `,`). Two more
     # alternatives fail closed: a wildcard in the one part below a key (…/projects/k/*), and a part of only dots anywhere after smartuse (…/k/../k).
     # Everything below a key (receipts.jsonl, runs/, a file) is not matched. Every run is bounded and the run after a fixed part starts after
-    # ONE separator, so a text of repeated openers or of a long run of slashes costs linear time. The waiver is owner-file's (_settings_waived), plus
-    # one addition only here: a plain argument of a delete command also runs, until the maintainer answers D-YK55 (see _folder_delete_arg).
+    # ONE separator, so a text of repeated openers or of a long run of slashes costs linear time. The waiver is owner-file's (_settings_waived). A delete
+    # of a state folder (rm, rmdir, rd, del, erase, Remove-Item, ri, find -delete, a glob of its contents) is no reader, so it is denied (D-YK55, answered yes
+    # 2026-11-29): the owner types ! rm -r <folder> himself. A file below a project's folder is not matched, so deleting one still runs.
     (r"(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*(?:"
      r"[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+projects[. ]*(?:"
@@ -1669,16 +1670,16 @@ def fresh_gate(data, text, raw=None, deadline=None, ps=False, tag=""):
 #                  waived: an option value or a redirect target, a reader behind sudo, a command or process substitution anywhere in
 #                  the text, a text complexity() tags or that does not split cleanly, and a command that names the path whose output is
 #                  piped into anything but a plain filter (the path would reach it as an argument).
-#   owner-file, owner-folder: the settings-file waiver, each with its own pattern saying what the path is. owner-folder (0.7.8 F1) adds one
-#                  thing: a plain argument of rm / rmdir / rd / del / erase / Remove-Item / ri (a delete) is waived too, until D-YK55 is answered.
+#   owner-file, owner-folder: the settings-file waiver, each with its own pattern saying what the path is. A delete of a state folder is no reader,
+#                  so owner-folder never waives it (0.7.8 F1b: D-YK55 answered yes; the owner types ! rm -r <folder> himself).
 #   0.7.8 R1, the three above: the command word is trusted only when it is the program that runs. No waiver when the text defines a function or
 #                  an alias, sets a variable that runs a program (a pager, LESSOPEN, a git helper, PATH …), uses `$_`, or holds a member call on
 #                  a parenthesised reader ((Get-Item x).MoveTo(..)); and none for a segment with a VAR=value prefix, an env long option, -S or -C,
-#                  or an xargs long option or -a (command_start's `doubt`). The delete addition needs the bare command word (rm, /bin/rm …).
+#                  or an xargs long option or -a (command_start's `doubt`).
 #                  owner-folder is also read word by word (_of_hits), frees a backup from the folder (rsync, robocopy, Copy-Item -Path .. -Destination ..,
 #                  cp --recursive), a read-only check ([[ -d ]], Get-Acl, realpath, readlink, icacls <path>, git -C <folder> status) and a listing
 #                  piped to a `while read` loop or xargs that only prints.
-WAIVABLE = frozenset(("pipe-to-shell", "sudo", "settings-file", "owner-file", "owner-folder", "settings-staged"))   # owner-file (0.7.0 F3), owner-folder (0.7.8 F1) and settings-staged (0.7.8 F2) have the settings-file waiver: readers only (owner-folder also frees a delete, see _folder_delete_arg)
+WAIVABLE = frozenset(("pipe-to-shell", "sudo", "settings-file", "owner-file", "owner-folder", "settings-staged"))   # owner-file (0.7.0 F3), owner-folder (0.7.8 F1) and settings-staged (0.7.8 F2) have the settings-file waiver: readers only
 PIPE_OK = frozenset(("head", "tail", "wc", "sort", "uniq", "cat", "cut", "tr", "less", "more", "grep", "rg", "nl", "column", "jq"))   # read what is piped in, run nothing
 PY_DATA_MODULES = frozenset(("json.tool",))   # modules `python -m` may run on a download: they read it as data
 PY_FLAGS = frozenset(("-u", "-B", "-I", "-S", "-E", "-s", "-O", "-OO", "-q", "-v", "-b", "-bb", "-d", "-R", "-P"))   # plain flags: none takes a value or runs code
@@ -2483,17 +2484,6 @@ def _settings_reader_arg(v, i, wi, pat=None, fold=False, ss=False):
     return bool(fold) and _folder_free_arg(v, i, wi, pat)
 
 
-FOLDER_DELETERS = frozenset(("rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"))   # 0.7.8 F1: owner-folder frees a plain argument of these (D-YK55 is the maintainer's; F1b takes this out)
-
-
-def _folder_delete_arg(v, i, wi):
-    """owner-folder only (0.7.8 F1): is word v[wi] a plain argument (not an option) of a delete command of FOLDER_DELETERS? Until the maintainer
-    answers D-YK55 a state folder may still be deleted by a command Claude types, as in 0.7.7. Every other place the folder is named in the same
-    text must be free by the waiver's own cases, a delete behind sudo or piped on to a non-filter is not waived by the caller, and nothing else
-    is added: a delete is the only write this frees."""
-    return wi > i and (v[i].lower() in FOLDER_DELETERS or v[i] in ("/bin/rm", "/usr/bin/rm", "/bin/rmdir", "/usr/bin/rmdir")) and not v[wi].startswith("-")
-
-
 BSL = "\\"
 
 
@@ -2565,7 +2555,7 @@ def _settings_waived(text, ps, pre, name="settings-file"):
     """The settings-file waiver: True when EVERY place a settings path is named is a case of the list above. `text` is what main() runs
     the other rules on (for Bash the data heredoc bodies are stripped from it), `pre` the command as typed (the rule matched on it).
     `name` is the rule whose pattern says what a "path" is: settings-file, or owner-file (0.7.0 F3, the same waiver for the paid counter), or owner-folder
-    (0.7.8 F1, the same waiver for a state folder, plus the delete commands of _folder_delete_arg).
+    (0.7.8 F1, the same waiver for a state folder; a delete of a state folder is no reader, so it is never waived: D-YK55, F1b).
     0.7.8 R1: the command word is trusted only when the guard can read what runs (_waiver_distrust, command_start's doubt); owner-folder also
     reads every word as the shell leaves it (_of_hits) and frees a backup from the folder, a read-only check and a listing piped to a loop that
     only prints (_folder_free_arg, the `while read` and xargs cases below).
@@ -2674,8 +2664,7 @@ def _settings_waived(text, ps, pre, name="settings-file"):
             if h is not None and wi >= h:
                 return False
         rd = False if ((nol and base_name(v[i]).lower() in COPIERS) or pathcmd) else _settings_reader_arg(v, i, wi, lpat, fold, ss)
-        if not (tw is True or (tw is not None and wi in tw)) and not rd \
-                and not (fold and _folder_delete_arg(v, i, wi)):
+        if not (tw is True or (tw is not None and wi in tw)) and not rd:
             return False
         if si not in fed:   # what the command prints (the path may be in it) must not be piped on into anything but a plain filter
             fed.add(si)
