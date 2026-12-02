@@ -84,7 +84,16 @@ Update: T-0412 done — 3a459ee | full gate ALL PASS, 113 checks
 - Rendered by the hook at each `Stop` where the record or `HEAD` moved: `PROGRESS.md` (plain words, phone width) and `progress.json` (the same data, for any page).
 - Order: needs your word (asked decisions, 3 first) · now · done lately, with evidence · your ideas (your line, state, where; parked and dropped with the reason) · decided for you · trust line (captured, filed, unfiled, claims without proof, long messages filed as one item or as nothing).
 - Built from the record only, never from raw message text: it is as public as the repo.
-- **Open slot: the page's look.** A separate research on how owners like to read progress is running. Data (`progress.json`) and template are apart, so the look is one file to swap. How the page reaches a phone (the pushed repo, or a page the session publishes from `progress.json`) is the adopter's choice.
+- **The page's look (from the owner's research on reading progress, 2026-12-02, 427 sources).** One phone screen, about 150 words, five blocks in a fixed order:
+  1. A verdict in one of three states, by what the owner must do: "Nothing needed from you", "Your decision needed" or "Blocked or slipping". At most one decision, with a recommendation.
+  2. Since last time: three things the owner can now do or see, plus one "not yet checked" line.
+  3. Where it stands: three to five named parts, each a word plus a symbol: Done, Building it, Still working out the approach, Not started, Stuck.
+  4. Now (up to 3) and Next (up to 3). Later is shown as a count.
+  5. The owner's ideas in the owner's words, and what happened to each.
+  - One Details fold, no deeper: more than two disclosure levels lose readers (NN/G).
+  - Left out: filters, tiles, coloured bars, colour-only status, counts and percent complete, burn-up or hill charts, logs and file names, and any input box. The owner only reads; ideas come in chat.
+  - "Done" means the owner can try it and the checks passed.
+  - Data (`progress.json`) and template are apart, so the look is one file to swap. How the page reaches a phone (the pushed repo, or a page the session publishes from `progress.json`) is the adopter's choice.
 
 ### 3.7 Parallel agents and worktrees
 | What | Writer | Everyone else |
