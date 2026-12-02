@@ -73,6 +73,13 @@ plain|||\s<agent-message from="yk-agent">|||skip
 plain|||<system-reminder> yk|||skip
 plain|||<local-command-stdout>yk</local-command-stdout>|||skip
 plain|||<local-command-caveat>yk|||skip
+plain|||<bash-input>ls -la</bash-input>|||skip
+plain|||<bash-stdout>yk output</bash-stdout><bash-stderr></bash-stderr>|||skip
+plain|||\s<bash-stderr>yk error|||skip
+plain|||<cross-session-message>yk relayed</cross-session-message>|||skip
+plain|||<local-command-stderr>yk|||skip
+plain|||yk wrote <bash-input> later in the text|||unfiled
+asked|||<bash-stdout>yk|||skip
 plain|||<command-name>/yk</command-name>|||skip
 plain|||<command-message>yk</command-message>\n<command-name>/yk</command-name>|||skip
 plain|||Stop hook feedback: yk|||skip
