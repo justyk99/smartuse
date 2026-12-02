@@ -272,6 +272,7 @@ Tap: 1 yes · 2 send a reference · 3 no
 - **On hold (owner, 2026-12-02).** P3 is built and T1 green on branch p3-080 (WIP commit fef0a84, not merged or reviewed): track-test 125 PASS, recall 197, heartbeat 400; hooks.json at 24.
   - Live: `/compact` and `/clear` work in stream-json (MSYS_NO_PATHCONV=1 in Git Bash). After `/compact`, "what is open?" was answered with no file read.
   - In a fresh session the model still opened IDEAS.md first, because the digest has idea counts and no idea lines. Next step: list up to 10 open ideas in the digest (approved, not built).
+  - Done after the hold note (WIP 1d1f018 on p3-080): the digest lists up to 10 open ideas, and the worst case still fits under 9,000 characters. track-test 127 PASS. Live: a fresh-session "what is open?" was answered with no tool call first.
   - P3 then still needs its review, fixes, CI and merge. P4 to P6 and the release steps are not started.
   - E4 needs the first adopter's repo; the owner has not answered yet.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
