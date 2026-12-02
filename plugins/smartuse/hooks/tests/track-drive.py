@@ -279,7 +279,8 @@ def mode_unit(hook, cases, tmp):
         p = pathlib.Path(work) / ("%s-%d" % (name, counter[0]))
         (p / ".claude").mkdir(parents=True)
         if adapter is not None:
-            (p / ".claude" / "smartuse.local.md").write_text(adapter, encoding="utf-8", newline="\n")
+            with open(p / ".claude" / "smartuse.local.md", "w", encoding="utf-8", newline="\n") as fh:   # not Path.write_text(newline=): that is Python 3.10+
+                fh.write(adapter)
         return p
 
     def state_rows(p):
@@ -541,6 +542,148 @@ def mode_unit(hook, cases, tmp):
         (p3 / "docs").mkdir()
         (p3 / "docs" / "track").write_text("yk", encoding="utf-8")
         assert M.track_folder(p3, "docs/track")[0] == "denied"
+
+    # ---- the review round of P1 (p1fix-080)
+    def mklink(target, where):   # a symlink; on Windows without the right to make one, a junction
+        try:
+            os.symlink(str(target), str(where), target_is_directory=True)
+            return "symlink"
+        except (OSError, NotImplementedError, AttributeError):
+            if os.name == "nt":
+                r = subprocess.run(["cmd", "/c", "mklink", "/J", str(where), str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                if r.returncode == 0:
+                    return "junction"
+            raise Skip("neither a symlink nor a junction can be made here")
+
+    @case("track: off, no, false, disabled, none (any case, quoted, or first of a list) switch tracking OFF: no state file, --list says off; a worktree's own off beats the main checkout's line")
+    def _():
+        for v in ("off", "OFF", "No", " false ", "Disabled", "none", "'off'", '"None"', "off, docs/track"):
+            p = mkproj("offword", "track: %s\n" % v)
+            M.handle_event(event(p, "yk idea behind track: %s" % v))
+            assert not os.path.exists(M.state_dir(p)), "track: %r captured" % v
+            assert M.list_text(p).startswith("track: off"), (v, M.list_text(p))
+        main, wt = linked("track: docs/track\n", "track: off\n", "offown")
+        M.handle_event(event(wt, "yk the worktree said off"))
+        assert state_rows(main) == [], "a worktree's own track: off fell back to the main checkout's line"
+        p = mkproj("offfolder", "track: offices\n")
+        M.handle_event(event(p, "yk a folder that only starts with off"))
+        assert len(state_rows(p)) == 1
+
+    @case("3.9 grammar: no write_text / read_text with newline= and no zip strict= (3.10+ APIs) in track.py or track-drive.py")
+    def _():
+        bad = []
+        for path in (hook, __file__):
+            tree = ast.parse(open(path, encoding="utf-8").read(), feature_version=(3, 9))
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Call):
+                    kws = {k.arg for k in n.keywords}
+                    if isinstance(n.func, ast.Attribute) and n.func.attr in ("write_text", "read_text") and "newline" in kws:
+                        bad.append("%s:%d %s(newline=)" % (os.path.basename(path), n.lineno, n.func.attr))
+                    if isinstance(n.func, ast.Name) and n.func.id == "zip" and "strict" in kws:
+                        bad.append("%s:%d zip(strict=)" % (os.path.basename(path), n.lineno))
+        assert not bad, "; ".join(bad)
+
+    @case("injected tags: bash-input, bash-stdout, bash-stderr, cross-session-message, local-command-caveat / stdout / stderr rows are not messages (Stop pass, queue records and the hook)")
+    def _():
+        tags = ["<bash-input>ls</bash-input>", "<bash-stdout>yk out</bash-stdout>", "<bash-stderr>yk err</bash-stderr>", "<cross-session-message>yk</cross-session-message>",
+                "<local-command-caveat>yk</local-command-caveat>", "<local-command-stdout>yk</local-command-stdout>", "<local-command-stderr>yk</local-command-stderr>", "  \n<bash-stdout>yk"]
+        for i, text in enumerate(tags):
+            t = T()
+            t.user(text, "p%d" % i)
+            t.midturn(text, "p%d" % i)
+            res = M.scan_transcript(t.write(os.path.join(work, "tags.jsonl")), 0, "", time.monotonic() + 30)
+            assert res["entries"] == [], "%r was taken: %r" % (text, pass_texts(res))
+            p = mkproj("tag")
+            M.handle_event(event(p, text))
+            assert state_rows(p) == [], "the hook took %r" % text
+
+    @case("a prompt over 200,000 characters is one row, not two: the hook's cut text and the Stop pass's full text compare in the cut form")
+    def _():
+        p = mkproj("cut")
+        text = "w" * 200500
+        M.handle_event(event(p, text, session="s-u", pid="p-cut"))
+        t = T()
+        t.user(text, "p-cut")
+        t.assistant()
+        M.handle_event(stopev(p, t.write(os.path.join(work, "cut.jsonl"))))
+        rows = state_rows(p)
+        assert len(rows) == 1 and rows[0].get("cut") is True and len(rows[0]["text"]) == 200000, [(r["id"], len(r["text"])) for r in rows]
+
+    @case("a mid-turn message takes the prompt id of the last human prompt, not of a peer, meta or hook row between: the hook's row and the pass's are one row")
+    def _():
+        p = mkproj("pid")
+        M.handle_event(event(p, "yk first", session="s-u", pid="p-1"))
+        M.handle_event(event(p, "yk typed mid-turn", session="s-u", pid="p-1"))   # the hook says: the prompt id of the turn's first prompt
+        t = T()
+        t.user("yk first", "p-1")
+        t.user('<agent-message from="yk-agent"> hand-back yk', "p-peer", isMeta=True, rowSource="peer", origin={"kind": "peer", "from": "yk-agent"}, promptSource=None, turnOrigin=None)
+        t.user("Stop hook feedback:\nyk", "p-hook", isMeta=True, rowSource="hook", promptSource=None, turnOrigin=None)
+        t.midturn("yk typed mid-turn", "p-peer")
+        M.handle_event(stopev(p, t.write(os.path.join(work, "pid.jsonl"))))
+        assert [(r["text"], r["prompt_id"]) for r in state_rows(p)] == [("yk first", "p-1"), ("yk typed mid-turn", "p-1")], [(r["text"], r["prompt_id"]) for r in state_rows(p)]
+
+    @case("state folder: a linked key folder, a linked projects folder, or a linked ~/.claude/smartuse writes nothing (no file in the target), prompt and Stop alike")
+    def _():
+        out = pathlib.Path(work) / "linkout"
+        out.mkdir(exist_ok=True)
+        p = mkproj("slink")
+        sdir = M.state_dir(p)
+        sdir.parent.mkdir(parents=True, exist_ok=True)
+        mklink(out, sdir)
+        M.handle_event(event(p, "yk idea into a linked key folder"))
+        tp = T()
+        tp.user("yk in the transcript", "p1")
+        M.handle_event(stopev(p, tp.write(os.path.join(work, "slink.jsonl"))))
+        assert os.listdir(str(out)) == [], "wrote through the key folder link: %r" % os.listdir(str(out))
+        for name in ("projects", "smartuse"):
+            h2 = pathlib.Path(work) / ("home-" + name)
+            tgt = pathlib.Path(work) / ("linkout-" + name)
+            tgt.mkdir(exist_ok=True)
+            base = h2 / ".claude" / "smartuse" if name == "projects" else h2 / ".claude"
+            base.mkdir(parents=True, exist_ok=True)
+            mklink(tgt, base / name)
+            old = M.HOME
+            M.HOME = h2
+            try:
+                M.handle_event(event(p, "yk idea into a linked %s folder" % name))
+            finally:
+                M.HOME = old
+            left = [os.path.join(d, n) for d, ds, fs in os.walk(str(tgt)) for n in ds + fs]
+            assert left == [], "wrote through the %s link: %r" % (name, left[:3])
+
+    @case("ids: a record file or an inbox row with an M- id of thousands of digits is ignored (bounded to 9 digits); the capture still happens")
+    def _():
+        p = mkproj("bigid")
+        folder = p / "docs" / "track"
+        folder.mkdir(parents=True)
+        (folder / "IDEAS.md").write_text("- I-0001 | open | x | yk | M-" + "7" * 5000 + " and M-0042\n", encoding="utf-8")
+        st, f = M.track_folder(p, "docs/track")
+        sdir = M.state_dir(p)
+        sdir.mkdir(parents=True)
+        with open(sdir / "inbox.jsonl", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('{"id":"M-0010","text":"yk"}\n{"id":"M-' + "9" * 5000 + '","text":"yk"}\n')
+        r = M.capture(sdir, f, [{"session_id": "s", "prompt_id": "p", "text": "yk after the huge ids"}])
+        assert [x["id"] for x in r] == ["M-0043"], r
+
+    @case("lock: a lock held by someone else for good: one capture waits about 2 s, writes nothing, raises nothing; the hook event returns in under 3.5 s; afterwards it works")
+    def _():
+        p = mkproj("lockheld")
+        sdir = M.state_dir(p)
+        fd = M.lock(sdir)
+        assert fd is not None, "the test could not take the lock"
+        try:
+            t0 = time.monotonic()
+            rows = M.capture(sdir, None, [{"session_id": "s", "prompt_id": "p", "text": "yk behind a held lock"}])
+            dt = time.monotonic() - t0
+            assert rows == [] and 1.5 <= dt <= 3.5, "rows %r after %.1f s" % (rows, dt)
+            t0 = time.monotonic()
+            assert quiet(M.handle_event, event(p, "yk again behind the held lock")) == ""
+            assert time.monotonic() - t0 <= 3.5
+        finally:
+            M.unlock(fd)
+        assert state_rows(p) == [], "a row was written without the lock"
+        M.handle_event(event(p, "yk after the lock was let go"))
+        assert [r["id"] for r in state_rows(p)] == ["M-0001"]
 
     # ---- keys
     git = shutil.which("git")
@@ -838,16 +981,16 @@ def mode_unit(hook, cases, tmp):
         M.handle_event(stopev(p, tp))
         assert [r["text"] for r in state_rows(p)] == ["yk recent prompt"], [r["text"] for r in state_rows(p)]
 
-    @case("budget: a pass whose time is spent still reads 256 lines, stops with its offset, and the next pass goes on from there")
+    @case("budget: a pass whose time is spent still reads 32 lines, stops with its offset, and the next pass goes on from there")
     def _():
         t = T()
         for i in range(700):
             t.user("yk row %d" % i, "p%d" % i)
         tp = t.write(os.path.join(work, "budget.jsonl"))
         a = M.scan_transcript(tp, 0, "", time.monotonic() - 1)
-        assert 0 < len(a["entries"]) < 700 and a["offset"] < os.path.getsize(tp), (len(a["entries"]), a["offset"])
+        assert len(a["entries"]) == 32 and a["offset"] < os.path.getsize(tp), "the clock is looked at every 32 lines: %d entries, offset %d" % (len(a["entries"]), a["offset"])
         seen = list(a["entries"])
-        for _i in range(5):
+        for _i in range(40):
             if a["offset"] >= os.path.getsize(tp):
                 break
             a = M.scan_transcript(tp, a["offset"], a["pid"], time.monotonic() - 1)
