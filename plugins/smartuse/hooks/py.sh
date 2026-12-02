@@ -26,8 +26,10 @@
 # exit 2 blocks a call, and on a 2 the same name is asked once more with the flags. It starts: the 2 is the hook's own and is handed on. It refuses: the event is unread, and the probe below runs. A Python that cannot start isolated (it refuses a flag, or needs PYTHONHOME to find its library) still runs the hooks: when all three candidates
 # failed the isolated probe, a second try starts them the 0.7.4 way (no flags, a WindowsApps hit skipped: the Store stub was already started once), and writes nothing, so it is never remembered.
 # That start has no flag to ignore PYTHON* names, so (0.7.9 F3) just before its loop every exported name that starts PYTHON, in any case (Windows reads a mixed-case spelling as the same variable), is unset by bash builtins
-# (compgen -e lists the names: one subshell, on this path only; no env program), but three: PYTHONHOME (a Python that cannot find its library without it is why this start exists), PYTHONUTF8 (set above) and PYTHONDONTWRITEBYTECODE (the opt-out).
-# Not cleared: the interpreter's own site folders (-S is not given) and a name outside the prefix. So on such a machine a hook's own child process (until-done's check:) no longer inherits those names; the remembered and the isolated starts hand the environment on untouched.
+# (compgen -e lists the names: one subshell, on this path only; no env program). Kept, in any case: PYTHONHOME (a Python that cannot find its library without it is why this start exists), PYTHONDONTWRITEBYTECODE (the opt-out),
+# and PYTHONNOUSERSITE and PYTHONSAFEPATH (they only narrow what Python reads). Kept in exact upper case only: PYTHONUTF8 (set above; a mixed-case spelling would clash with it). A name that is not a shell identifier (PYTHON-X) is skipped, never unset: unset -v on it is an error, and under POSIXLY_CORRECT a special-builtin error ends the shell.
+# Stays open on this start: a planted PYTHONHOME runs code in every hook on that path (the name is kept on purpose); the user site folder is still read (-S is not given), and APPDATA or USERPROFILE (Windows) or HOME move it; the interpreter's own site folders; any name outside the prefix. A Python that needs PYTHONPATH to find its standard library now fails this start: with Strict every guarded call then exits 2, with light the guards go off and SessionStart says Python 3 was not found.
+# On such a machine a hook's own child process (until-done's check:) no longer inherits the cleared names; the remembered and the isolated starts hand the environment on untouched.
 # One optional FIRST word, --say-missing (an exact comparison, dropped before the hook path; in any later position it reaches the
 # interpreter untouched): with no interpreter the launcher prints one fixed sentence on stderr and exits 2 instead of exiting 0 in
 # silence. Only the SessionStart heartbeat command carries it: the docs say a SessionStart hook that exits 2 "shows stderr to user
@@ -77,7 +79,7 @@ for cand in "python3" "python" "py -3"; do
   exec $cand $ISO "$@"
 done
 # No candidate started isolated: the 0.7.4 start, a second try. Never remembered (nothing is written), never spent on a Store alias (a WindowsApps hit was started once above), no flag at all.
-for V in $(compgen -e); do case "$V" in PYTHONHOME|PYTHONUTF8|PYTHONDONTWRITEBYTECODE) ;; [Pp][Yy][Tt][Hh][Oo][Nn]*) unset -v "$V";; esac; done   # F3-clear
+for V in $(compgen -e); do case "$V" in *[!A-Za-z0-9_]*|PYTHONUTF8|[Pp][Yy][Tt][Hh][Oo][Nn][Hh][Oo][Mm][Ee]|[Pp][Yy][Tt][Hh][Oo][Nn][Dd][Oo][Nn][Tt][Ww][Rr][Ii][Tt][Ee][Bb][Yy][Tt][Ee][Cc][Oo][Dd][Ee]|[Pp][Yy][Tt][Hh][Oo][Nn][Nn][Oo][Uu][Ss][Ee][Rr][Ss][Ii][Tt][Ee]|[Pp][Yy][Tt][Hh][Oo][Nn][Ss][Aa][Ff][Ee][Pp][Aa][Tt][Hh]) ;; [Pp][Yy][Tt][Hh][Oo][Nn]*) unset -v "$V";; esac; done   # F3-clear
 for cand in "python3" "python" "py -3"; do
   R=$(command -v "${cand%% *}" 2>/dev/null); [ -n "$R" ] || continue
   case "$R" in *[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Aa][Pp][Pp][Ss]*) continue;; esac
