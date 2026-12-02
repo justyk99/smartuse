@@ -540,9 +540,11 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
         return []
     try:
         inbox = sdir / "inbox.jsonl"
-        have = collections.Counter()
+        have, held, seen, added = collections.Counter(), collections.Counter(), collections.Counter(), collections.Counter()
         if dedupe:
-            have = collections.Counter((str(r.get("prompt_id") or ""), norm(r.get("text", ""))) for r in inbox_rows(inbox))
+            old = inbox_rows(inbox)
+            have = collections.Counter((str(r.get("prompt_id") or ""), norm(r.get("text", ""))) for r in old)
+            held = collections.Counter((str(r.get("session_id") or ""), norm(r.get("text", ""))) for r in old)   # per session and text, whatever the prompt id
         asked = has_asked(folder)
         nxt = max(inbox_max_id(inbox), record_max_id(folder)) + 1
         rows, lines = [], []
@@ -552,9 +554,18 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
             if st == "skip":
                 continue
             k = (str(e.get("prompt_id") or ""), norm(text[:TEXT_CAP]))   # the cut form: the inbox holds the cut text, so a longer prompt compares equal to its own row
-            if dedupe and have[k] > 0:
+            sk = (str(e.get("session_id") or ""), k[1])
+            seen[sk] += 1
+            if dedupe and k[0] == "":
+                # no prompt id (a message typed mid-turn whose turn's user row the pass did not see: the enqueue record has none): the hook may have stored it
+                # under the turn's prompt id. Skip it while the inbox holds, for this session and this exact text, at least as many rows as the pass has seen so far
+                # (the rows it matched and the ones it added included); a second identical message the hook missed is still added.
+                if held[sk] + added[sk] >= seen[sk]:
+                    continue
+            elif dedupe and have[k] > 0:
                 have[k] -= 1
                 continue
+            added[sk] += 1
             row = {"id": "M-%04d" % nxt, "at": e.get("at") if isinstance(e.get("at"), str) and e.get("at") else now_iso(), "session_id": str(e.get("session_id") or ""),
                    "prompt_id": str(e.get("prompt_id") or ""), "text": text[:TEXT_CAP], "state": st}
             if len(text) > TEXT_CAP:
@@ -704,6 +715,7 @@ def handle_event(data):
         sid = str(data.get("session_id") or "")
         sdir = state_dir(project)
         if data.get("hook_event_name") == "UserPromptSubmit":
+            # hooks.json runs this event "async": true (plan section 5a, E3: live it waited 357 to 640 ms, over the 0.5 s limit), so the per-prompt line P2 adds will arrive a turn late
             text = data.get("prompt")
             if isinstance(text, str):
                 capture(sdir, folder, [{"session_id": sid, "prompt_id": data.get("prompt_id"), "text": text}])

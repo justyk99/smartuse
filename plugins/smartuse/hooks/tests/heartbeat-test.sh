@@ -605,6 +605,9 @@ for ev in h:
         if tool_hb:
             if hd.get("async") is not True or hd.get("timeout") != 5:
                 bad.append("heartbeat tool handler under %s must be async with timeout 5: %s" % (ev, hd))
+        elif s == "track" and ev == "UserPromptSubmit":   # 0.8.0 P1 (E3): the prompt hook waited over 0.5 s live, so capture runs in the background; track's Stop handler stays blocking
+            if hd.get("async") is not True or hd.get("timeout") != 5:
+                bad.append("track handler under UserPromptSubmit must be async with timeout 5: %s" % (hd,))
         elif hd.get("async"):
             bad.append("%s handler under %s must stay blocking" % (s, ev))
         elif hd.get("timeout") is None:

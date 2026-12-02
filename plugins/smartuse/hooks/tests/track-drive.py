@@ -219,14 +219,14 @@ def mode_pins(root):
             for ent in ents:
                 for hd in ent.get("hooks", []):
                     if "track.py" in hd.get("command", ""):
-                        assert hd["command"] == want and hd.get("type") == "command" and hd.get("timeout") == 5 and not hd.get("async") and "matcher" not in ent, "%s: %r" % (ev, hd)
+                        assert hd["command"] == want and hd.get("type") == "command" and hd.get("timeout") == 5 and (hd.get("async") is True if ev == "UserPromptSubmit" else not hd.get("async")) and "matcher" not in ent, "%s: %r (UserPromptSubmit async, Stop blocking)" % (ev, hd)
                         found.setdefault(ev, []).append(ent["hooks"].index(hd))
         assert sorted(found) == ["Stop", "UserPromptSubmit"] and all(len(v) == 1 for v in found.values()), found
         cmds = lambda ev: [re.search(r"hooks/([a-z-]+)[.]py", hd["command"]).group(1) for hd in h[ev][0]["hooks"]]
         assert cmds("UserPromptSubmit") == ["heartbeat", "track"], cmds("UserPromptSubmit")
         assert cmds("Stop") == ["ledger", "until-done", "wait-gate", "heartbeat", "track"], cmds("Stop")
         assert len(h["Stop"]) == 1 and len(h["UserPromptSubmit"]) == 1
-    check("hooks.json: 22 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, blocking, timeout 5, nowhere else", hooks)
+    check("hooks.json: 22 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop, nowhere else", hooks)
 
     def skill():
         t = open(os.path.join(root, "skills", "track", "SKILL.md"), encoding="utf-8", newline="").read().replace(chr(13) + nl, nl)
@@ -608,6 +608,50 @@ def mode_unit(hook, cases, tmp):
         M.handle_event(stopev(p, t.write(os.path.join(work, "cut.jsonl"))))
         rows = state_rows(p)
         assert len(rows) == 1 and rows[0].get("cut") is True and len(rows[0]["text"]) == 200000, [(r["id"], len(r["text"])) for r in rows]
+
+    @case("twin row, the live order: idea enqueued, g enqueued, the idea's user row written after, g absorbed mid-turn, then a question: three hook events give three rows after Stop, not four")
+    def _():
+        p = mkproj("live")
+        t = T()
+        t.queue("enqueue", "yk idea: export the report as a PDF")
+        t.queue("dequeue")
+        t.queue("enqueue", "g")
+        t.user("yk idea: export the report as a PDF", "p-live-1")
+        t.result("p-live-1")
+        cu = uid()
+        t.attach("g", cu)
+        t.queue("remove", "g", reason="absorbed_mid_turn", commandUuid=cu, deliveryId=uid())
+        t.result("p-live-1")
+        t.prompt("yk: what is open?", "p-live-2")
+        M.handle_event(event(p, "yk idea: export the report as a PDF", pid="p-live-1"))
+        M.handle_event(event(p, "g", pid="p-live-1"))
+        M.handle_event(event(p, "yk: what is open?", pid="p-live-2"))
+        M.handle_event(stopev(p, t.write(os.path.join(work, "live.jsonl"))))
+        assert [(r["text"], r["state"], r["prompt_id"]) for r in state_rows(p)] == [("yk idea: export the report as a PDF", "unfiled", "p-live-1"), ("g", "ack", "p-live-1"), ("yk: what is open?", "unfiled", "p-live-2")], [(r["id"], r["text"], r["prompt_id"]) for r in state_rows(p)]
+
+    @case("twin row, no prompt id known (the pass starts after the turn's user row): a mid-turn message the hook already stored is not added again; a truly missed second identical one is")
+    def _():
+        p = mkproj("twin")
+        t = T()
+        t.midturn("g", "p-x")
+        t.midturn("g", "p-x")
+        t.user("yk after", "p-2")
+        tp = t.write(os.path.join(work, "twin.jsonl"))
+        res = M.scan_transcript(tp, 0, "", time.monotonic() + 30)   # the pass has no prompt id for the two mid-turn messages: no kept human row came before them
+        assert [e["prompt_id"] for e in res["entries"]] == ["", "", "p-2"], [e["prompt_id"] for e in res["entries"]]
+        M.handle_event(event(p, "g", pid="p-1"))   # the hook stored the first one, with the turn's prompt id
+        M.handle_event(stopev(p, tp))
+        assert [(r["text"], r["prompt_id"]) for r in state_rows(p)] == [("g", "p-1"), ("g", ""), ("yk after", "p-2")], [(r["text"], r["prompt_id"]) for r in state_rows(p)]
+        q = mkproj("twin0")
+        M.handle_event(stopev(q, tp))
+        assert [r["text"] for r in state_rows(q)] == ["g", "g", "yk after"], "with no hook rows both messages are added"
+        M.handle_event(stopev(q, tp))
+        assert len(state_rows(q)) == 3
+        r = mkproj("twin2")
+        M.handle_event(event(r, "g", pid="p-1"))
+        M.handle_event(event(r, "g", session="s-other", pid="p-9"))   # another session's identical word does not count for this one
+        M.handle_event(stopev(r, tp))
+        assert sorted((x["session_id"], x["text"]) for x in state_rows(r)) == sorted([("s-u", "g"), ("s-other", "g"), ("s-u", "g"), ("s-u", "yk after")]), [(x["session_id"], x["text"]) for x in state_rows(r)]
 
     @case("a mid-turn message takes the prompt id of the last human prompt, not of a peer, meta or hook row between: the hook's row and the pass's are one row")
     def _():
