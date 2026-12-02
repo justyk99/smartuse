@@ -232,4 +232,14 @@ Tap: 1 yes · 2 send a reference · 3 no
   - Major: `track: off` switched capture on. track-drive used a 3.10+ argument, which would break the 3.9 CI job. Tool-output tags (`<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<cross-session-message>`) were not on the skip list.
   - Minor: a cut prompt was stored twice; a twin row came from a skipped row's prompt id; a linked state folder was followed; a huge id broke parsing; the POSIX lock had no wait limit.
   - Accepted as stated, for the P6 docs: a cloned repo or archive that ships an adapter can switch capture on, the class SECURITY.md already states for other adapter keys. A fix round follows.
+- P1 review fixes (merge 4ebf691): all 8 fixed, red first (10 FAIL before). track-test 63 PASS. The POSIX lock-timeout case can only go red on Linux and macOS, so CI checks it.
+- run.sh on merge 111028d: 3026 PASS, ALL PASS.
+- P1 live, Claude Code 2.1.334, haiku, the scratch repo's adapter set by the owner:
+  - First run: the idea and the question were stored once each, word for word, and g as ack. `--list` showed 2 unfiled and 2 ack, and git status in the repo was empty. Then two problems:
+    - The mid-turn g was stored twice: by the hook with the turn's prompt id, and by the Stop pass with none.
+    - Capture took 357 to 640 ms per prompt, over the §5a 0.5 s rule.
+  - Fixes (merge c7e706d): the Stop pass skips a row with no prompt id while the inbox already holds as many rows of that session with that text. Capture on UserPromptSubmit is async. track-test 65 PASS, heartbeat-test 400 PASS.
+    - Known limit: the count compares one pass's rows with the session's all-time rows. In a long session that repeats a word, a missed copy can be skipped.
+    - The first run's twin was not reproduced by replaying its transcript, so its exact timing is not known.
+  - Second run on c7e706d: the same three-message shape gave 3 rows and no twin. Capture took 6 to 33 ms (async). Stop: track 771 and 634 ms against ledger 635 and 604 ms on the same Stops (+136 and +30 ms, under the 0.15 s margin).
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
