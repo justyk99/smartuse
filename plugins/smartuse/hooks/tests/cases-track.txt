@@ -116,7 +116,9 @@ file|||Some prose first.\n\nFiled: M-0002 idea — after a paragraph\nand prose 
 file|||filed: M-0002 idea — lower case word|||same
 file|||Filed: M-0002 IDEA — kind in capitals|||item:I-0002:open:kind in capitals
 file|||Filed: m-0002 idea — lower case id|||refused:needs an M- id
-file|||  Filed: M-0002 idea — two spaces first|||item:I-0002:open:two spaces first
+file|||  Filed: M-0002 idea — two spaces first|||same
+file|||    Filed: M-0002 idea — four spaces first|||same
+file|||	Filed: M-0002 idea — a tab first|||same
 file|||I have Filed: M-0002 idea — in the middle of a line|||same
 file|||> Filed: M-0002 idea — inside a quote|||same
 file|||```\nFiled: M-0002 idea — inside a code block\n```|||same

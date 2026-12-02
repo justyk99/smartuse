@@ -1129,7 +1129,7 @@ def mode_unit(hook, cases, tmp):
         text = open(hook, encoding="utf-8").read()
         tree = ast.parse(text, feature_version=(3, 9))
         mods = sorted({a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)})
-        allowed = {"collections", "datetime", "fcntl", "hashlib", "json", "msvcrt", "os", "pathlib", "posixpath", "re", "stat", "sys", "time", "winreg"}
+        allowed = {"collections", "datetime", "fcntl", "hashlib", "json", "msvcrt", "os", "pathlib", "posixpath", "re", "stat", "sys", "time", "unicodedata", "winreg"}
         assert set(mods) <= allowed, "imports %s" % mods
         calls = sorted({n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "os" and (n.attr in ("system", "popen", "fork", "startfile") or n.attr.startswith(("exec", "spawn")))})
         assert not calls, calls
@@ -1484,22 +1484,6 @@ def mode_unit(hook, cases, tmp):
         r = M.capture(M.state_dir(q), M.track_folder(q, "docs/track")[1], [{"session_id": "s", "prompt_id": "p", "text": "yk"}])
         assert r[0]["id"] == "M-0501", r[0]["id"]
 
-    @case("ids cited in the reply (check B): an I-, D-, T- or M- id that is in neither the record nor the inbox blocks once; known ids, ids in code, short numbers and ids made by this reply do not")
-    def _():
-        rows = [mkrow(1, "filed", "yk old")]
-        p = fixture("cites", rows=rows)
-        assert stopf(p, "See I-0099 for the details.") is not None
-        assert stopf(p, "See I-0099 for the details.") is None, "check B blocks once"
-        for text in ("See I-0001, D-0001, T-0007 and M-0001.", "Use `I-0099` here.", "```\nT-0098\n```", "The I-95 road, an M-16, T-800 and D-12.", "Filed: M-0001 idea \u2014 made now\nSee I-0001.2", "Filed: M-0001 idea \u2014 x\nand I-0001.2 later"):
-            q = fixture("cites2", rows=rows)
-            ret = stopf(q, text)
-            assert ret is None or "not in the record" not in reason_of(ret) or text.startswith("Filed: M-0001 idea \u2014 made now"), (text, ret)
-        q = fixture("cites3", rows=rows)
-        assert stopf(q, "Filed: M-0001 idea \u2014 made now\nSee I-0001.2 and M-0500 and D-0001.9.") is not None
-        r3 = reason_of(stopf(fixture("cites4", rows=rows), "A: I-0123 B: M-0500 C: D-0001.9 D: T-0042"))
-        for i in ("I-0123", "M-0500", "D-0001.9", "T-0042"):
-            assert i in r3, r3
-
     @case("evidence: done on a commit the clone's log lists is plain; one it cannot confirm is kept and marked unverified; a path:line is read (a link, a .. part or a directory is not one)")
     def _():
         p = fixture("evid")
@@ -1613,6 +1597,207 @@ def mode_unit(hook, cases, tmp):
         assert raw.endswith(b"\n") and raw.count(b"\n") == 1 and all(b < 128 for b in raw), raw[:100]
         d = json.loads(raw.decode("ascii"))
         assert d["decision"] == "block" and "M-0001" in d["reason"], d
+
+    # ================================================================ the fix round of P2 (p2fix-080)
+    def new_scope(p):
+        try:
+            os.unlink(str(M.state_dir(p) / "track-block.json"))
+        except OSError:
+            pass
+
+    @case("fix 1: the track folder did not exist when the second Stop looked, and the first Stop made it before the second took the lock: the second re-reads under the lock, both lines are in IDEAS.md")
+    def _():
+        p = fixture("stale", seed=False)
+        on, folder, base, rel = M.switched_full(p)
+        assert on and folder is None, (on, folder)
+        stopf(p, "Filed: M-0002 idea — from session A")
+        data = {"hook_event_name": "Stop", "session_id": "s-u", "cwd": str(p), "transcript_path": "", "last_assistant_message": "Filed: M-0003 idea — from session B"}
+        M.stop_gate(p, folder, base, rel, M.state_dir(p), "s-u", data, "", time.monotonic())   # B takes the lock with the folder it saw before A made it
+        got = [ln for ln in rec(p)["IDEAS.md"].split("\n") if ln.startswith("- ")]
+        assert len(got) == 2 and "from session A" in got[0] and "from session B" in got[1], got
+
+    @case("fix 1: two threads file two lines at once into a folder that does not exist yet (a Barrier, and a slow read after the lock): no line is lost, 3 rounds; a removed lock turns this red")
+    def _():
+        real_init = M.Record.__init__
+        def slow_init(self, folder):
+            real_init(self, folder)
+            time.sleep(0.05)   # a slow disk between "read the file" and "write it": without the lock both writers read the same old file
+        M.Record.__init__ = slow_init
+        try:
+            for rnd in range(3):
+                p = fixture("race%d" % rnd, seed=False)
+                bar, errs = threading.Barrier(2), []
+                def w(n, tag):
+                    try:
+                        data = {"hook_event_name": "Stop", "session_id": "s-u", "cwd": str(p), "transcript_path": "", "last_assistant_message": "Filed: M-000%d idea — line %s" % (n, tag)}
+                        on, folder, base, rel = M.switched_full(p)
+                        bar.wait(timeout=30)
+                        M.stop_gate(p, folder, base, rel, M.state_dir(p), "s-u", data, "", time.monotonic())
+                    except BaseException as e:
+                        errs.append(repr(e))
+                        bar.abort()
+                ts_ = [threading.Thread(target=w, args=(n, t)) for n, t in ((2, "a"), (3, "b"))]
+                for t in ts_:
+                    t.start()
+                for t in ts_:
+                    t.join(60)
+                assert not errs, errs
+                got = sorted(ln.split(" | ")[3] for ln in rec(p)["IDEAS.md"].split("\n") if ln.startswith("- "))
+                assert got == ["line a", "line b"], "round %d: %r" % (rnd, got)
+        finally:
+            M.Record.__init__ = real_init
+
+    @case("fix 2: the terms check sees what is written: a no-break space, a double space, a tab, U+2060, U+00AD, U+FEFF, full-width letters and a case change all hit the term")
+    def _():
+        p = fixture("terms3", rows=[mkrow(1, "filed", "yk old")] + [mkrow(n, "unfiled", "yk m%d" % n) for n in range(2, 12)])
+        with open(str(p / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("acme corp\nzebrafish\n")
+        shapes = ["Acme Corp", "Acme  Corp", "Acme\tCorp", "Zebra⁠fish", "Zebra­fish", "Zebra﻿fish", "Ｚｅｂｒａｆｉｓｈ", "ACME CORP", "Acme Corp", "Z‍ebrafish"]
+        bad = []
+        for i, t in enumerate(shapes, 2):
+            new_scope(p)
+            before = rec(p)
+            reason = reason_of(stopf(p, "Filed: M-%04d idea — talk to %s now" % (i, t)))
+            if "private term" not in reason or rec(p) != before:
+                bad.append(ascii(t))
+        assert not bad, "slipped through: %s" % bad
+
+    @case("fix 3: a planted huge id in a record file does not stop filing: T-9999999, a 9-digit id and a number far above the inbox are ignored for the floor, the ids go on from the inbox, an 8-digit id in the inbox still files")
+    def _():
+        p = fixture("bigid3", rows=[mkrow(1, "filed", "yk old")], seed=False)
+        folder = p / "docs" / "track"
+        folder.mkdir(parents=True)
+        (folder / "TASKS.md").write_text("- T-9999999 | todo | 2026-12-02 | yk planted\n- T-999999999 | todo | 2026-12-02 | yk planted\n- T-0500000 | todo | 2026-12-02 | yk planted\n", encoding="utf-8")
+        M.handle_event(event(p, "yk idea", session="s-u", pid="p-new"))
+        ids = [r["id"] for r in read_rows(M.state_dir(p))]
+        assert ids == ["M-0001", "M-0002"], ids
+        stopf(p, "Filed: M-0002 idea — yk idea")
+        assert item_line(rec(p), "I-0002") is not None and rows_of(p)["M-0002"]["state"] == "filed"
+        q = fixture("bigid4", rows=[mkrow(1, "filed", "yk old"), mkrow(10000000, "unfiled", "yk big")], seed=False)
+        stopf(q, "Filed: M-10000000 idea — the id token is not a long number")
+        assert item_line(rec(q), "I-10000000") is not None, rec(q)
+
+    @case("fix 4: a block is given only when its counter was written: with track-block.json unwritable, 5 Stops give 0 blocks")
+    def _():
+        p = fixture("counter", rows=[mkrow(1, "unfiled", "yk")])
+        os.mkdir(str(M.state_dir(p) / "track-block.json"))
+        n = sum(1 for _i in range(5) if stopf(p, "yk reply"))
+        assert n == 0, "%d blocks without a counter" % n
+
+    @case("fix 5: with less than a second left when the lock is taken nothing is written; the unverified-commit scan stops at its deadline; a failing write leaves no temp file behind")
+    def _():
+        p = fixture("late")
+        before = rec(p)
+        data = {"hook_event_name": "Stop", "session_id": "s-u", "cwd": str(p), "transcript_path": "", "last_assistant_message": "Filed: M-0002 idea — too late"}
+        on, folder, base, rel = M.switched_full(p)
+        assert M.stop_gate(p, folder, base, rel, M.state_dir(p), "s-u", data, "", time.monotonic() - 2.2) is None and rec(p) == before and rows_of(p)["M-0002"]["state"] == "unfiled"
+        assert M.commit_known(p, "3a459ee", time.monotonic() - 1) is False, "a spent deadline must stop the scan"
+        assert M.commit_known(p, "3a459ee", time.monotonic() + 30) is True
+        q = fixture("tmpclean")
+        real_write = os.write
+        def boom(fd, data):
+            raise ValueError("disk gone")
+        os.write = boom
+        try:
+            stopf(q, "Filed: M-0002 idea — the write fails")
+        finally:
+            os.write = real_write
+        left = [n for n in os.listdir(str(q / "docs" / "track")) if n.endswith(".tmp")]
+        assert not left, left
+
+    @case("fix 6: a line must start in column 0: an indented Filed line (a 4-space example, a list item) is not a filing line, nor one inside a fence")
+    def _():
+        p = fixture("indent")
+        before = rec(p)
+        stopf(p, "The grammar, as an example:\n\n    Filed: M-0002 idea — example text only\n\n  Update: I-0007 parked — another example\n\nThat is all.\n```\nFiled: M-0003 idea — fenced\n```")
+        assert rec(p) == before and rows_of(p)["M-0002"]["state"] == "unfiled", "an indented or fenced line was filed"
+
+    @case("fix 7: check B counts an id only when it is of our shape and in the range of the inbox: M-1911, T-1000, docs/M-2024.md and I-2026 pass; a missing id inside the range blocks, with the real reason text")
+    def _():
+        rows = [mkrow(1, "filed", "yk old"), mkrow(200, "filed", "yk newer")]
+        p = fixture("citesB", rows=rows)
+        r = reason_of(stopf(p, "See I-0099 for the details."))
+        assert "Not in the record or the inbox: I-0099." in r, r
+        assert stopf(p, "See I-0099 for the details.") is None, "check B blocks once"
+        for text in ("The M-1911 pistol and T-1000.", "See docs/M-2024.md and src\\I-0150.txt", "Build 2026-1234 and I-2026 report", "See I-0001, D-0001, T-0007 and M-0001.", "Use `I-0099` here.", "```\nT-0098\n```", "The I-95 road, an M-16, T-800 and D-12."):
+            q = fixture("citesB2", rows=rows)
+            ret = stopf(q, text)
+            assert ret is None, (text, ret and reason_of(ret))
+        q = fixture("citesB3", rows=rows)
+        r2 = reason_of(stopf(q, "A: I-0123 B: M-0150 C: D-0001.9 D: T-0042 E: M-0500"))
+        for i in ("I-0123", "M-0150", "D-0001.9", "T-0042"):
+            assert i in r2, r2
+        assert "M-0500" not in r2, "an id above the inbox's range was counted: " + r2
+        q = fixture("citesB4", rows=[mkrow(1, "filed", "yk"), mkrow(2, "unfiled", "yk"), mkrow(200, "filed", "yk")])
+        assert stopf(q, "Filed: M-0002 idea — made now\nSee I-0002 and I-0002.2 is not made.") is not None, "I-0002.2 does not exist and is in range"
+        q = fixture("citesB5", rows=[mkrow(1, "filed", "yk"), mkrow(2, "unfiled", "yk"), mkrow(200, "filed", "yk")])
+        assert stopf(q, "Filed: M-0002 idea — made now\nSee I-0002.") is None, "an id made by this very reply is known"
+
+    @case("fix 8: a private terms list that cannot be read (a link, over 256 KB) makes the hook refuse filing with a generic reason; a missing list means no extra terms")
+    def _():
+        p = fixture("termsbig")
+        with open(str(p / ".smartuse-terms.local"), "wb") as fh:
+            fh.write(b"zebrafish\n" + b"x" * 300000)
+        before = rec(p)
+        reason = reason_of(stopf(p, "Filed: M-0002 idea — a plain line"))
+        assert "the private terms list could not be read" in reason and rec(p) == before and rows_of(p)["M-0002"]["state"] == "unfiled", reason
+        q = fixture("termslink")
+        victim = pathlib.Path(work) / "terms-victim.txt"
+        victim.write_text("zebrafish\n", encoding="utf-8")
+        try:
+            os.symlink(str(victim), str(q / ".smartuse-terms.local"))
+        except (OSError, NotImplementedError, AttributeError):
+            raise Skip("a file symlink cannot be made here (the over-size half passed)")
+        assert "the private terms list could not be read" in reason_of(stopf(q, "Filed: M-0002 idea — a plain line"))
+        s = fixture("termsnone")
+        stopf(s, "Filed: M-0002 idea — a plain line")
+        assert item_line(rec(s), "I-0002") is not None
+
+    @case("nits: raw HTML is written escaped and javascript: is neutralised; track: refuses .git, .claude and anything under them")
+    def _():
+        p = fixture("html")
+        stopf(p, "Filed: M-0002 idea — see <img src=x onerror=alert(1)> and [x](JavaScript:alert(1)) done")
+        ln = item_line(rec(p), "I-0002")
+        assert ln and "<" not in ln and ">" not in ln and "&lt;img" in ln and "&gt;" in ln and "javascript:" not in ln.lower() and "javascript%3A" in ln, ln
+        for v in (".git/track", ".claude", ".claude/track", "docs/.git/x", ".GIT", "a/.Claude/b"):
+            assert M.track_folder(mkproj("dotdir"), v) == ("denied", None), v
+        assert M.track_folder(mkproj("dotdir"), "docs/.github")[0] == "ok"
+
+    @case("nits: a worktree session's path:line evidence is looked for in the worktree first, then in the main checkout; more than 200 proposals: the rest stay in the file")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "wtev")
+        sdir = M.state_dir(main)
+        put_inbox(sdir, [mkrow(1, "filed", "yk old", sid="s-wt")])
+        (main / "docs" / "track").mkdir(parents=True)
+        (main / "docs" / "track" / "TASKS.md").write_text(SEED["TASKS.md"], encoding="utf-8")
+        (wt / "docs").mkdir()
+        (wt / "docs" / "wtonly.md").write_text("yk\n" * 5, encoding="utf-8")
+        (main / "docs" / "mainonly.md").write_text("yk\n" * 5, encoding="utf-8")
+        stopf(wt, "Update: T-0007 done — docs/wtonly.md:3\nUpdate: T-0001 done — docs/mainonly.md:3", session="s-wt")
+        props = [json.loads(x)["line"] for x in open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().split("\n") if x.strip()]
+        assert len(props) == 2, props
+        with open(str(sdir / "proposed.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+            for k in range(250):
+                fh.write(json.dumps({"at": "2026-12-02T10:00:00Z", "session_id": "s-wt", "line": "Update: T-0001 doing — note %d" % k}) + "\n")
+        stopf(main, "yk", session="s-main")
+        left = [x for x in open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().split("\n") if x.strip()]
+        assert len(left) == 50 and "note 200" in left[0], len(left)
+
+    @case("nits: the prompt hook does not add a row the Stop pass added first (same session, prompt id and text); two identical mid-turn messages are still two rows")
+    def _():
+        p = mkproj("twin3")
+        t = T()
+        t.user("yk first", "p-1")
+        t.midturn("g", "p-1")
+        t.midturn("g", "p-1")
+        M.handle_event(stopev(p, t.write(os.path.join(work, "twin3.jsonl"))))   # the pass adds all three, before the async hook runs
+        assert [r["text"] for r in state_rows(p)] == ["yk first", "g", "g"]
+        M.handle_event(event(p, "yk first", pid="p-1"))
+        M.handle_event(event(p, "g", pid="p-1"))
+        assert [r["text"] for r in state_rows(p)] == ["yk first", "g", "g"], "the hook doubled a row the pass had added"
+        M.handle_event(event(p, "g", pid="p-1"))
+        M.handle_event(event(p, "g", pid="p-1"))
+        assert [r["text"] for r in state_rows(p)] == ["yk first", "g", "g", "g"], [r["text"] for r in state_rows(p)]
 
     # ---- run
     fails = 0

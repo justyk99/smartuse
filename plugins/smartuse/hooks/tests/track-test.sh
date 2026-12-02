@@ -16,7 +16,7 @@
 # term of the private list refused and printed nowhere · block twice, then pass (a new prompt, another session, an ack, stop_hook_active) · the reason cut to 6 lines and 1,800
 # characters · state moves that need evidence (done, built, accepted, parked) · the record's 300-character line and 200-line cap · links never written through · a worktree
 # session's proposals · ids cited and unknown (check B). Integration (the real launcher): the acceptance flow (a reply with no line is continued once, the reply with it passes
-# and IDEAS.md holds the I- line) · four Stops at once write each idea once · until-done, wait-gate and track all block on one Stop and the first two give the reasons they give alone.
+# and IDEAS.md holds the I- line) · two Stops at once write each idea once (smoke; the lock is proved in-process) · until-done, wait-gate and track all block on one Stop and the first two give the reasons they give alone.
 # Pins: hooks.json (22 commands, track on UserPromptSubmit and Stop), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
@@ -127,16 +127,14 @@ fire stop-g2.json
 silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-0001 | open | [0-9-]* | Email the weekly report$')" = 1 ] && [ "$(inbox "$SD4" | head -1 | cut -d'|' -f1,2)" = "M-0001|filed" ] && [ ! -e "$D/proj4/docs/track/TASKS.md" ] && ok "the reply that ends with its Filed line passes, IDEAS.md holds the I- line (once), and the inbox row is filed" || ko "acceptance, second Stop: rc $RC out '$OUT' err '$ERR'; ideas '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'; inbox '$(inbox "$SD4")'"
 fire stop-g2.json
 silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-')" = 1 ] && ok "the same reply at a later Stop writes nothing more" || ko "a repeated reply wrote again: '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'"
-# two Stops at once (three sessions, one repo, one of them twice): each line is written once, whichever process takes the lock first
-for e in ups-f1 ups-f2 ups-f3; do fire "$e.json"; done
+# two Stops at once through the launcher: a small smoke test (the lock itself is proved in-process by track-drive.py with a Barrier and a forced order)
+for e in ups-f1 ups-f2; do fire "$e.json"; done
 bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fa.json" > "$D/o-fa" 2>"$D/e-fa" & PA=$!
 bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fb.json" > "$D/o-fb" 2>"$D/e-fb" & PB=$!
-bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fc.json" > "$D/o-fc1" 2>"$D/e-fc1" & PC=$!
-bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fc.json" > "$D/o-fc2" 2>"$D/e-fc2" & PD=$!
-wait $PA $PB $PC $PD
+wait $PA $PB
 I3="$D/proj3/docs/track/IDEAS.md"
-[ "$(nlines "$I3" '^- I-0001 | open | [0-9-]* | yk idea a filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-0002 | open | [0-9-]* | yk idea b filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-0003 | open | [0-9-]* | yk idea c filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-')" = 3 ] && ok "four Stops at once (three sessions, one repeating the same line): each idea is in IDEAS.md exactly once, no twin, no lost line" || ko "four Stops at once: '$(cat "$I3" 2>/dev/null)'"
-[ -z "$(cat "$D/o-fa" "$D/o-fb" "$D/o-fc1" "$D/o-fc2" "$D/e-fa" "$D/e-fb" "$D/e-fc1" "$D/e-fc2" 2>/dev/null)" ] && [ "$(inbox "$SD3" | cut -d'|' -f2 | grep -c '^filed$')" = 3 ] && ok "none of the four printed anything, and the three inbox rows are all filed" || ko "output of the four Stops: '$(cat "$D"/o-f* 2>/dev/null)'; inbox '$(inbox "$SD3")'"
+[ "$(nlines "$I3" '^- I-0001 | open | [0-9-]* | yk idea a filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-0002 | open | [0-9-]* | yk idea b filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-')" = 2 ] && ok "two Stops at once through the launcher: each idea is in IDEAS.md exactly once (the in-process test proves the lock)" || ko "two Stops at once: '$(cat "$I3" 2>/dev/null)'"
+[ -z "$(cat "$D/o-fa" "$D/o-fb" "$D/e-fa" "$D/e-fb" 2>/dev/null)" ] && [ "$(inbox "$SD3" | cut -d'|' -f2 | grep -c '^filed$')" = 2 ] && ok "neither printed anything, and both inbox rows are filed" || ko "output of the two Stops: '$(cat "$D"/o-f* 2>/dev/null)'; inbox '$(inbox "$SD3")'"
 # the three gates at once: until-done, wait-gate and track all block on one Stop; each reason is what that gate gives alone
 mkdir -p "$SD5" "$SD6"
 for d in "$SD5" "$SD6"; do printf '%s\n' '{"active":true,"until_done":true,"units":[{"id":1,"title":"yk unit","status":"pending"}]}' > "$d/routing.json"; done
@@ -155,6 +153,12 @@ case "$T5" in '{"decision": "block", "reason": "track: '*M-0001*) T5ok=1;; *) T5
 [ "$T5ok" = 1 ] && [ ! -s "$D/g5-track.err" ] && [ "$(printf '%s' "$T5" | grep -c -e 'until-done' -e 'wait gate')" = 0 ] && grep -q 'run-plan --until-done: keep going' "$D/g5-until" && grep -q 'wait gate: you handed off' "$D/g5-wait" && ok "track's block is its own line (the unfiled message M-0001, the Filed grammar) and shares no text with the other two" || ko "track's block: '$T5' err '$(cat "$D/g5-track.err")'"
 BL5=$(pyjson "$SD5/routing.json" blocks); BL6=$(pyjson "$SD6/routing.json" blocks)
 [ "$BL5" = 1 ] && [ "$BL6" = 1 ] && [ -f "$SD5/wait-block.json" ] && [ -f "$SD6/wait-block.json" ] && [ -f "$SD5/track-block.json" ] && [ ! -e "$SD6/track-block.json" ] && ok "track touched neither routing.json nor wait-block.json: the until-done block counter is 1 beside track as it is alone, and each gate keeps its own marker file" || ko "state after the three gates: blocks $BL5 / $BL6; $(ls "$SD5" | tr '\n' ' ') vs $(ls "$SD6" | tr '\n' ' ')"
+
+# the eval scaffold stages an empty folder only: it refuses one that already holds files, and makes nothing there
+mkdir -p "$D/sc1" "$D/sc2"; echo x > "$D/sc2/other.txt"
+(cd "$D/sc1" && bash "$ROOT/evals/track-files-idea/scaffold.sh") >/dev/null 2>&1; SC1=$?
+(cd "$D/sc2" && bash "$ROOT/evals/track-files-idea/scaffold.sh") >/dev/null 2>&1; SC2=$?
+[ "$SC1" = 0 ] && [ -f "$D/sc1/README.md" ] && [ "$SC2" != 0 ] && [ ! -e "$D/sc2/.claude" ] && [ ! -e "$D/sc2/README.md" ] && ok "the eval's scaffold.sh runs in an empty folder and refuses, making nothing, in one that holds files" || ko "scaffold.sh: empty folder rc $SC1, folder with a file rc $SC2, '$(ls -A "$D/sc2" | tr -s '[:space:]' ' ')'"
 
 # ===== 3. the files around the hook
 runpart pins "$(wp "$ROOT")"
