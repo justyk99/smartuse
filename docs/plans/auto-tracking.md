@@ -268,4 +268,5 @@ Tap: 1 yes · 2 send a reference · 3 no
     - second, after the block: track 893, ledger 458, until-done 888, heartbeat 702
   - Against ledger alone, the second Stop is +435 ms, over the 0.15 s rule. Stop hooks run side by side, though, so the turn waits for the slowest one. Track against the slowest other hook was −19 and +5 ms.
   - Decision: the E3 rule is read as "track against the slowest other smartuse Stop hook", so the pass stays at Stop. P4's `--check` reports track's own Stop time, so a real slowdown shows.
+- P2 CI: `claude/fix-0.8.0` at 9209e00, run 46875343196, 5 of 5 on the first try. P2 is done.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
