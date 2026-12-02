@@ -151,7 +151,8 @@
           {
             "type": "command",
             "command": "bash -p \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/track.py\"",
-            "timeout": 5
+            "timeout": 5,
+            "async": true
           }
         ]
       }
