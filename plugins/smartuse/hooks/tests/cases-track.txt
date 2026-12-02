@@ -90,3 +90,133 @@ plain|||\s\n\t|||skip
 plain|||yk wrote <task-notification> later in the text|||unfiled
 plain|||yk wrote <agent-message later|||unfiled
 asked|||<task-notification>yk|||skip
+
+# ============================================================================================================================================
+# P2 (filing): the Filed: / Update: grammar, one case per line.   file|||<the reply, \n = newline, \s = space, \t = tab>|||<expect>
+# Every case starts from the same fixture (track-drive.py `fixture`): the inbox of one session s-u holds
+#   M-0001 filed (an old message) · M-0002 "yk idea: export the report as a PDF" · M-0003 "yk question: ship the export now?" · M-0004 "yk answer: no, after the tests"
+#   M-0005 ack "g" · M-0006 "yk spare message" · M-0008 "yk answer two"        (M-0002, 3, 4, 6 and 8 unfiled)
+# and the record holds I-0001 open, I-0007 open · D-0001 asked, D-0007 picked · T-0001 todo, T-0007 doing; docs/plans/pdf.md has 50 lines; the commit
+# 3a459ee (full id 3a459ee0123456789abcdef0123456789abcdef0) is in the clone's .git/logs/HEAD; the clone has no commit 1234abc.
+# expect, joined by ;; :
+#   item:<id>:<state>:<text>   the record line of <id> has that state and holds <text> (empty text = any)
+#   row:<M-id>:<state>:<text>  the inbox row has that state and its items / reason hold <text>
+#   absent:<id>                no such item in the record
+#   refused:<phrase>           the block reason holds <phrase> and nothing was written (the record files are as the fixture made them, no row moved)
+#   same                       nothing was written and nothing was refused (a repeated line)
+# --- Filed: an idea, every way to write the dash and the line start
+file|||Filed: M-0002 idea — Let customers export the report as a PDF|||item:I-0002:open:Let customers export the report as a PDF;;row:M-0002:filed:I-0002
+file|||Filed: M-0002 idea - Let customers export the report as a PDF|||item:I-0002:open:Let customers export
+file|||Filed: M-0002 idea -- Let customers export the report as a PDF|||item:I-0002:open:Let customers export
+file|||Filed: M-0002 idea – Let customers export the report as a PDF|||item:I-0002:open:Let customers export
+file|||Filed: M-0002 idea —no space after the dash|||item:I-0002:open:no space after the dash
+file|||**Filed:** M-0002 idea — bold marks around the word|||item:I-0002:open:bold marks around the word
+file|||__Filed__: M-0002 idea — underscore marks|||item:I-0002:open:underscore marks
+file|||Some prose first.\n\nFiled: M-0002 idea — after a paragraph\nand prose after it|||item:I-0002:open:after a paragraph
+file|||filed: M-0002 idea — lower case word|||same
+file|||Filed: M-0002 IDEA — kind in capitals|||item:I-0002:open:kind in capitals
+file|||Filed: m-0002 idea — lower case id|||refused:needs an M- id
+file|||  Filed: M-0002 idea — two spaces first|||item:I-0002:open:two spaces first
+file|||I have Filed: M-0002 idea — in the middle of a line|||same
+file|||> Filed: M-0002 idea — inside a quote|||same
+file|||```\nFiled: M-0002 idea — inside a code block\n```|||same
+file|||~~~\nFiled: M-0002 idea — inside a tilde block\n~~~|||same
+file|||```\ncode\n```\nFiled: M-0002 idea — after a code block|||item:I-0002:open:after a code block
+file|||Filed: M-0002 idea — pipes | in | the line|||item:I-0002:open:pipes / in / the line
+# --- Filed: a decision
+file|||Filed: M-0003 decision asked — Ship the export in this release? pick: no, after the tests|||item:D-0003:asked:Ship the export in this release?;;item:D-0003:asked:pick no, after the tests;;row:M-0003:filed:D-0003
+file|||Filed: M-0003 decision asked — Ship the export in this release?|||item:D-0003:asked:Ship the export
+file|||Filed: M-0003 decision picked — Use the print library pick: library A|||item:D-0003:picked:pick library A
+file|||Filed: M-0003 decision — no state word|||refused:decision needs asked or picked
+file|||Filed: M-0003 decision accepted — the owner's word|||refused:decision needs asked or picked
+# --- Filed: a task
+file|||Filed: M-0002 task — Build the PDF export | done when: 1 a 3-page report exports 2 fonts embed | plan docs/plans/pdf.md:41|||item:T-0002:todo:Build the PDF export;;item:T-0002:todo:done when 1 a 3-page report exports 2 fonts embed;;item:T-0002:todo:plan docs/plans/pdf.md:41
+file|||Filed: M-0002 task — Build the PDF export|||item:T-0002:todo:Build the PDF export
+file|||Filed: M-0002 task — Build it | plan docs/plans/pdf.md:41|||item:T-0002:todo:plan docs/plans/pdf.md:41
+file|||Filed: M-0002 task — Build it | done when 1 it works|||item:T-0002:todo:done when 1 it works
+file|||Filed: M-0002 task — Build it | plan ../outside.md:3|||refused:plan must be a relative path:line
+file|||Filed: M-0002 task — Build it | plan /etc/hosts:3|||refused:plan must be a relative path:line
+file|||Filed: M-0002 task — Build it | plan docs/plans/pdf.md|||refused:plan must be a relative path:line
+file|||Filed: M-0002 task — Build it | colour blue|||refused:unknown part
+# --- Filed: none, with a reason from the closed list
+file|||Filed: M-0005 none — ack|||row:M-0005:none:ack
+file|||Filed: M-0006 none — question|||row:M-0006:none:question
+file|||Filed: M-0006 none — chat|||row:M-0006:none:chat
+file|||Filed: M-0006 none — duplicate of I-0007|||row:M-0006:none:duplicate of I-0007
+file|||Filed: M-0006 none — chat.|||row:M-0006:none:chat
+file|||Filed: M-0006 none — duplicate of I-0999|||refused:duplicate of an id that is not in the record
+file|||Filed: M-0006 none — boring|||refused:none needs a reason: ack, question, chat or duplicate of <id>
+file|||Filed: M-0006 none|||refused:needs a dash and one plain line
+file|||Filed: M-0006 none — chat and more words|||refused:none needs a reason: ack, question, chat or duplicate of <id>
+# --- Filed: ids and kinds
+file|||Filed: M-0002 idea — one\nFiled: M-0002 task — two|||item:I-0002:open:one;;item:T-0002:todo:two;;row:M-0002:filed:I-0002,T-0002
+file|||Filed: M-0002 idea — one\nFiled: M-0002 idea — a second idea from the same message|||item:I-0002:open:one;;item:I-0002.2:open:a second idea from the same message;;row:M-0002:filed:I-0002,I-0002.2
+file|||Filed: M-0002 idea — one\nFiled: M-0002 idea — one|||item:I-0002:open:one;;absent:I-0002.2
+file|||Filed: M-0099 idea — no such message|||refused:M-0099 is not in the inbox
+file|||Filed: idea — no id|||refused:needs an M- id
+file|||Filed: M-0002 note — not a kind|||refused:kind must be idea, decision, task or none
+file|||Filed: M-0002 idea|||refused:needs a dash and one plain line
+file|||Filed: M-0002 idea —|||refused:needs a dash and one plain line
+file|||Filed: M-0002 idea — x\nFiled: M-0003 idea — y\nFiled: M-0004 idea — z|||item:I-0002:open:x;;item:I-0003:open:y;;item:I-0004:open:z
+file|||Filed: M-0005 idea — an acked message may still hold an idea|||item:I-0005:open:an acked message
+file|||Filed: M-0001 idea — an old filed message gets a second item|||item:I-0001.2:open:an old filed message
+file|||Filed: M-0001 none — chat|||same
+# --- Filed: lines that must not be written
+file|||Filed: M-0002 idea — mail bob@example.org about it|||refused:token, an e-mail address or a long number
+file|||Filed: M-0002 idea — use the key sk-abcdefgh12345678 here|||refused:token, an e-mail address or a long number
+file|||Filed: M-0002 idea — call 123456789012 today|||refused:token, an e-mail address or a long number
+file|||Filed: M-0002 idea — the token ghp_abcdefghijklmnop|||refused:token, an e-mail address or a long number
+# --- Update: ideas
+file|||Update: I-0007 parked — needs the print library first|||item:I-0007:parked:needs the print library first
+file|||Update: I-0007 dropped — the owner changed his mind|||item:I-0007:dropped:the owner changed his mind
+file|||Update: I-0007 planned — T-0007|||item:I-0007:planned:links T-0007
+file|||Update: I-0007 planned — T-0099|||refused:T-0099 is not in the record
+file|||Update: I-0007 planned|||item:I-0007:planned:
+file|||Update: I-0007 built — 3a459ee|||item:I-0007:built:evidence 3a459ee
+file|||Update: I-0007 built — docs/plans/pdf.md:41|||item:I-0007:built:evidence docs/plans/pdf.md:41
+file|||Update: I-0007 built|||refused:needs a commit id or an existing path:line
+file|||Update: I-0007 open — back on the list|||item:I-0007:open:back on the list
+file|||Update: I-0007 parked|||refused:parked needs a reason
+file|||Update: I-0007 dropped —|||refused:dropped needs a reason
+file|||Update: I-0007 accepted — M-0004|||refused:accepted is not a state of an idea
+file|||Update: I-0099 parked — x|||refused:I-0099 is not in the record
+file|||Update: I-0007 sleeping — x|||refused:sleeping is not a state of an idea
+file|||Update: x-0007 parked — x|||refused:needs an I-, D- or T- id
+file|||Update: parked — x|||refused:needs an I-, D- or T- id
+# --- Update: decisions (an answer must be a human message that came after the decision, not an auto-ack)
+file|||Update: D-0001 accepted — M-0004|||item:D-0001:accepted:answer M-0004;;row:M-0004:unfiled:
+file|||Update: D-0001 rejected — M-0004|||item:D-0001:rejected:answer M-0004
+file|||Update: D-0001 accepted — M-0004 yes, after the tests|||item:D-0001:accepted:answer M-0004
+file|||Update: D-0001 accepted|||refused:accepted needs the M- id of the owner's answer
+file|||Update: D-0001 accepted — the owner agreed|||refused:accepted needs the M- id of the owner's answer
+file|||Update: D-0001 accepted — M-0099|||refused:M-0099 is not in the inbox
+file|||Update: D-0001 accepted — M-0005|||refused:M-0005 is not an answer
+file|||Update: D-0001 accepted — M-0001|||refused:M-0001 must come after
+file|||Update: D-0007 accepted — M-0008|||item:D-0007:accepted:answer M-0008
+file|||Update: D-0001 picked — build it now pick: now|||item:D-0001:picked:pick now
+file|||Update: D-0001 superseded — D-0007|||item:D-0001:superseded:superseded by D-0007
+file|||Update: D-0001 superseded — D-0099|||refused:D-0099 is not in the record
+file|||Update: D-0001 superseded|||refused:superseded needs the D- id
+file|||Update: D-0001 parked — x|||refused:parked is not a state of a decision
+# --- Update: tasks (done needs evidence: a commit id, or a path:line that exists)
+file|||Update: T-0007 done — 3a459ee | full gate ALL PASS, 113 checks|||item:T-0007:done:evidence 3a459ee: full gate ALL PASS, 113 checks
+file|||Update: T-0007 done — 3a459ee0123456789abcdef0123456789abcdef0|||item:T-0007:done:evidence 3a459ee0123456789abcdef0123456789abcdef0
+file|||Update: T-0007 done — docs/plans/pdf.md:41|||item:T-0007:done:evidence docs/plans/pdf.md:41
+file|||Update: T-0007 done — docs/plans/pdf.md:50|||item:T-0007:done:evidence docs/plans/pdf.md:50
+file|||Update: T-0007 done — 1234abc | a commit this clone cannot confirm|||item:T-0007:done:evidence 1234abc unverified
+file|||Update: T-0007 done|||refused:needs a commit id or an existing path:line
+file|||Update: T-0007 done — it works, trust me|||refused:needs a commit id or an existing path:line
+file|||Update: T-0007 done — docs/plans/pdf.md:51|||refused:has no line 51
+file|||Update: T-0007 done — docs/plans/none.md:3|||refused:docs/plans/none.md does not exist
+file|||Update: T-0007 done — ../x.md:1|||refused:needs a commit id or an existing path:line
+file|||Update: T-0007 done — /etc/hosts:1|||refused:needs a commit id or an existing path:line
+file|||Update: T-0007 done — docs:1|||refused:docs does not exist
+file|||Update: T-0001 doing — started|||item:T-0001:doing:
+file|||Update: T-0001 dropped — no longer needed|||item:T-0001:dropped:no longer needed
+file|||Update: T-0001 dropped|||refused:dropped needs a reason
+file|||Update: T-0001 todo — back on the list|||item:T-0001:todo:
+file|||Update: T-0001 finished — x|||refused:finished is not a state of a task
+# --- a repeated Update writes once; an Update after a Filed line of the same reply sees the new item
+file|||Update: I-0007 parked — needs the print library first\nUpdate: I-0007 parked — needs the print library first|||item:I-0007:parked:needs the print library first
+file|||Filed: M-0002 idea — one\nUpdate: I-0002 parked — later|||item:I-0002:parked:later
+file|||Update: I-0002 parked — later\nFiled: M-0002 idea — one|||refused:I-0002 is not in the record;;item:I-0002:open:one

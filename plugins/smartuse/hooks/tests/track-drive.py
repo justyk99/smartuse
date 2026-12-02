@@ -175,6 +175,29 @@ def mode_mk(tmp):
     dump(os.path.join(E, "stop-0.json"), ev("Stop", "s-yk0", p0, tp0))
     dump(os.path.join(E, "ups-0.json"), ev("UserPromptSubmit", "s-yk0", p0, tp0, IDEA, "p-yk-1"))
     dump(os.path.join(E, "ups-0b.json"), ev("UserPromptSubmit", "s-yk0", os.path.join(tmp, "nowhere"), tp0, IDEA, "p-yk-1"))
+    # P2: filing. proj3 = two sessions file at once; proj4 = the acceptance flow (a reply with no line is continued, then has it); proj5 / proj6 = the three gates
+    p3, p4, p5, p6 = [os.path.join(tmp, n) for n in ("proj3", "proj4", "proj5", "proj6")]
+    for p in (p3, p4, p5, p6):
+        os.makedirs(os.path.join(p, ".claude"), exist_ok=True)
+    for p in (p3, p4, p5):
+        with open(os.path.join(p, ".claude", "smartuse.local.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# yk adapter\ntrack: docs/track\n")
+    for sid, n in (("s-yk3", 1), ("s-yk4", 2), ("s-yk5", 3)):
+        dump(os.path.join(E, "ups-f%d.json" % n), ev("UserPromptSubmit", sid, p3, "", "yk idea %s" % "abc"[n - 1], "p-f-%d" % n))
+    dump(os.path.join(E, "stop-fa.json"), ev("Stop", "s-yk3", p3, "", last_assistant_message="Filed: M-0001 idea \u2014 yk idea a filed"))
+    dump(os.path.join(E, "stop-fb.json"), ev("Stop", "s-yk4", p3, "", last_assistant_message="Filed: M-0002 idea \u2014 yk idea b filed"))
+    dump(os.path.join(E, "stop-fc.json"), ev("Stop", "s-yk5", p3, "", last_assistant_message="Filed: M-0003 idea \u2014 yk idea c filed"))
+    dump(os.path.join(E, "ups-g1.json"), ev("UserPromptSubmit", "s-yk6", p4, "", "yk idea 3: email the weekly report", "p-g-1"))
+    dump(os.path.join(E, "stop-g1.json"), ev("Stop", "s-yk6", p4, "", last_assistant_message="Noted. I will think about it."))
+    dump(os.path.join(E, "stop-g2.json"), ev("Stop", "s-yk6", p4, "", last_assistant_message="Done.\nFiled: M-0001 idea \u2014 Email the weekly report"))
+    hand = "Paste this into the builder: build step 3 and push the result. I'll ping you when it's done."
+    for p, name in ((p5, "gate5"), (p6, "gate6")):
+        t = T("s-yk7")
+        t.prompt(IDEA, "p-h-1")
+        t.assistant(hand)
+        tpg = t.write(os.path.join(tmp, "t", name + ".jsonl"))
+        dump(os.path.join(E, "stop-%s.json" % name), ev("Stop", "s-yk7", p, tpg, last_assistant_message=hand))
+    dump(os.path.join(E, "ups-h1.json"), ev("UserPromptSubmit", "s-yk7", p5, "", IDEA, "p-h-1"))
     print("OK")
 
 
@@ -383,11 +406,11 @@ def mode_unit(hook, cases, tmp):
         assert r[0]["id"] == "M-0007", r[0]["id"]
 
     # ---- the table
-    rows_ = []
+    rows_, frows = [], []
     for ln in open(cases, encoding="utf-8"):
         ln = ln.rstrip("\n")
         if ln.strip() and not ln.startswith("#"):
-            rows_.append(ln.split("|||"))
+            (frows if ln.startswith("file|||") else rows_).append(ln.split("|||"))   # the file rows are the filing table (P2), read further down
     unesc = lambda s: s.replace("\\n", "\n").replace("\\t", "\t").replace("\\s", " ")
 
     @case("table: %d cases of cases-track.txt (auto-ack, the asked-decision exception, injected text) decided as written" % len(rows_))
@@ -1148,9 +1171,455 @@ def mode_unit(hook, cases, tmp):
         finally:
             sys.stdin = old_in
 
+    # ================================================================ P2: filing (Filed: / Update:), the record files, the unfiled gate
+    SEED = {"IDEAS.md": "- I-0001 | open | 2026-11-30 | yk seed idea\n- I-0007 | open | 2026-11-30 | yk other seed idea\n",
+            "DECISIONS.md": "- D-0001 | asked | 2026-11-30 | yk seed question | pick a, b\n- D-0007 | picked | 2026-11-30 | yk other seed decision | pick a\n",
+            "TASKS.md": "- T-0001 | todo | 2026-11-30 | yk seed task\n- T-0007 | doing | 2026-11-30 | yk other seed task\n"}
+    SHA = "3a459ee0123456789abcdef0123456789abcdef0"
+    BASE_ROWS = [(1, "filed", "yk old message"), (2, "unfiled", "yk idea: export the report as a PDF"), (3, "unfiled", "yk question: ship the export now?"),
+                 (4, "unfiled", "yk answer: no, after the tests"), (5, "ack", "g"), (6, "unfiled", "yk spare message"), (8, "unfiled", "yk answer two")]
+
+    def mkrow(n, state, text, sid="s-u", pid=None):
+        r = {"id": "M-%04d" % n, "at": "2026-12-02T10:00:%02dZ" % n, "session_id": sid, "prompt_id": pid or "p-%d" % n, "text": text, "state": state}
+        if state == "filed":
+            r["items"] = ["I-%04d" % n]
+        return r
+
+    def put_inbox(sdir, rows):
+        sdir.mkdir(parents=True, exist_ok=True)
+        with open(str(sdir / "inbox.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    def fixture(name="file", adapter="track: docs/track\n", rows=None, seed=True):
+        p = mkproj(name, adapter)
+        put_inbox(M.state_dir(p), rows if rows is not None else [mkrow(*r) for r in BASE_ROWS])
+        folder = p / "docs" / "track"
+        if seed:
+            folder.mkdir(parents=True)
+            for k, v in SEED.items():
+                with open(str(folder / k), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(v)
+        (p / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        with open(str(p / "docs" / "plans" / "pdf.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("".join("yk plan line %d\n" % i for i in range(1, 51)))
+        (p / ".git" / "logs").mkdir(parents=True)
+        with open(str(p / ".git" / "logs" / "HEAD"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("0" * 40 + " " + SHA + " yk <yk@users.noreply.github.com> 1764676800 +0000\tcommit: yk\n")
+        return p
+
+    def rec(p):
+        out = {}
+        for n in ("IDEAS.md", "DECISIONS.md", "TASKS.md"):
+            try:
+                with open(str(p / "docs" / "track" / n), encoding="utf-8", newline="") as fh:
+                    out[n] = fh.read()
+            except OSError:
+                out[n] = None
+        return out
+
+    def rows_of(p):
+        return dict((r["id"], r) for r in read_rows(M.state_dir(p)))
+
+    def item_line(recs, iid):
+        for text in recs.values():
+            for ln in (text or "").split("\n"):
+                if ln.startswith("- " + iid + " | "):
+                    return ln
+        return None
+
+    def reason_of(ret):
+        if not ret:
+            return ""
+        d = json.loads(ret)
+        assert d.get("decision") == "block" and isinstance(d.get("reason"), str), ret[:200]
+        return d["reason"]
+
+    def stopf(p, reply, session="s-u", tp="", **kw):
+        return M.handle_event(stopev(p, tp, session=session, last_assistant_message=reply, **kw))
+
+    def run_quiet(fn, *a):
+        old, out = sys.stdout, io.StringIO()
+        sys.stdout = out
+        try:
+            r = fn(*a)
+        finally:
+            sys.stdout = old
+        return r, out.getvalue()
+
+    @case("filing table: %d cases of cases-track.txt (every grammar line, every refusal) decided as written" % len(frows))
+    def _():
+        assert len(frows) >= 100, "only %d filing cases" % len(frows)
+        bad = []
+        for _k, reply, expect in frows:
+            reply = unesc(reply)
+            p = fixture("tbl")
+            before, brows = rec(p), rows_of(p)
+            ret = stopf(p, reply)
+            reason = reason_of(ret)
+            parts = expect.split(";;")
+            errs = []
+            for x in parts:
+                kind, _s, rest = x.partition(":")
+                if kind == "item":
+                    iid, st, txt = rest.split(":", 2)
+                    ln = item_line(rec(p), iid)
+                    if ln is None:
+                        errs.append("no %s" % iid)
+                    elif ln[2:].split(" | ")[1] != st or txt not in ln:
+                        errs.append("%s is %r, wanted state %s with %r" % (iid, ln, st, txt))
+                elif kind == "row":
+                    mid, st, txt = rest.split(":", 2)
+                    r = rows_of(p).get(mid) or {}
+                    held = ",".join(r.get("items") or []) + " " + str(r.get("reason") or "")
+                    if r.get("state") != st or txt not in held:
+                        errs.append("%s is %s %r, wanted %s with %r" % (mid, r.get("state"), held, st, txt))
+                elif kind == "absent":
+                    if item_line(rec(p), rest) is not None:
+                        errs.append("%s exists" % rest)
+                elif kind == "refused":
+                    if rest not in reason:
+                        errs.append("reason lacks %r: %r" % (rest, reason[:160]))
+                    if all(y.startswith("refused:") for y in parts) and (rec(p) != before or rows_of(p) != brows):
+                        errs.append("a refused line wrote something")
+                elif kind == "same":
+                    if rec(p) != before or rows_of(p) != brows or "Refused" in reason:
+                        errs.append("not the same: refused or written (%r)" % reason[:120])
+                else:
+                    errs.append("bad expectation %r" % x)
+            if errs:
+                bad.append("%r -> %s" % (reply[:60], "; ".join(errs)))
+        assert not bad, "%d of %d: %s" % (len(bad), len(frows), " || ".join(bad[:3]))
+
+    @case("a repeated line writes once: the same reply at two Stops, the same line twice in one reply, and a line the turn's earlier text also holds")
+    def _():
+        p = fixture("again")
+        reply = "Filed: M-0002 idea \u2014 Let customers export the report as a PDF\nFiled: M-0002 idea \u2014 Let customers export the report as a PDF\nUpdate: I-0007 parked \u2014 needs the print library first"
+        stopf(p, reply)
+        a = rec(p)
+        assert a["IDEAS.md"].count("- I-0002 | open") == 1 and "I-0002.2" not in a["IDEAS.md"], a["IDEAS.md"]
+        stopf(p, reply)
+        stopf(p, reply, stop_hook_active=True)
+        assert rec(p) == a, "a second Stop changed the record"
+        t = T()
+        t.user("yk idea: export the report as a PDF", "p-2")
+        t.assistant(reply)
+        t.result("p-2")
+        t.assistant(reply)
+        tp = t.write(os.path.join(work, "again.jsonl"))
+        stopf(p, reply, tp=tp)
+        assert rec(p) == a
+        assert [ln for ln in a["IDEAS.md"].split("\n") if ln.startswith("- I-")].__len__() == 3, a["IDEAS.md"]
+
+    @case("record format: pipe-separated, 300 characters at most, a pipe in the text becomes a slash, a new file starts with a header line, the folder is made only when something is written")
+    def _():
+        p = fixture("fmt", seed=False)
+        stopf(p, "Filed: M-0002 idea \u2014 " + "word " * 120)
+        text = rec(p)["IDEAS.md"]
+        lines = [ln for ln in text.split("\n") if ln.startswith("- ")]
+        assert len(lines) == 1 and len(lines[0]) <= 300 and lines[0].endswith("\u2026"), (len(lines[0]), lines[0][-20:])
+        assert re.match(r"- I-0002 \| open \| \d{4}-\d\d-\d\d \| word word ", lines[0]), lines[0]
+        assert text.startswith("# IDEAS") and text.endswith("\n"), text[:60]
+        q = fixture("fmt2", seed=False)
+        stopf(q, "Filed: M-0099 idea \u2014 refused only")
+        assert not (q / "docs" / "track").exists(), "a refused line made the folder"
+        long_plan = "Filed: M-0002 task \u2014 T | done when: " + "x" * 400 + " | plan docs/plans/pdf.md:41"
+        stopf(q, long_plan)
+        tl = [ln for ln in rec(q)["TASKS.md"].split("\n") if ln.startswith("- ")]
+        assert len(tl) == 1 and len(tl[0]) <= 300 and "plan docs/plans/pdf.md:41" in tl[0], tl
+
+    @case("rows: a Filed line moves the inbox row from unfiled to filed (its items kept), none gives state none and its reason; the other rows are untouched, byte for byte")
+    def _():
+        p = fixture("rows")
+        raw = open(str(M.state_dir(p) / "inbox.jsonl"), "rb").read().split(b"\n")
+        stopf(p, "Filed: M-0002 idea \u2014 x\nFiled: M-0006 none \u2014 chat")
+        now = open(str(M.state_dir(p) / "inbox.jsonl"), "rb").read().split(b"\n")
+        assert len(now) == len(raw)
+        changed = [i for i, (a, b) in enumerate(zip(raw, now)) if a != b]
+        assert [json.loads(now[i].decode("utf-8"))["id"] for i in changed] == ["M-0002", "M-0006"], changed
+        r = rows_of(p)
+        assert r["M-0002"]["state"] == "filed" and r["M-0002"]["items"] == ["I-0002"] and r["M-0002"]["text"] == "yk idea: export the report as a PDF"
+        assert r["M-0006"]["state"] == "none" and r["M-0006"]["reason"] == "chat"
+        assert r["M-0003"]["state"] == "unfiled" and r["M-0005"]["state"] == "ack"
+        assert M.list_text(p).startswith("track: 3 unfiled"), M.list_text(p)
+
+    @case("a crash between the two writes is healed: an item already in the record with the same line, its row still unfiled, is marked filed and nothing else is written")
+    def _():
+        p = fixture("heal")
+        stopf(p, "Filed: M-0002 idea \u2014 one")
+        r = read_rows(M.state_dir(p))
+        for x in r:
+            if x["id"] == "M-0002":
+                x["state"] = "unfiled"
+                x.pop("items", None)
+        put_inbox(M.state_dir(p), r)
+        before = rec(p)
+        stopf(p, "Filed: M-0002 idea \u2014 one")
+        assert rec(p) == before and rows_of(p)["M-0002"]["state"] == "filed"
+
+    @case("a line in a record file the hook did not write (a header, a hand note) is kept as it is; the last good copy of a file goes to the state folder before it is replaced")
+    def _():
+        p = fixture("keep")
+        f = p / "docs" / "track" / "IDEAS.md"
+        old = "# my own header\nhand note here\n" + SEED["IDEAS.md"] + "\ntrailing hand line\n"
+        with open(str(f), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(old)
+        stopf(p, "Update: I-0007 parked \u2014 later")
+        now = rec(p)["IDEAS.md"]
+        assert now.startswith("# my own header\nhand note here\n") and "trailing hand line" in now and "- I-0001 | open | 2026-11-30 | yk seed idea\n" in now
+        assert open(str(M.state_dir(p) / "IDEAS.md.bak"), encoding="utf-8", newline="").read() == old, "the last good copy is missing"
+
+    @case("terms: a line that holds a private term (plain, any case, or re:) is refused; the term is printed nowhere (reason, record, inbox, state, stdout) and the refusal names the line only")
+    def _():
+        p = fixture("terms", rows=[mkrow(1, "filed", "yk old"), mkrow(2, "unfiled", "yk idea about the Zebrafish room"), mkrow(3, "unfiled", "yk okapi question")])
+        with open(str(p / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# yk synthetic terms\n\nzebrafish\nre:okap[i]\\w*\n")
+        before, brows = rec(p), rows_of(p)
+        for line in ("Filed: M-0002 idea \u2014 buy a ZebraFish plan", "Update: I-0007 parked \u2014 the okapi zoo", "Filed: M-0003 task \u2014 x | plan docs/plans/pdf.md:41 okapis",
+                     "Filed: M-0002 none \u2014 duplicate of ZEBRAFISH", "Filed: M-0003 decision asked \u2014 the ZEBRA\u200bFISH room? pick: a, b"):
+            try:
+                os.unlink(str(M.state_dir(p) / "track-block.json"))   # a fresh scope for every line: the gate lets go after two blocks
+            except OSError:
+                pass
+            ret, printed = run_quiet(stopf, p, line)
+            reason = reason_of(ret)
+            assert "private term" in reason and printed == "", (line, reason[:120], printed)
+            low = reason.lower()
+            assert "zebrafish" not in low and "okapi" not in low and "zebra" not in low, "the term is in the reason: %r" % reason
+            assert rec(p) == before and rows_of(p) == brows, "a refused line wrote something: %r" % line
+        for base in (str(M.state_dir(p).parent.parent.parent), str(p / "docs")):
+            for d, _ds, fs in os.walk(base):
+                for fn in fs:
+                    data = open(os.path.join(d, fn), "rb").read().lower().replace("\u200b".encode("utf-8"), b"")
+                    if fn == "inbox.jsonl":
+                        continue   # the owner's own words are stored as typed (P1); everything the hook writes or prints is checked
+                    assert b"zebrafish" not in data and b"okapi" not in data, "a term reached %s" % fn
+        ret = stopf(p, "Filed: M-0003 idea \u2014 a clean line")
+        assert item_line(rec(p), "I-0003") is not None and "zebra" not in reason_of(ret).lower(), "the block reason echoes a message that holds a term"
+        q = fixture("terms2")
+        with open(str(q / ".smartuse-terms.local"), "wb") as fh:
+            fh.write(b"\xff\xfe broken bytes\nre:[unclosed\n")
+        stopf(q, "Filed: M-0002 idea \u2014 still files with a broken terms file")
+        assert item_line(rec(q), "I-0002") is not None
+
+    @case("gate: block twice, then pass: the reason lists the unfiled M- ids and the grammar, 6 lines and 1,800 characters at most; stop_hook_active changes nothing; a new prompt gets two blocks again")
+    def _():
+        p = fixture("gate", rows=[mkrow(1, "unfiled", "yk idea one"), mkrow(2, "unfiled", "yk idea two"), mkrow(3, "ack", "g")])
+        r1 = reason_of(stopf(p, "yk reply with no filing line"))
+        for m in ("M-0001", "M-0002"):
+            assert m in r1, r1
+        assert "M-0003" not in r1 and "Filed: M-" in r1 and "idea" in r1 and "none" in r1 and len(r1.split("\n")) <= 6 and len(r1) <= 1800, r1
+        r2 = reason_of(stopf(p, "yk reply again", stop_hook_active=True))
+        assert "M-0001" in r2
+        assert stopf(p, "yk reply a third time") is None and stopf(p, "yk and a fourth", stop_hook_active=True) is None, "the gate did not let go after two blocks"
+        assert rows_of(p)["M-0001"]["state"] == "unfiled", "the item must stay unfiled after the gate let go"
+        put_inbox(M.state_dir(p), read_rows(M.state_dir(p)) + [mkrow(4, "unfiled", "yk new prompt", pid="p-new")])
+        assert "M-0004" in reason_of(stopf(p, "yk")) and reason_of(stopf(p, "yk")) and stopf(p, "yk") is None, "a new prompt starts a new scope"
+        q = fixture("gate2", rows=[mkrow(1, "unfiled", "yk other session", sid="s-other"), mkrow(2, "ack", "ok"), mkrow(3, "filed", "yk"), mkrow(4, "none", "yk")])
+        assert stopf(q, "yk reply") is None, "another session's unfiled row, an ack, a filed and a none row must not block"
+        assert stopf(q, "yk reply", session="s-other") is not None
+        s = fixture("gate3", rows=[mkrow(1, "unfiled", "yk idea one")])
+        assert stopf(s, "Filed: M-0001 idea \u2014 one") is None and rows_of(s)["M-0001"]["state"] == "filed", "a filed message is not blocked"
+        assert stopf(s, "yk later") is None
+
+    @case("gate: the block counts live in track-block.json (the last 20 scopes); the reason is cut: 30 unfiled messages give a list of ids with a count of the rest, in 1,800 characters and 6 lines")
+    def _():
+        p = fixture("gatecut", rows=[mkrow(n, "unfiled", "yk message number %d %s" % (n, "w" * 80), pid="p-%d" % n) for n in range(1, 31)])
+        reason = reason_of(stopf(p, "yk"))
+        assert len(reason) <= 1800 and len(reason.split("\n")) <= 6 and "M-0001" in reason and re.search(r"\+\d+ more", reason) and "M-0030" not in reason.split("\n")[0], reason
+        marks = json.load(open(str(M.state_dir(p) / "track-block.json"), encoding="utf-8"))["scopes"]
+        assert len(marks) == 1 and list(marks.values())[0]["n"] == 1, marks
+        for i in range(25):
+            put_inbox(M.state_dir(p), [mkrow(1, "unfiled", "yk", pid="px-%d" % i)])
+            stopf(p, "yk")
+        assert len(json.load(open(str(M.state_dir(p) / "track-block.json"), encoding="utf-8"))["scopes"]) <= 20
+
+    @case("gate: a repo without a track: line is never blocked and gets no file, even with a Filed line in the reply; a refused value, a link or a .. means nothing is written")
+    def _():
+        def tree(root):
+            return sorted(os.path.join(d, n) for d, ds, fs in os.walk(root) for n in ds + fs)
+        for adapter in (None, "handoff: STATUS.md\n", "track: ../out\n", "track: /abs\n", "track: off\n", "track: docs/../x\n", "track: C:\\x\n", "track: a:b\n"):
+            p = mkproj("nogate", adapter)
+            bh, bp = tree(home), tree(str(p))
+            assert stopf(p, "Filed: M-0001 idea \u2014 nothing is switched on here") is None
+            assert M.handle_event(stopev(p, "", session="s-u", last_assistant_message="Update: I-0001 parked \u2014 x")) is None
+            assert tree(home) == bh and tree(str(p)) == bp, "something was made for adapter %r" % (adapter,)
+        out = pathlib.Path(work) / "outside-rec"
+        out.mkdir(exist_ok=True)
+        p = fixture("linkrec", seed=False)
+        (p / "docs").mkdir(exist_ok=True)
+        mklink(out, p / "docs" / "track")
+        before = rows_of(p)
+        assert stopf(p, "Filed: M-0002 idea \u2014 through a linked folder") is None
+        assert os.listdir(str(out)) == [] and rows_of(p) == before, "a linked track folder was written through"
+
+    @case("a record file that is a link (a symlink to a file outside) is never written through: the line is refused, the target is as it was")
+    def _():
+        q = fixture("linkfile", seed=False)
+        (q / "docs" / "track").mkdir(parents=True)
+        victim = pathlib.Path(work) / "victim.md"
+        victim.write_text("- I-0001 | open | 2026-11-30 | yk keep me\n", encoding="utf-8")
+        try:
+            os.symlink(str(victim), str(q / "docs" / "track" / "IDEAS.md"))
+        except (OSError, NotImplementedError, AttributeError):
+            raise Skip("a file symlink cannot be made here")
+        reason = reason_of(stopf(q, "Filed: M-0002 idea \u2014 into a linked file"))
+        assert "not a plain file" in reason and victim.read_text(encoding="utf-8") == "- I-0001 | open | 2026-11-30 | yk keep me\n", "a linked record file was written through"
+
+    @case("cap: a record file at 200 item lines takes no new item (refused: is full) but still takes an Update; ids never fall below the highest one in the record files")
+    def _():
+        p = fixture("cap")
+        with open(str(p / "docs" / "track" / "IDEAS.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("".join("- I-%04d | open | 2026-11-30 | yk idea %d\n" % (n, n) for n in range(100, 300)))
+        before = rec(p)["IDEAS.md"]
+        assert "IDEAS.md is full (200 lines)" in reason_of(stopf(p, "Filed: M-0002 idea \u2014 one too many"))
+        assert rec(p)["IDEAS.md"] == before
+        stopf(p, "Update: I-0150 parked \u2014 later")
+        assert "- I-0150 | parked |" in rec(p)["IDEAS.md"]
+        q = mkproj("floorrec")
+        folder = q / "docs" / "track"
+        folder.mkdir(parents=True)
+        (folder / "IDEAS.md").write_text("- I-0412 | open | 2026-12-02 | yk\n", encoding="utf-8")
+        (folder / "TASKS.md").write_text("- T-0500 | todo | 2026-12-02 | yk\n", encoding="utf-8")
+        r = M.capture(M.state_dir(q), M.track_folder(q, "docs/track")[1], [{"session_id": "s", "prompt_id": "p", "text": "yk"}])
+        assert r[0]["id"] == "M-0501", r[0]["id"]
+
+    @case("ids cited in the reply (check B): an I-, D-, T- or M- id that is in neither the record nor the inbox blocks once; known ids, ids in code, short numbers and ids made by this reply do not")
+    def _():
+        rows = [mkrow(1, "filed", "yk old")]
+        p = fixture("cites", rows=rows)
+        assert stopf(p, "See I-0099 for the details.") is not None
+        assert stopf(p, "See I-0099 for the details.") is None, "check B blocks once"
+        for text in ("See I-0001, D-0001, T-0007 and M-0001.", "Use `I-0099` here.", "```\nT-0098\n```", "The I-95 road, an M-16, T-800 and D-12.", "Filed: M-0001 idea \u2014 made now\nSee I-0001.2", "Filed: M-0001 idea \u2014 x\nand I-0001.2 later"):
+            q = fixture("cites2", rows=rows)
+            ret = stopf(q, text)
+            assert ret is None or "not in the record" not in reason_of(ret) or text.startswith("Filed: M-0001 idea \u2014 made now"), (text, ret)
+        q = fixture("cites3", rows=rows)
+        assert stopf(q, "Filed: M-0001 idea \u2014 made now\nSee I-0001.2 and M-0500 and D-0001.9.") is not None
+        r3 = reason_of(stopf(fixture("cites4", rows=rows), "A: I-0123 B: M-0500 C: D-0001.9 D: T-0042"))
+        for i in ("I-0123", "M-0500", "D-0001.9", "T-0042"):
+            assert i in r3, r3
+
+    @case("evidence: done on a commit the clone's log lists is plain; one it cannot confirm is kept and marked unverified; a path:line is read (a link, a .. part or a directory is not one)")
+    def _():
+        p = fixture("evid")
+        stopf(p, "Update: T-0007 done \u2014 3a459ee")
+        assert "evidence 3a459ee" in item_line(rec(p), "T-0007") and "unverified" not in item_line(rec(p), "T-0007")
+        q = fixture("evid2")
+        shutil.rmtree(str(q / ".git"))
+        stopf(q, "Update: T-0007 done \u2014 3a459ee")
+        assert "evidence 3a459ee unverified" in item_line(rec(q), "T-0007"), "no log at all means unverified, not refused"
+        out = pathlib.Path(work) / "outside-evid"
+        out.mkdir(exist_ok=True)
+        (out / "far.md").write_text("yk\n" * 5, encoding="utf-8")
+        r = fixture("evid3")
+        mklink(out, r / "docs" / "linked")
+        assert "needs a commit id or an existing path:line" in reason_of(stopf(r, "Update: T-0007 done \u2014 docs/linked/far.md:2")) or "does not exist" in reason_of(stopf(r, "Update: T-0007 done \u2014 docs/linked/far.md:2"))
+        assert "- T-0007 | doing |" in rec(r)["TASKS.md"], "a path through a link counted as evidence"
+
+    @case("a Stop with agent_id is a subagent's: its Filed lines are never parsed; no Stop without a transcript path loses its filing; nothing is printed except a block")
+    def _():
+        p = fixture("sub")
+        before = rec(p)
+        assert M.handle_event(stopev(p, "", agent_id="a-1", last_assistant_message="Filed: M-0002 idea \u2014 from a subagent")) is None
+        assert rec(p) == before
+        ret, printed = run_quiet(stopf, p, "Filed: M-0002 idea \u2014 from the main session")
+        assert printed == "" and item_line(rec(p), "I-0002") is not None
+
+    @case("the turn's own text: a Filed line in an earlier text of the same turn counts, one before the last human prompt does not, and a bad line there is not reported")
+    def _():
+        p = fixture("turn")
+        t = T("s-u")
+        t.user("yk question: ship the export now?", "p-3")
+        t.assistant("Filed: M-0003 idea \u2014 an old turn")
+        t.user("yk idea: export the report as a PDF", "p-2")
+        t.assistant("Here is the work.\nFiled: M-0002 idea \u2014 from the turn text\nFiled: M-0004 note \u2014 a bad line in the turn text")
+        t.result("p-2")
+        t.assistant("A final reply that has no line.")
+        ret = stopf(p, "A final reply that has no line.", tp=t.write(os.path.join(work, "turn.jsonl")))
+        assert item_line(rec(p), "I-0002") is not None and item_line(rec(p), "I-0003") is None
+        assert "kind must be" not in reason_of(ret), "a bad line in an earlier text was reported"
+        u = fixture("turn2")
+        t2 = T("s-u")
+        t2.user("yk idea: export the report as a PDF", "p-2")
+        t2.assistant("x")
+        t2.user("Stop hook feedback:\nyk gate", "p-2", isMeta=True, rowSource="hook", promptSource=None, turnOrigin=None)
+        t2.assistant("Filed: M-0002 idea \u2014 before the feedback\nand then more")
+        t2.assistant("final")
+        stopf(u, "final", tp=t2.write(os.path.join(work, "turn2.jsonl")))
+        assert item_line(rec(u), "I-0002") is not None, "a hook feedback row ended the turn"
+
+    @case("worktree: a linked worktree's session writes no record anywhere; its Filed lines are kept as proposals (its message is not blocked); the next Stop in the main checkout writes them")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "wtfile")
+        sdir = M.state_dir(main)
+        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt"), mkrow(2, "unfiled", "yk second", sid="s-wt")])
+        ret = stopf(wt, "Filed: M-0001 idea \u2014 from the worktree", session="s-wt")
+        assert "M-0001" not in reason_of(ret) and "M-0002" in reason_of(ret), "a proposed filing counts for the gate, an unfiled message still blocks: %r" % ret
+        assert not (wt / "docs").exists() and not (main / "docs").exists(), "a worktree session wrote a record"
+        assert len(open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().strip().split("\n")) == 1
+        assert rows_of(main)["M-0001"]["state"] == "unfiled"
+        stopf(wt, "Filed: M-0001 idea \u2014 from the worktree", session="s-wt")
+        assert len(open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().strip().split("\n")) == 1, "a repeated proposal was kept twice"
+        assert stopf(main, "yk main reply", session="s-main") is None
+        assert item_line(rec(main), "I-0001") is not None and "from the worktree" in item_line(rec(main), "I-0001"), rec(main)
+        assert rows_of(main)["M-0001"]["state"] == "filed" and not (wt / "docs").exists()
+        assert not os.path.exists(str(sdir / "proposed.jsonl")) or open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().strip() == ""
+        before = rec(main)
+        stopf(main, "yk main reply again", session="s-main")
+        assert rec(main) == before
+
+    @case("worktree: a proposal that the main checkout refuses (a private term, an unknown id) is dropped, and writes nothing")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "wtbad")
+        put_inbox(M.state_dir(main), [mkrow(1, "unfiled", "yk", sid="s-wt")])
+        with open(str(main / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("zebrafish\n")
+        stopf(wt, "Filed: M-0001 idea \u2014 fine here", session="s-wt")
+        stopf(wt, "Filed: M-0001 idea \u2014 a zebrafish line", session="s-wt")
+        stopf(main, "yk", session="s-main")
+        text = rec(main)["IDEAS.md"] or ""
+        assert "fine here" in text and "zebrafish" not in text.lower()
+
+    @case("the first ids: record_max_id counts I-, D- and T- numbers too, so an emptied inbox never gives out a number an item already holds")
+    def _():
+        q = mkproj("floor2")
+        folder = q / "docs" / "track"
+        folder.mkdir(parents=True)
+        (folder / "DECISIONS.md").write_text("- D-0777 | asked | 2026-12-02 | yk\n- D-" + "9" * 40 + " | asked | x\n", encoding="utf-8")
+        assert M.record_max_id(folder) == 777, M.record_max_id(folder)
+
+    @case("main(): a block is one JSON line of ASCII on stdout, with the reason naming the unfiled id, and nothing else is printed")
+    def _():
+        p = fixture("mainblock", rows=[mkrow(1, "unfiled", "yk idea with caf\u00e9 \u65e5\u672c")])
+        ev_ = stopev(p, "", last_assistant_message="yk reply \u2014 no line")
+        class Fake(object):
+            buffer = io.BytesIO(json.dumps(ev_).encode("utf-8"))
+        old_in, old_argv = sys.stdin, sys.argv
+        buf = io.BytesIO()
+        class Out(object):
+            buffer = buf
+            def write(self, s):
+                buf.write(s.encode("utf-8"))
+            def flush(self):
+                pass
+        old_out = sys.stdout
+        sys.stdin, sys.stdout, sys.argv = Fake(), Out(), ["track.py"]
+        try:
+            M.main()
+        finally:
+            sys.stdin, sys.stdout, sys.argv = old_in, old_out, old_argv
+        raw = buf.getvalue()
+        assert raw.endswith(b"\n") and raw.count(b"\n") == 1 and all(b < 128 for b in raw), raw[:100]
+        d = json.loads(raw.decode("ascii"))
+        assert d["decision"] == "block" and "M-0001" in d["reason"], d
+
     # ---- run
     fails = 0
+    only = os.environ.get("TRACK_CASES")   # a development aid: run only the cases whose label holds one of these texts (separated by @@) (track-test.sh never sets it)
     for label, fn in registry:
+        if only and not any(x in label for x in only.split("@@")):
+            continue
         t_case = time.monotonic()
         try:
             if M is None:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Self-contained test for hooks/track.py: automated progress tracking, phase P1 "capture" (docs/plans/auto-tracking.md). Opt-in per repo (a `track:` line in
+# Self-contained test for hooks/track.py: automated progress tracking, phases P1 "capture" and P2 "filing" (docs/plans/auto-tracking.md). Opt-in per repo (a `track:` line in
 # the adapter .claude/smartuse.local.md); UserPromptSubmit appends the owner's message word for word to inbox.jsonl in the state folder, Stop is the second
-# net (one pass over the transcript, including a message typed mid-turn), `--list` prints the unfiled rows for /smartuse:track. P1 prints nothing to Claude's
-# context and writes nothing inside the repo. Every transcript, event and text is SYNTHETIC ("yk" dummy text); no real path, name or message.
+# net (one pass over the transcript, including a message typed mid-turn), `--list` prints the unfiled rows for /smartuse:track. Prompt capture prints nothing and writes nothing inside the repo; at Stop the reply's Filed: / Update: lines are written to the record files in the repo and a message left
+# unfiled is blocked (twice per prompt). Every transcript, event and text is SYNTHETIC ("yk" dummy text); no real path, name or message.
 # Unit cases (one Python process, track.py loaded as a module: no launcher start per case; the Python side is track-drive.py, the auto-ack and skip table is
 # cases-track.txt): ids under two racing writers (1,000 rounds, no gap, no twin) and never below the highest M- id of the inbox or the record files · the
 # auto-ack table (g go ok yes continue, slash commands, the asked-decision exception) and the skip table (injected text, task notification, agent message,
@@ -12,6 +12,11 @@
 # first pass, the time budget) · --list (word for word, cut at 9,000) · stdlib only, no subprocess, Python 3.9 grammar.
 # Integration (the real launcher, `bash -p py.sh track.py`): events and a synthetic transcript with a user row, a mid-turn message, a hook row, a peer row; the
 # inbox gets exactly the two human messages; nothing is printed; the repo is unchanged; `--list`; a repo without the line makes nothing; garbage stdin is silent.
+# P2 (filing and the unfiled gate), unit: every grammar line and every refusal of the Filed: / Update: parser (the 106-row table in cases-track.txt) · a repeated line writes once · a
+# term of the private list refused and printed nowhere · block twice, then pass (a new prompt, another session, an ack, stop_hook_active) · the reason cut to 6 lines and 1,800
+# characters · state moves that need evidence (done, built, accepted, parked) · the record's 300-character line and 200-line cap · links never written through · a worktree
+# session's proposals · ids cited and unknown (check B). Integration (the real launcher): the acceptance flow (a reply with no line is continued once, the reply with it passes
+# and IDEAS.md holds the I- line) · four Stops at once write each idea once · until-done, wait-gate and track all block on one Stop and the first two give the reasons they give alone.
 # Pins: hooks.json (22 commands, track on UserPromptSubmit and Stop), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
@@ -52,6 +57,10 @@ listing() { # $1 = a folder -> its tree, one line per file with its size, in one
   (cd "$1" 2>/dev/null && find . -type f -exec wc -c {} + 2>/dev/null | sort | tr '\n' ' ')
 }
 silent() { [ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]; }
+blocked() { # $1... = M- ids the block reason must name: a Stop block is one JSON line {"decision":"block","reason":...}, exit 0, nothing on stderr (P2: the unfiled gate)
+  [ "$RC" = 0 ] && [ -z "$ERR" ] && [ "$(printf '%s' "$OUT" | grep -c '^{"decision": "block", "reason": ')" = 1 ] && [ "$(printf '%s' "$OUT" | wc -l | tr -d ' ')" -le 1 ] || return 1
+  local m; for m in "$@"; do case "$OUT" in *"$m"*) ;; *) return 1;; esac; done; return 0
+}
 inbox() { py "$T/track-drive.py" inbox "$(wp "$1")" </dev/null | tr -d '\r'; }
 
 # a repo with no track: line: nothing is made, in the repo or in the home folder
@@ -71,13 +80,13 @@ WANT=$(printf '%s\n' "M-0001|unfiled|p-yk-1|yk idea: export the report as a PDF"
 [ "$(inbox "$SD")" = "$WANT" ] && ok "the inbox holds the idea and the question unfiled, g and the slash command acked, word for word; the task notification, agent message and subagent event are not in it" || ko "inbox after the prompts: '$(inbox "$SD")'"
 fire stop-1.json
 WANT2=$(printf '%s\n' "$WANT" "M-0005|unfiled|p-yk-1|yk also: mention the print library")
-silent && [ "$(inbox "$SD")" = "$WANT2" ] && ok "Stop reads the transcript: the mid-turn message (queue-operation, no user row) is added once; the typed prompt the hook already took is not doubled; the hook row, peer row, task row, sidechain row and command echo are not taken" || ko "inbox after Stop: out '$OUT' err '$ERR' rc $RC; '$(inbox "$SD")'"
-fire stop-1.json; fire stop-sub.json
-silent && [ "$(inbox "$SD")" = "$WANT2" ] && ok "a second Stop and a Stop with agent_id add nothing" || ko "inbox after a repeated Stop: '$(inbox "$SD")'"
+blocked M-0001 M-0003 M-0005 && [ "$(inbox "$SD")" = "$WANT2" ] && ok "Stop reads the transcript: the mid-turn message (queue-operation, no user row) is added once; the typed prompt the hook already took is not doubled; the hook row, peer row, task row, sidechain row and command echo are not taken (and the three unfiled messages are asked for: P2's gate)" || ko "inbox after Stop: out '$OUT' err '$ERR' rc $RC; '$(inbox "$SD")'"
+fire stop-1.json; B2=$OUT; fire stop-1.json; B3=$OUT; fire stop-sub.json
+[ -n "$B2" ] && [ -z "$B3" ] && silent && [ "$(inbox "$SD")" = "$WANT2" ] && ok "a second Stop blocks once more, a third passes (block twice, then pass); a Stop with agent_id adds nothing and prints nothing; none of them changes the inbox" || ko "inbox after a repeated Stop: second '$B2' third '$B3' agent '$OUT'; '$(inbox "$SD")'"
 [ "$(py "$T/track-drive.py" cursor "$(wp "$SD")" </dev/null | tr -d '\r')" = "s-yk1|$(wc -c < "$D/t/main.jsonl" | tr -d ' ')" ] && ok "the Stop pass remembers where it ended (the transcript's size)" || ko "cursor: '$(py "$T/track-drive.py" cursor "$(wp "$SD")" </dev/null | tr -d '\r')'"
 fire stop-2.json
 WANT3=$(printf '%s\n' "M-0001|unfiled|p-yk-1|yk idea: export the report as a PDF" "M-0002|unfiled|p-yk-1|yk also: mention the print library")
-silent && [ "$(inbox "$SD2")" = "$WANT3" ] && ok "a transcript with a user row, a mid-turn queue-operation message, an isMeta hook row and a peer row, through the launcher: the inbox gets exactly the two human messages" || ko "second repo inbox: out '$OUT' err '$ERR' rc $RC; '$(inbox "$SD2")'"
+blocked M-0001 M-0002 && [ "$(inbox "$SD2")" = "$WANT3" ] && ok "a transcript with a user row, a mid-turn queue-operation message, an isMeta hook row and a peer row, through the launcher: the inbox gets exactly the two human messages" || ko "second repo inbox: out '$OUT' err '$ERR' rc $RC; '$(inbox "$SD2")'"
 [ "$(listing "$D/proj")" = "$PB" ] && [ "$(listing "$D/proj2")" = "$PB2" ] && [ ! -e "$D/proj/docs" ] && [ ! -e "$D/proj2/docs" ] && ok "nothing new inside either repo (the track folder is not made)" || ko "a repo changed: '$PB' -> '$(listing "$D/proj")'"
 
 # --list through the launcher (the form the skill uses)
@@ -104,6 +113,48 @@ silent || bad="$bad [no stdin](rc $RC out '$OUT' err '$ERR')"
 # CLAUDE_PROJECT_DIR beats the event's cwd, as in the other hooks
 OUT=$(CLAUDE_PROJECT_DIR="$PW2" bash -p "$H/py.sh" "$HOOK" < "$D/ev/ups-q.json" 2>"$D/err"; echo "rc=$?"); RC=${OUT##*rc=}; OUT=${OUT%rc=*}; ERR=$(cat "$D/err")
 silent && [ "$(inbox "$SD2" | tail -1)" = "M-0003|unfiled|p-yk-7|yk: what is open?" ] && ok "CLAUDE_PROJECT_DIR beats the event's cwd for the repo and its adapter" || ko "project dir order: out '$OUT' err '$ERR' rc $RC; '$(inbox "$SD2")'"
+
+# ===== 2b. P2 filing through the real launcher: the acceptance flow, two Stops at once, the three gates
+PW3=$(wp "$D/proj3"); PW4=$(wp "$D/proj4"); PW5=$(wp "$D/proj5"); PW6=$(wp "$D/proj6")
+SD3="$HOME/.claude/smartuse/projects/$(key "$PW3")"; SD4="$HOME/.claude/smartuse/projects/$(key "$PW4")"; SD5="$HOME/.claude/smartuse/projects/$(key "$PW5")"; SD6="$HOME/.claude/smartuse/projects/$(key "$PW6")"
+nlines() { grep -c -e "$2" "$1" 2>/dev/null | tr -d ' \r'; }   # how many lines of the file $1 match the pattern $2 (0 when there is no file)
+pyjson() { py -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$(wp "$1")" "$2" </dev/null | tr -d '\r'; }
+# the acceptance flow: the owner gives an idea; a reply with no Filed line is continued; the reply that ends with it has the I- line in IDEAS.md
+fire ups-g1.json; silent || ko "prompt event for the acceptance flow: out '$OUT' err '$ERR'"
+fire stop-g1.json
+blocked M-0001 "Filed: M-0001" && [ ! -e "$D/proj4/docs" ] && ok "a reply with no Filed line is continued once: the block names M-0001 and the Filed grammar, and nothing is written in the repo yet" || ko "acceptance, first Stop: rc $RC out '$OUT' err '$ERR'"
+fire stop-g2.json
+silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-0001 | open | [0-9-]* | Email the weekly report$')" = 1 ] && [ "$(inbox "$SD4" | head -1 | cut -d'|' -f1,2)" = "M-0001|filed" ] && [ ! -e "$D/proj4/docs/track/TASKS.md" ] && ok "the reply that ends with its Filed line passes, IDEAS.md holds the I- line (once), and the inbox row is filed" || ko "acceptance, second Stop: rc $RC out '$OUT' err '$ERR'; ideas '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'; inbox '$(inbox "$SD4")'"
+fire stop-g2.json
+silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-')" = 1 ] && ok "the same reply at a later Stop writes nothing more" || ko "a repeated reply wrote again: '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'"
+# two Stops at once (three sessions, one repo, one of them twice): each line is written once, whichever process takes the lock first
+for e in ups-f1 ups-f2 ups-f3; do fire "$e.json"; done
+bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fa.json" > "$D/o-fa" 2>"$D/e-fa" & PA=$!
+bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fb.json" > "$D/o-fb" 2>"$D/e-fb" & PB=$!
+bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fc.json" > "$D/o-fc1" 2>"$D/e-fc1" & PC=$!
+bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fc.json" > "$D/o-fc2" 2>"$D/e-fc2" & PD=$!
+wait $PA $PB $PC $PD
+I3="$D/proj3/docs/track/IDEAS.md"
+[ "$(nlines "$I3" '^- I-0001 | open | [0-9-]* | yk idea a filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-0002 | open | [0-9-]* | yk idea b filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-0003 | open | [0-9-]* | yk idea c filed$')" = 1 ] && [ "$(nlines "$I3" '^- I-')" = 3 ] && ok "four Stops at once (three sessions, one repeating the same line): each idea is in IDEAS.md exactly once, no twin, no lost line" || ko "four Stops at once: '$(cat "$I3" 2>/dev/null)'"
+[ -z "$(cat "$D/o-fa" "$D/o-fb" "$D/o-fc1" "$D/o-fc2" "$D/e-fa" "$D/e-fb" "$D/e-fc1" "$D/e-fc2" 2>/dev/null)" ] && [ "$(inbox "$SD3" | cut -d'|' -f2 | grep -c '^filed$')" = 3 ] && ok "none of the four printed anything, and the three inbox rows are all filed" || ko "output of the four Stops: '$(cat "$D"/o-f* 2>/dev/null)'; inbox '$(inbox "$SD3")'"
+# the three gates at once: until-done, wait-gate and track all block on one Stop; each reason is what that gate gives alone
+mkdir -p "$SD5" "$SD6"
+for d in "$SD5" "$SD6"; do printf '%s\n' '{"active":true,"until_done":true,"units":[{"id":1,"title":"yk unit","status":"pending"}]}' > "$d/routing.json"; done
+gate() { # $1 = hook script, $2 = event file, $3 = out file, $4 = the repo: the strict wait gate on, the repo from CLAUDE_PROJECT_DIR as every Stop hook gets it
+  CLAUDE_PLUGIN_OPTION_STRICT=true CLAUDE_PROJECT_DIR="$4" bash -p "$H/py.sh" "$H/$1" < "$D/ev/$2" > "$D/$3" 2>"$D/$3.err"
+}
+gate until-done.py stop-gate6.json g6-until "$PW6"; gate wait-gate.py stop-gate6.json g6-wait "$PW6"   # alone, in the repo that has no track: line
+fire ups-h1.json
+gate until-done.py stop-gate5.json g5-until "$PW5" & G1=$!
+gate wait-gate.py stop-gate5.json g5-wait "$PW5" & G2=$!
+gate track.py stop-gate5.json g5-track "$PW5" & G3=$!
+wait $G1 $G2 $G3
+[ -s "$D/g6-until" ] && [ -s "$D/g6-wait" ] && cmp -s "$D/g5-until" "$D/g6-until" && cmp -s "$D/g5-wait" "$D/g6-wait" && ok "three gates block on one Stop: until-done's and wait-gate's reasons are byte for byte what each gives alone" || ko "gate reasons changed: until-done '$(cat "$D/g5-until")' vs '$(cat "$D/g6-until")'; wait-gate '$(cat "$D/g5-wait")' vs '$(cat "$D/g6-wait")'"
+T5=$(cat "$D/g5-track")
+case "$T5" in '{"decision": "block", "reason": "track: '*M-0001*) T5ok=1;; *) T5ok=0;; esac
+[ "$T5ok" = 1 ] && [ ! -s "$D/g5-track.err" ] && [ "$(printf '%s' "$T5" | grep -c -e 'until-done' -e 'wait gate')" = 0 ] && grep -q 'run-plan --until-done: keep going' "$D/g5-until" && grep -q 'wait gate: you handed off' "$D/g5-wait" && ok "track's block is its own line (the unfiled message M-0001, the Filed grammar) and shares no text with the other two" || ko "track's block: '$T5' err '$(cat "$D/g5-track.err")'"
+BL5=$(pyjson "$SD5/routing.json" blocks); BL6=$(pyjson "$SD6/routing.json" blocks)
+[ "$BL5" = 1 ] && [ "$BL6" = 1 ] && [ -f "$SD5/wait-block.json" ] && [ -f "$SD6/wait-block.json" ] && [ -f "$SD5/track-block.json" ] && [ ! -e "$SD6/track-block.json" ] && ok "track touched neither routing.json nor wait-block.json: the until-done block counter is 1 beside track as it is alone, and each gate keeps its own marker file" || ko "state after the three gates: blocks $BL5 / $BL6; $(ls "$SD5" | tr '\n' ' ') vs $(ls "$SD6" | tr '\n' ' ')"
 
 # ===== 3. the files around the hook
 runpart pins "$(wp "$ROOT")"

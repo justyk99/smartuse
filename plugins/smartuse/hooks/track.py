@@ -1,9 +1,30 @@
 #!/usr/bin/env python3
-"""track.py: automated progress tracking, phase P1 "capture" (docs/plans/auto-tracking.md, sections 3.1 and 3.7). UserPromptSubmit + Stop hook.
+"""track.py: automated progress tracking, phases P1 "capture" and P2 "filing and the unfiled gate" (docs/plans/auto-tracking.md, sections 3.1 to 3.4 and 3.7). UserPromptSubmit + Stop hook.
 
-The problem is a class: the owner gives an idea in chat and it is lost, because the session both writes the record and reports on it. This hook is the
-capture half, with no model in it. It stores what the owner typed, word for word, before any model sees it; later phases file it and check the filing.
-In P1 it prints nothing to Claude's context and writes nothing inside the repo.
+The problem is a class: the owner gives an idea in chat and it is lost, because the session both writes the record and reports on it. This hook has no model in it. It
+stores what the owner typed, word for word, before any model sees it (P1); at Stop it reads the reply's own `Filed:` / `Update:` lines, writes the record, and blocks
+a turn that leaves a message unfiled (P2). Prompt capture prints nothing; the only thing Stop prints is a block.
+P2, at Stop (stop_gate, in one locked step; the lock is the one the ids use, a lock that cannot be had means no write and no block):
+  Lines: at a line start (a markdown bold mark around the word is fine), outside fenced code, in the final reply (last_assistant_message) and in this turn's earlier assistant
+  text: `Filed: M-0412 idea|decision asked|decision picked|task|none — <one plain line>` (an em dash, an en dash, `--` or `-`), a decision may end `pick: <options>`, a task
+  `| done when: 1 ... 2 ... | plan <path:line>`, `none` takes ack, question, chat or `duplicate of <id>`; `Update: I-0412 open|planned|built|parked|dropped — ...`,
+  `D-0412 picked|accepted|rejected|superseded — ...`, `T-0412 todo|doing|done|dropped — ...`. Ids come from the message number (M-0412 gives I-0412 / D-0412 / T-0412, a second
+  item of one kind and message gets .2); the same line twice writes once. parked and dropped need a reason; accepted and rejected need the M- id of the owner's answer (a
+  message in the inbox that is not an ack and comes after the decision: Claude cannot answer for the owner); built and done need a commit id (kept and marked `unverified`
+  when this clone's logs do not list it) or an existing path:line; superseded needs the D- id. A line is refused, and written nowhere, when it holds a token, an e-mail
+  address, a long number or a term of the private list `.smartuse-terms.local` (scripts/term-scan.py's format; the term is never printed: the refusal names the line only).
+  A refused line of the final reply is told to Claude in the block; one of an earlier text is dropped.
+  Files: IDEAS.md, DECISIONS.md and TASKS.md in the `track:` folder, one pipe-separated line per item, 300 characters at most, 200 item lines at most, written by atomic replace
+  (a temp file made with O_EXCL; the last good copy goes to the state folder first); a link, a folder or a file over 1 MB in place of a record file is never written through;
+  the folder is made only when something is written, each part looked at (no link). Lines in a record file that the hook did not write are kept. A row of the inbox moves
+  from unfiled to filed (its items kept) or none (its reason) when a Filed line names its M- id.
+  Worktrees (plan 3.7): a linked worktree's session writes no record: the lines it would be allowed to write are kept in proposed.jsonl of the shared state folder, and the next
+  Stop in the main checkout writes them; the gate counts such a message as filed. Nothing is written into another working tree.
+  Gate: check A blocks while a message of this session (its own, never another session's) is unfiled, twice per prompt (session id plus the prompt id of its last message, the
+  last 20 kept in track-block.json), then lets go; check B blocks once when the reply cites an I-, D-, T- or M- id (four digits or more, outside code) that is in neither the
+  record nor the inbox, and once for a refused Update. stop_hook_active is not the bound: Claude Code sets it on every Stop after anyone's block (until-done.py). The reason
+  names the unfiled M- ids with a short scrubbed look at each, what was refused, and the grammar: 6 lines, 1,800 characters at most. A repo without `track:` is never blocked.
+  Not here (later phases): the per-prompt line (capture is async, so it would arrive a turn late; the gate names the ids instead), checks C to E, the view, doctor, archive.
 Off unless the repo's human-only adapter `.claude/smartuse.local.md` has a `track:` line (read the way recall.py reads `handoff:`: one line, the first
 wins, values split on commas, the first one is the folder, empty means docs/track, off / no / false / disabled / none in any case means off). The value is checked as recall.py checks `handoff:`: a relative
 folder inside the project, no `..` part, no drive letter, no leading separator, no network or device spelling, no stream, and no link anywhere on its path
@@ -26,7 +47,7 @@ absorbed_mid_turn; the pass reads the enqueue / dequeue / remove records, and a 
 matched against the inbox by (prompt_id, text) with whitespace collapsed and [image] left out, one inbox row per transcript message (two identical
 messages are two rows). The pass resumes where it ended (track-pass.json: the offset and the last prompt id of the last 20 sessions); a session with no
 bookkeeping yet is read from the last 256 KB only (a session switched on late is not poured into the inbox); a pass reads at least 32 lines and
-stops at 2.4 s (the clock is looked at every 32 lines; the prompt id of a message typed mid-turn is that of the last kept human row, as the hook gets it); a half-written last line is left for the next pass. Stop never blocks and prints nothing.
+stops at 2.4 s (the clock is looked at every 32 lines; the prompt id of a message typed mid-turn is that of the last kept human row, as the hook gets it); a half-written last line is left for the next pass. This pass prints nothing; the gate after it (above) may print a block.
 `track.py --list` (what /smartuse:track prints): `track: N unfiled`, the unfiled rows word for word, id first (a second line of a message indented
 two spaces), then `ack: N`; cut at 9,000 characters, with the count of the rows not shown.
 The project dir is CLAUDE_PROJECT_DIR, else the event's cwd (native_path), else the process cwd (until-done.py's order).
@@ -60,6 +81,7 @@ ACK_WORDS = frozenset(("g", "go", "ok", "yes", "continue"))
 SLASH = re.compile(r"/[A-Za-z][A-Za-z0-9_:.-]*(?:\s|$)")
 ID_ROW = re.compile(rb'^\{"id":\s*"M-(\d{1,9})"', re.M)   # at most 9 digits: int() of a run of thousands raises (the 4,300-digit limit), and a longer id is no id of ours
 M_ID = re.compile(r"\bM-(\d{1,9})\b")
+ANY_ID = re.compile(r"\b[MIDT]-(\d{1,9})\b")
 ASKED = re.compile(r"^[ \t]*-[ \t]*D-[A-Za-z0-9.]+[ \t]*\|[ \t]*asked[ \t]*(?:\||$)", re.M)
 
 
@@ -349,18 +371,25 @@ def track_folder(project, rel):
         return "denied", None
 
 
-def switched_on(project):
-    """-> (True, track folder Path or None) when the adapter has a `track:` line whose value is a plain folder inside the project, else (False, None).
-    A linked worktree with no `track:` line of its own (no adapter, or none with the line) uses the main checkout's adapter and folder, read only."""
+def switched_full(project):
+    """-> (True, track folder Path or None, the project the adapter line was read in, the line's value) when the adapter has a `track:` line whose value is a
+    plain folder inside the project, else (False, None, None, None). A linked worktree with no `track:` line of its own (no adapter, or none with the line)
+    uses the main checkout's adapter and folder."""
     v = adapter_track(project)
     if v is None:   # .claude/*.local.md is gitignored, so a worktree never has one; its own `track:` line, good or bad, wins over the main checkout's
         main = main_checkout(project)
         if main != pathlib.Path(project).resolve():
             project, v = main, adapter_track(main)
     if v is None or v is False:
-        return False, None
+        return False, None, None, None
     st, folder = track_folder(project, v)
-    return (True, folder) if st == "ok" else (False, None)
+    return (True, folder, pathlib.Path(project), v) if st == "ok" else (False, None, None, None)
+
+
+def switched_on(project):
+    """-> (True, track folder Path or None) when the adapter has a `track:` line whose value is a plain folder inside the project, else (False, None)."""
+    on, folder = switched_full(project)[:2]
+    return on, folder
 
 
 def project_dir(data):
@@ -370,12 +399,13 @@ def project_dir(data):
 # ---------------------------------------------------------------- the record files (read only here)
 
 def record_max_id(folder):
-    """The highest M- number named in IDEAS.md, DECISIONS.md or TASKS.md under the track folder (0 when there are none, or no folder)."""
+    """The highest number named by an M-, I-, D- or T- id in IDEAS.md, DECISIONS.md or TASKS.md under the track folder (0 when there are none, or no folder). An item's
+    id carries its message's number (I-0412 comes from M-0412), so an emptied inbox still never gives out a number an item holds."""
     best = 0
     if folder is None:
         return best
     for name in RECORD_FILES:
-        for m in M_ID.finditer(read_small(folder / name, RECORD_READ)):
+        for m in ANY_ID.finditer(read_small(folder / name, RECORD_READ)):
             best = max(best, int(m.group(1)))
     return best
 
@@ -700,41 +730,855 @@ def tail_offset(path):
         return fh.tell()
 
 
+# ---------------------------------------------------------------- P2: filing (Filed: / Update:), the record files, the unfiled gate
+
+KINDS = ("idea", "decision", "task", "none")
+PREFIX = {"idea": "I", "decision": "D", "task": "T"}
+FILE_OF = {"I": "IDEAS.md", "D": "DECISIONS.md", "T": "TASKS.md"}
+NOUN = {"I": "an idea", "D": "a decision", "T": "a task"}
+ALL_STATES = {"I": ("open", "planned", "built", "parked", "dropped"), "D": ("asked", "picked", "accepted", "rejected", "superseded"), "T": ("todo", "doing", "done", "dropped")}
+UPDATE_TO = {"I": ("open", "planned", "built", "parked", "dropped"), "D": ("picked", "accepted", "rejected", "superseded"), "T": ("todo", "doing", "done", "dropped")}
+HEADER = {"IDEAS.md": "# IDEAS: one line per idea, written by the smartuse track hook (change it by saying so in chat, not by hand)",
+          "DECISIONS.md": "# DECISIONS: one line per decision, written by the smartuse track hook (change it by saying so in chat, not by hand)",
+          "TASKS.md": "# TASKS: one line per task, written by the smartuse track hook (change it by saying so in chat, not by hand)"}
+CAP_LINES = 200                # item lines in one record file
+LINE_MAX = 300                 # characters in one item line
+SCOPES_KEPT = 20               # block counters kept in track-block.json
+UNFILED_BLOCKS = 2             # the unfiled gate blocks this many times per prompt, then lets go (D7)
+ONCE_BLOCKS = 1                # check B and a refused Update block once
+TURN_TAIL = 262144             # the end of the transcript read for this turn's own text
+REASON_MAX = 1800              # the block reason, as until-done.py cuts its own
+PROPOSAL_ROWS = 200            # proposed filings kept
+LINE_START = re.compile("^[ \\t\u00a0]*(?:\\*\\*|__)?(Filed|Update)(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(.*)$")   # a line that starts Filed: or Update: (markdown bold marks around the word are fine; as wait-gate.py reads STOPPED:)
+FENCE = re.compile(r"^[ \t]*(?:```|~~~)")
+DASH = re.compile("^(?:[\u2014\u2013][ \\t]*|(?:--|-)[ \\t]+)(.*)$")   # an em dash or an en dash (a space after it is optional), or -- or - followed by a space
+M_TOK = re.compile(r"M-\d{1,9}$")
+ITEM_TOK = re.compile(r"([IDT])-(\d{1,9})(\.\d{1,3})?$")
+CITED = re.compile(r"(?<![A-Za-z0-9_])([IDTM])-(\d{4,9}(?:\.\d{1,3})?)(?![A-Za-z0-9_-])")   # at least four digits: our ids are zero padded, so I-95 or M-16 is no id of ours
+LONG_DIGITS = re.compile(r"(?<![0-9A-Fa-f])\d{8,}(?![0-9A-Fa-f])")   # a digit run that is not part of a commit id
+COMMIT = re.compile(r"[0-9a-fA-F]{7,40}$")
+PATHLINE = re.compile(r"([^\s:]+):(\d{1,7})$")
+NONE_REASON = re.compile(r"(ack|question|chat|duplicate of ([IDTM]-\d{1,9}(?:\.\d{1,3})?))$", re.I)
+SCRUB_TOKEN = re.compile(r"\b(?:sk-|ghp_|gho_|github_pat_|xox[abpr]-|AKIA|AIza)[A-Za-z0-9_-]{8,}")   # recall.py's masks, copied
+EMAIL_HOST = re.compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+EMAIL_LOCAL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+CTRL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def reply_lines(text):
+    """[(`Filed` or `Update`, the rest of the line)] for every line of `text` that starts Filed: or Update: (see LINE_START), outside a fenced code block."""
+    out, fenced = [], False
+    for ln in str(text).replace("\r", "").split("\n"):
+        if FENCE.match(ln):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        m = LINE_START.match(ln)
+        if m:
+            out.append((m.group(1), m.group(2).strip()))
+    return out
+
+
+def prose_of(text):
+    """`text` without fenced code blocks and inline code."""
+    keep, fenced = [], False
+    for ln in str(text).replace("\r", "").split("\n"):
+        if FENCE.match(ln):
+            fenced = not fenced
+            continue
+        if not fenced:
+            keep.append(re.sub(r"`[^`\n]*`", " ", ln))
+    return "\n".join(keep)
+
+
+def secret_hit(s):
+    """True when the text holds a token (recall.py's prefixes), an e-mail address or a digit run of 8 or more that is not part of a commit id."""
+    if SCRUB_TOKEN.search(s):
+        return True
+    for m in EMAIL_HOST.finditer(s):
+        if m.start() > 0 and s[m.start() - 1] in EMAIL_LOCAL:
+            return True
+    return bool(LONG_DIGITS.search(s))
+
+
+def load_terms(project):
+    """The private terms: `.smartuse-terms.local` at the project's root and at the main checkout's, in the format of scripts/term-scan.py (one term per line, a plain
+    substring, any case; `re:` starts a regex; `#` a comment). A missing, unreadable or linked file gives none. Never printed."""
+    out, seen = [], set()
+    for d in (pathlib.Path(project), main_checkout(project)):
+        if str(d) in seen:
+            continue
+        seen.add(str(d))
+        for line in read_small(d / ".smartuse-terms.local", 262144).lstrip("\ufeff").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            pat = line[3:].strip() if line.startswith("re:") else line
+            if not pat:
+                continue
+            try:
+                out.append(re.compile(pat if line.startswith("re:") else re.escape(pat), re.I))
+            except re.error:
+                continue
+    return out
+
+
+def terms_hit(terms, text):
+    plain = CTRL.sub("", text)
+    return any(rx.search(text) or rx.search(plain) for rx in terms)
+
+
+def clean_text(s, n=None):
+    """One plain line for a record: control characters out, whitespace collapsed, a pipe becomes a slash."""
+    s = " ".join(CTRL.sub(" ", str(s)).split()).replace("|", "/")
+    return s if n is None or len(s) <= n else s[:max(0, n - 1)].rstrip() + "\u2026"
+
+
+def snip(text, terms, n=48):
+    """A message as it is named in a block reason: one line, tokens, addresses and long numbers masked, cut at n; `...` when it holds a private term."""
+    s = " ".join(CTRL.sub(" ", str(text)).split())[:n + 40]
+    if terms_hit(terms, s):
+        return "\u2026"
+    s = re.sub(r"\d{8,}", "[number]", SCRUB_TOKEN.sub("[secret]", s))
+    if "@" in s:
+        s = re.sub(r"[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+", "[email]", s)
+    return s if len(s) <= n else s[:n - 1].rstrip() + "\u2026"
+
+
+def take(s):
+    """The first word of `s` and the rest."""
+    m = re.match(r"[ \t]*(\S+)(.*)$", s, re.S)
+    return (m.group(1), m.group(2)) if m else ("", "")
+
+
+def dash_text(rest):
+    """The text after the dash of `rest`, or None when there is no dash or nothing after it."""
+    m = DASH.match(rest.lstrip(" \t"))
+    t = m.group(1).strip() if m else ""
+    return t or None
+
+
+def commit_known(project, sha):
+    """True when a 40-hex id that starts with `sha` is named in this clone's logs: .git/logs/HEAD, the branch logs and the logs of the linked worktrees (file reads only,
+    the last 512 KB of each, at most 60 files). Unreadable or not found: False (the id is then kept and marked unverified)."""
+    sha = sha.lower()
+    try:
+        g = pathlib.Path(project) / ".git"
+        if path_kind(str(g)) != "dir":
+            return False
+        files = [g / "logs" / "HEAD"]
+        roots = [g / "logs" / "refs" / "heads"]
+        wt = g / "worktrees"
+        if path_kind(str(wt)) == "dir":
+            for e in sorted(os.listdir(str(wt)))[:20]:
+                files.append(wt / e / "logs" / "HEAD")
+        while roots and len(files) < 60:
+            r = roots.pop()
+            if path_kind(str(r)) != "dir":
+                continue
+            for e in sorted(os.listdir(str(r)))[:40]:
+                q = r / e
+                k = path_kind(str(q))
+                if k == "file":
+                    files.append(q)
+                elif k == "dir" and len(roots) < 8:
+                    roots.append(q)
+        for f in files[:60]:
+            if path_kind(str(f)) != "file":
+                continue
+            with open(str(f), "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                fh.seek(max(0, size - 524288))
+                data = fh.read().decode("utf-8", "replace")
+            for m in re.finditer(r"\b[0-9a-f]{40}\b", data):
+                if m.group(0).startswith(sha):
+                    return True
+    except Exception:
+        pass
+    return False
+
+
+def path_line(project, rel, n):
+    """-> "" when `rel` is a plain file inside `project` (no link on its way, no .. part) that has a line number `n`; else the reason: "<rel> does not exist" or "<rel> has no line <n>"."""
+    try:
+        cur = str(project)
+        for part in rel.split("/"):
+            cur = os.path.join(cur, part)
+            if path_kind(cur) not in ("dir", "file"):
+                return "%s does not exist" % rel
+        if path_kind(cur) != "file":
+            return "%s does not exist" % rel
+        base = os.path.realpath(str(project))
+        real = os.path.realpath(cur)
+        if os.path.commonpath([os.path.normcase(base), os.path.normcase(real)]) != os.path.normcase(base):
+            return "%s does not exist" % rel
+        with open(cur, "rb") as fh:
+            data = fh.read(4194304)
+        lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        return "" if 1 <= n <= lines else "%s has no line %d" % (rel, n)
+    except (OSError, ValueError):
+        return "%s does not exist" % rel
+
+
+def valid_rel(s):
+    """True for a relative path as text: no drive, no leading separator, no `..` or empty part, no colon, no control character."""
+    return bool(s) and not (s[0] in "/\\" or re.match(r"[A-Za-z]:", s) or ":" in s or "\\" in s or CTRL.search(s)) and all(p not in ("", ".", "..") for p in s.split("/"))
+
+
+class Record(object):
+    """The three record files under the track folder, read whole, changed in memory, written back by commit(): each a list of lines (hand-made lines kept as they
+    are), replaced atomically, the last good copy kept in the state folder. A file that is a link, a folder or over RECORD_READ bytes is `bad`: nothing is written to it."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.f = {}
+        for name in RECORD_FILES:
+            d = {"lines": [], "nl": "\n", "exists": False, "bad": None, "dirty": False, "orig": None}
+            if folder is not None:
+                p = str(folder / name)
+                k = path_kind(p)
+                if k == "file":
+                    try:
+                        raw = open(p, "rb").read(RECORD_READ + 1)
+                        if len(raw) > RECORD_READ:
+                            d["bad"] = "is over %d bytes" % RECORD_READ
+                        else:
+                            text = raw.decode("utf-8", "surrogateescape")
+                            d["nl"] = "\r\n" if "\r\n" in text else "\n"
+                            d["lines"] = text.split(d["nl"])
+                            if d["lines"] and d["lines"][-1] == "":
+                                d["lines"].pop()
+                            d["exists"], d["orig"] = True, raw
+                    except OSError:
+                        d["bad"] = "cannot be read"
+                elif k != "missing":
+                    d["bad"] = "is not a plain file (a link or a folder)"
+            self.f[name] = d
+
+    def entries(self):
+        """[(file name, line number, id, fields)] of the item lines."""
+        out = []
+        for name in RECORD_FILES:
+            for i, ln in enumerate(self.f[name]["lines"]):
+                if ln.startswith("- "):
+                    fl = ln[2:].split(" | ")
+                    if len(fl) >= 4 and ITEM_TOK.match(fl[0]):
+                        out.append((name, i, fl[0], fl))
+        return out
+
+    def find(self, iid):
+        for name, i, x, fl in self.entries():
+            if x == iid:
+                return name, i, fl
+        return None
+
+    def count(self, name):
+        return sum(1 for e in self.entries() if e[0] == name)
+
+    def family(self, base_id):
+        """The items that came from one message and kind: I-0412, I-0412.2, ..."""
+        return [e for e in self.entries() if e[2] == base_id or e[2].startswith(base_id + ".")]
+
+    def put(self, name, i, line):
+        d = self.f[name]
+        if i is None:
+            d["lines"].append(line)
+        elif d["lines"][i] == line:
+            return False
+        else:
+            d["lines"][i] = line
+        d["dirty"] = True
+        return True
+
+    def commit(self, base, rel, sdir):
+        """Write every changed file: the folder made if it is missing (each part looked at, a link is refused), the last good copy to the state folder, then a temp file in
+        the folder and an atomic replace. True when all went through."""
+        dirty = [n for n in RECORD_FILES if self.f[n]["dirty"]]
+        if not dirty:
+            return True
+        folder = self.folder
+        if folder is None:
+            cur = str(base)
+            for part in folder_text(base, rel).split("/"):
+                cur = os.path.join(cur, part)
+                k = path_kind(cur)
+                if k == "missing":
+                    os.mkdir(cur)
+                elif k != "dir":
+                    return False
+            st, folder = track_folder(base, rel)
+            if st != "ok" or folder is None:
+                return False
+            self.folder = folder
+        for name in dirty:
+            d = self.f[name]
+            if d["bad"]:
+                return False
+            lines = list(d["lines"])
+            if not d["exists"] and not any(ln.startswith("# ") for ln in lines):
+                lines.insert(0, HEADER[name])
+            data = (d["nl"].join(lines) + d["nl"]).encode("utf-8", "surrogateescape")
+            if d["orig"] is not None:
+                write_bytes(sdir / (name + ".bak"), d["orig"])
+            if not write_new(folder / name, data):
+                return False
+        return True
+
+
+def write_bytes(path, data):
+    """Atomic: a temp file beside it, then os.replace (retried on Windows while another process has the file open). Never raises; True when done."""
+    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    try:
+        with open(str(tmp), "wb") as fh:
+            fh.write(data)
+        for attempt in range(5):
+            try:
+                os.replace(str(tmp), str(path))
+                return True
+            except OSError:
+                if attempt < 4:
+                    time.sleep(0.02)
+    except OSError:
+        pass
+    try:
+        os.unlink(str(tmp))
+    except OSError:
+        pass
+    return False
+
+
+def write_new(path, data):
+    """write_bytes for a file in the repo: the temp file is made with O_EXCL (a name that already exists, a planted link included, is never opened), and the target must be
+    a plain file or missing when it is replaced. True when done."""
+    if path_kind(str(path)) not in ("missing", "file"):
+        return False
+    tmp = path.with_name("." + path.name + ".%d.tmp" % os.getpid())
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+        try:
+            view = memoryview(data)
+            while len(view):
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+        for attempt in range(5):
+            try:
+                if path_kind(str(path)) not in ("missing", "file"):
+                    break
+                os.replace(str(tmp), str(path))
+                return True
+            except OSError:
+                if attempt < 4:
+                    time.sleep(0.02)
+    except OSError:
+        pass
+    try:
+        os.unlink(str(tmp))
+    except OSError:
+        pass
+    return False
+
+
+def update_rows(inbox, updates):
+    """Rewrite inbox.jsonl with the rows in `updates` ({M- id: {field: value}}) changed and every other line byte for byte as it was. True when done (or nothing to do)."""
+    if not updates:
+        return True
+    try:
+        raw = open(str(inbox), "rb").read()
+    except OSError:
+        return False
+    out = []
+    for ln in raw.split(b"\n"):
+        if ID_ROW.match(ln):
+            try:
+                row = json.loads(ln.decode("utf-8", "replace"))
+            except Exception:
+                row = None
+            if isinstance(row, dict) and row.get("id") in updates:
+                row.update(updates[row["id"]])
+                ln = json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+        out.append(ln)
+    return write_bytes(pathlib.Path(inbox), b"\n".join(out))
+
+
+class Filer(object):
+    """Applies Filed: and Update: lines to a Record and to the inbox rows (in memory: commit() writes). Every refusal is (label, reason, whether the line came from the final
+    reply); a refused line writes nothing."""
+
+    def __init__(self, base, rec, rmap, terms, today):
+        self.base, self.rec, self.rmap, self.terms, self.today = base, rec, rmap, terms, today
+        self.refusals, self.updates = [], {}
+
+    def refuse(self, label, reason, final):
+        if (label, reason, final) not in self.refusals:
+            self.refusals.append((label, reason, final))
+        return False
+
+    def row_state(self, mid):
+        r = self.rmap.get(mid)
+        return None if r is None else self.updates.get(mid, {}).get("state", r.get("state"))
+
+    def mark(self, mid, state, **kw):
+        u = self.updates.setdefault(mid, {})
+        u["state"] = state
+        u.update(kw)
+        return u
+
+    def apply(self, kind, body, final, n):
+        """One line. Returns True when it was well formed and allowed (written, or already there)."""
+        tok = take(body)[0]
+        ident = tok if (M_TOK.match(tok) if kind == "Filed" else ITEM_TOK.match(tok)) else ""
+        label = "%s %s" % (kind, ident) if ident else "%s line %d" % (kind, n)
+        if terms_hit(self.terms, body):
+            return self.refuse(label, "holds a private term (not shown)", final)
+        if secret_hit(body):
+            return self.refuse(label, "holds a token, an e-mail address or a long number", final)
+        return self.filed(body, label, final) if kind == "Filed" else self.update(body, label, final)
+
+    # ---- Filed:
+    def filed(self, body, label, final):
+        mtok, rest = take(body)
+        if not M_TOK.match(mtok):
+            return self.refuse(label, "needs an M- id first", final)
+        ktok, rest = take(rest)
+        kind = ktok.lower()
+        if kind not in KINDS:
+            return self.refuse(label, "kind must be idea, decision, task or none", final)
+        sub = None
+        if kind == "decision":
+            stok, rest = take(rest)
+            sub = stok.lower()
+            if sub not in ("asked", "picked"):
+                return self.refuse(label, "decision needs asked or picked", final)
+        text = dash_text(rest)
+        if text is None:
+            return self.refuse(label, "needs a dash and one plain line", final)
+        mid = "M-%04d" % int(mtok[2:])
+        if mid not in self.rmap:
+            return self.refuse(label, "%s is not in the inbox" % mtok, final)
+        if kind == "none":
+            m = NONE_REASON.match(text.rstrip(". \t"))
+            if not m:
+                return self.refuse(label, "none needs a reason: ack, question, chat or duplicate of <id>", final)
+            if m.group(2) and not self.exists(m.group(2)):
+                return self.refuse(label, "duplicate of an id that is not in the record", final)
+            if self.row_state(mid) in ("filed", "none"):
+                return True
+            self.mark(mid, "none", reason=m.group(1).lower() if not m.group(2) else "duplicate of " + m.group(2))
+            return True
+        pre = PREFIX[kind]
+        extras = []
+        title = text
+        if kind == "decision":
+            mp = re.search(r"(?:^|\s)pick:[ \t]*(.*)$", text)
+            if mp:
+                title = text[:mp.start()].strip()
+                if mp.group(1).strip():
+                    extras.append("pick " + clean_text(mp.group(1)))
+            if not title:
+                return self.refuse(label, "needs a dash and one plain line", final)
+        elif kind == "task":
+            parts = [x.strip() for x in text.split("|")]
+            title = parts[0]
+            for x in parts[1:]:
+                low = x.lower()
+                if low.startswith("done when"):
+                    extras.append("done when " + clean_text(x[9:].lstrip(": \t")))
+                elif low.startswith("plan "):
+                    pl = PATHLINE.match(x[5:].strip())
+                    if not pl or not valid_rel(pl.group(1)):
+                        return self.refuse(label, "plan must be a relative path:line", final)
+                    extras.append("plan " + pl.group(1) + ":" + pl.group(2))
+                else:
+                    return self.refuse(label, "unknown part (use done when: ... | plan <path:line>)", final)
+            if not title:
+                return self.refuse(label, "needs a dash and one plain line", final)
+        name = FILE_OF[pre]
+        if self.rec.f[name]["bad"]:
+            return self.refuse(label, "%s %s: nothing written" % (name, self.rec.f[name]["bad"]), final)
+        base_id = "%s-%s" % (pre, mid[2:])
+        state = "asked" if sub == "asked" else "picked" if sub == "picked" else "open" if kind == "idea" else "todo"
+        family = self.rec.family(base_id)
+        want = clean_text(title)
+        for name2, i, iid, fl in family:
+            have = fl[3]
+            if have == want or (have.endswith("\u2026") and want.startswith(have[:-1])):
+                self.mark_item(mid, iid)
+                return True
+        if self.rec.count(name) >= CAP_LINES:
+            return self.refuse(label, "%s is full (%d lines)" % (name, CAP_LINES), final)
+        iid = base_id
+        if family:
+            iid = base_id + "." + str(max([1] + [int(e[2].split(".")[1]) if "." in e[2] else 1 for e in family]) + 1)
+        self.rec.put(name, None, fit_line([iid, state, self.today, want] + extras))
+        self.mark_item(mid, iid)
+        return True
+
+    def mark_item(self, mid, iid):
+        r = self.rmap.get(mid) or {}
+        cur = list(self.updates.get(mid, {}).get("items") or r.get("items") or [])
+        if iid not in cur:
+            cur.append(iid)
+        self.mark(mid, "filed", items=cur)
+
+    def exists(self, xid):
+        return xid in self.rmap or self.rec.find(xid) is not None
+
+    # ---- Update:
+    def update(self, body, label, final):
+        itok, rest = take(body)
+        mt = ITEM_TOK.match(itok)
+        if not mt:
+            return self.refuse(label, "needs an I-, D- or T- id first", final)
+        pre = mt.group(1)
+        found = self.rec.find(itok)
+        if found is None:
+            return self.refuse(label, "%s is not in the record" % itok, final)
+        name, idx, fl = found
+        stok, rest = take(rest)
+        state = stok.lower()
+        if state not in UPDATE_TO[pre]:
+            if state in ALL_STATES[pre]:
+                return self.refuse(label, "%s cannot be set by an Update" % state, final)
+            return self.refuse(label, "%s is not a state of %s" % (state or "(none)", NOUN[pre]), final)
+        if rest.strip() and dash_text(rest) is None and not DASH.match(rest.lstrip(" \t")):
+            return self.refuse(label, "needs a dash before the detail", final)
+        detail = dash_text(rest) or ""
+        if self.rec.f[name]["bad"]:
+            return self.refuse(label, "%s %s: nothing written" % (name, self.rec.f[name]["bad"]), final)
+        extras = [e for e in fl[4:]]
+
+        def setx(key, value):
+            extras[:] = [e for e in extras if not (e == key or e.startswith(key + " "))]
+            if value:
+                extras.append(key + " " + value)
+        if state in ("parked", "dropped"):
+            if not detail:
+                return self.refuse(label, "%s needs a reason" % state, final)
+            setx("note", clean_text(detail))
+        elif state in ("built", "done"):
+            ev = self.evidence(detail)
+            if isinstance(ev, str) and ev.startswith("\x00"):
+                return self.refuse(label, ev[1:], final)
+            setx("evidence", ev)
+        elif state in ("accepted", "rejected"):
+            mm = re.search(r"\bM-\d{1,9}\b", detail)
+            if not mm:
+                return self.refuse(label, "%s needs the M- id of the owner's answer" % state, final)
+            mid = "M-%04d" % int(mm.group(0)[2:])
+            if mid not in self.rmap:
+                return self.refuse(label, "%s is not in the inbox" % mm.group(0), final)
+            if self.row_state(mid) == "ack":
+                return self.refuse(label, "%s is not an answer (an acknowledgement)" % mid, final)
+            if int(mid[2:]) <= int(mt.group(2)):
+                return self.refuse(label, "%s must come after the decision (%s)" % (mid, itok), final)
+            setx("answer", mid)
+        elif state == "superseded":
+            md = re.search(r"\bD-\d{1,9}(?:\.\d{1,3})?\b", detail)
+            if not md:
+                return self.refuse(label, "superseded needs the D- id that replaces it", final)
+            if self.rec.find(md.group(0)) is None:
+                return self.refuse(label, "%s is not in the record" % md.group(0), final)
+            setx("note", "superseded by " + md.group(0))
+        elif state == "picked":
+            if not detail:
+                return self.refuse(label, "picked needs the pick", final)
+            mp = re.search(r"(?:^|\s)pick:[ \t]*(.*)$", detail)
+            setx("pick", clean_text(mp.group(1) if mp and mp.group(1).strip() else detail))
+        elif state == "planned":
+            ids = re.findall(r"\bT-\d{1,9}(?:\.\d{1,3})?\b", detail)
+            for t in ids:
+                if self.rec.find(t) is None:
+                    return self.refuse(label, "%s is not in the record" % t, final)
+            if ids:
+                setx("links", " ".join(ids))
+            elif detail:
+                setx("note", clean_text(detail))
+        elif detail:   # open, todo, doing
+            setx("note", clean_text(detail))
+        self.rec.put(name, idx, fit_line([fl[0], state, fl[2], fl[3]] + extras))
+        return True
+
+    def evidence(self, detail):
+        """The evidence text of a done / built Update: a commit id or an existing path:line (a leading "\\x00" marks a refusal reason)."""
+        head, _sep, tail = detail.partition(" | ")
+        toks = head.split()
+        reason, commit, ok_path = None, None, None
+        for t in toks:
+            pl = PATHLINE.match(t)
+            if pl and valid_rel(pl.group(1)):
+                why = path_line(self.base, pl.group(1), int(pl.group(2)))
+                if not why:
+                    ok_path = t
+                    break
+                reason = reason or why
+            elif COMMIT.match(t) and re.search(r"\d", t) and commit is None:
+                commit = t
+        if ok_path:
+            ev = ok_path
+        elif commit:
+            ev = commit + ("" if commit_known(self.base, commit) else " unverified")
+        elif reason:
+            return "\x00" + reason
+        else:
+            return "\x00needs a commit id or an existing path:line"
+        t = clean_text(tail)
+        return ev + (": " + t if t else "")
+
+
+def fit_line(fields):
+    """The item line `- id | state | date | text | extras...` cut to LINE_MAX characters: the longest of the free fields (text, then extras) is cut with an ellipsis first."""
+    fields = [clean_text(x) if i >= 3 else x for i, x in enumerate(fields)]
+    while True:
+        line = "- " + " | ".join(fields)
+        over = len(line) - LINE_MAX
+        if over <= 0:
+            return line
+        i = max(range(3, len(fields)), key=lambda k: len(fields[k]))
+        cut = max(12, len(fields[i]) - over)
+        if cut >= len(fields[i]):
+            return line[:LINE_MAX - 1] + "\u2026"
+        fields[i] = fields[i][:cut - 1].rstrip() + "\u2026"
+
+
+def turn_texts(tp, deadline):
+    """The assistant text blocks of this turn (after the last human prompt), from the last TURN_TAIL bytes of the transcript; [] when it cannot be read."""
+    out = []
+    try:
+        size = os.path.getsize(tp)
+        with open(tp, "rb") as fh:
+            if size > TURN_TAIL:
+                fh.seek(size - TURN_TAIL)
+                fh.readline()
+            i = 0
+            for raw in fh:
+                i += 1
+                if i >= MIN_LINES and not (i & 31) and time.monotonic() > deadline:
+                    break
+                if b'"assistant"' not in raw and b'"user"' not in raw:
+                    continue
+                if b'"isSidechain":true' in raw:
+                    continue
+                try:
+                    r = json.loads(raw.decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                if not isinstance(r, dict) or r.get("isSidechain"):
+                    continue
+                t = r.get("type")
+                if t == "user":
+                    if any(b.get("type") == "tool_result" for b in blocks(r)) or r.get("rowSource") in SKIP_ROWSOURCE:
+                        continue
+                    m = r.get("message")
+                    text = user_text(m.get("content") if isinstance(m, dict) else None)
+                    o = r.get("origin")
+                    if is_human(r, text, (o.get("kind") if isinstance(o, dict) else None), r.get("turnOrigin")) and not text.lstrip().startswith(SKIP_TAGS):
+                        out = []
+                elif t == "assistant":
+                    out += [b["text"] for b in blocks(r) if b.get("type") == "text" and isinstance(b.get("text"), str)]
+    except Exception:
+        return []
+    return out
+
+
+def block_reason(unfiled, terms, refusals, unknown):
+    """The block reason: at most 6 lines and REASON_MAX characters. Plain text for Claude: the unfiled ids with a short scrubbed look at each, what was refused (never the text
+    of a refused line), the grammar."""
+    out = []
+    if unfiled:
+        shown, used = [], 0
+        for r in unfiled:
+            s = '%s "%s"' % (r.get("id", "M-????"), snip(r.get("text", ""), terms))
+            if len(shown) >= 8 or used + len(s) > 640:
+                break
+            shown.append(s)
+            used += len(s) + 3
+        more = len(unfiled) - len(shown)
+        out.append("track: %d message%s of this session not filed yet: %s%s" % (len(unfiled), "" if len(unfiled) == 1 else "s", " \u00b7 ".join(shown), " (+%d more)" % more if more else ""))
+    else:
+        out.append("track: part of your reply was not understood.")
+    if refusals:
+        out.append(("Refused, nothing written: " + "; ".join("%s %s" % (a, b) for a, b in refusals))[:520])
+    if unknown:
+        out.append("Not in the record or the inbox: %s. Check the id, or file it first." % ", ".join(unknown[:8]))
+    if unfiled:
+        first = unfiled[0].get("id", "M-0001")
+        out.append("End your reply with one line per item, a message may have several: Filed: %s idea \u2014 <one plain line, no private names>" % first)
+        out.append("Other kinds: decision asked|picked \u2014 <question> pick: <a>, <b> \u00b7 task \u2014 <title> | done when: 1 ... 2 ... | plan <path:line> \u00b7 none \u2014 ack|question|chat|duplicate of <id>")
+        out.append("Later moves: Update: I-%s parked|dropped \u2014 <reason> \u00b7 D-%s accepted|rejected \u2014 <M- id of the owner's answer> \u00b7 T-%s done \u2014 <commit id or path:line>" % ((first[2:],) * 3))
+    return "\n".join(out[:6])[:REASON_MAX]
+
+
+def read_props(path):
+    """The proposed filings of worktree sessions: [{at, session_id, line}], oldest first; at most PROPOSAL_ROWS."""
+    out = []
+    try:
+        if path_kind(str(path)) != "file":
+            return out
+        for raw in open(str(path), "rb"):
+            try:
+                r = json.loads(raw.decode("utf-8", "replace"))
+            except Exception:
+                continue
+            if isinstance(r, dict) and isinstance(r.get("line"), str):
+                out.append(r)
+    except OSError:
+        pass
+    return out[-PROPOSAL_ROWS:]
+
+
+def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
+    """At Stop, in one locked step: write the Filed: / Update: lines of the reply, then check. Returns the block JSON text, or None.
+    Lines come from the final reply (last_assistant_message, exact: plan section 5a, E2) and from this turn's earlier assistant text; a refused line of an earlier text is
+    dropped without a word, one of the final reply is reported. A linked worktree's session writes no record (plan 3.7: no hook writes into another working tree): the
+    lines it would be allowed to write go to proposed.jsonl, and the next Stop in the main checkout writes them; the gate counts a message with a proposal as filed.
+    Check A: a message of this session still unfiled blocks, twice per prompt, then lets go. Check B: an id the reply cites that is in neither the record nor the inbox
+    blocks once, and so does a refused Update. stop_hook_active is not the bound (until-done.py: it is true after anyone's block): the per-prompt counter in
+    track-block.json is, with Claude Code's own cap of 8 outside it."""
+    if state_linked(sdir):
+        return None
+    final = data.get("last_assistant_message")
+    final = final if isinstance(final, str) and final.strip() else None
+    turn = turn_texts(tp, t0 + SCAN_S) if isinstance(tp, str) and tp and os.path.isfile(tp) else []
+    if final is None and turn:
+        final = turn[-1]
+    texts = turn + ([final] if final is not None and (not turn or turn[-1] != final) else [])
+    final_set = set(reply_lines(final)) if final is not None else set()
+    entries, seen = [], set()
+    for t in texts:
+        for kb in reply_lines(t):
+            if kb not in seen:
+                seen.add(kb)
+                entries.append((kb[0], kb[1], kb in final_set))
+    cites = sorted(set("%s-%s" % m for m in CITED.findall(prose_of(final)))) if final is not None else []
+    inbox, prop_path = sdir / "inbox.jsonl", sdir / "proposed.jsonl"
+    linked = main_checkout(project) != pathlib.Path(project).resolve()
+    has_props = not linked and path_kind(str(prop_path)) == "file" and os.path.getsize(str(prop_path)) > 0
+    if not (entries or cites or has_props or any(r.get("state") == "unfiled" and str(r.get("session_id") or "") == sid for r in inbox_rows(inbox))):
+        return None
+    if time.monotonic() - t0 > BUDGET_S - 0.5:
+        return None   # no time left to take the lock and write: a gate lets the stop through
+    fd = lock(sdir)
+    if fd is None:
+        return None
+    try:
+        rows = [r for r in inbox_rows(inbox) if isinstance(r.get("id"), str)]
+        rmap = dict((r["id"], r) for r in rows)
+        terms = load_terms(project)
+        rec = Record(folder)
+        fl = Filer(base, rec, rmap, terms, datetime.date.today().isoformat())
+        covered = set()
+        if linked:
+            props = read_props(prop_path)
+            have = set((p.get("session_id"), p.get("line")) for p in props)
+            new = []
+            for n, (kind, body, fin) in enumerate(entries, 1):
+                if fl.apply(kind, body, fin, n):   # the same checks, on a copy of the record that is never written
+                    line = "%s: %s" % (kind, body)
+                    if (sid, line) not in have:
+                        have.add((sid, line))
+                        new.append({"at": now_iso(), "session_id": sid, "line": line})
+            if new:
+                append_bytes(prop_path, "".join(json.dumps(p, ensure_ascii=False, separators=(",", ":")) + "\n" for p in new).encode("utf-8", "replace"))
+            for p in read_props(prop_path):
+                t = take(p["line"][7:])[0] if p["line"].startswith("Filed: ") and p.get("session_id") == sid else ""
+                if M_TOK.match(t):
+                    covered.add("M-%04d" % int(t[2:]))
+        else:
+            props = read_props(prop_path)
+            for p in props:   # the proposals of worktree sessions go first, quietly: a refused one is dropped
+                k, _sep, b = p["line"].partition(": ")
+                if k in ("Filed", "Update"):
+                    fl.apply(k, b.strip(), False, 0)
+            for n, (kind, body, fin) in enumerate(entries, 1):
+                fl.apply(kind, body, fin, n)
+            if rec.commit(base, rel, sdir):
+                fl.updates = dict((m, u) for m, u in fl.updates.items() if any(rmap[m].get(k) != v for k, v in u.items()))
+                if not update_rows(inbox, fl.updates):
+                    fl.updates = {}   # the record is written and the rows are not: the next Stop finds the same lines and marks the rows
+                elif props:
+                    try:
+                        os.unlink(str(prop_path))
+                    except OSError:
+                        pass
+            else:
+                fl.updates = {}
+                fl.refusals.append(("Filed lines", "could not be written (the track folder or a record file is not writable)", True))
+            for m, u in fl.updates.items():
+                rmap[m] = dict(rmap[m], **u)
+        unfiled = [rmap[r["id"]] for r in rows if rmap[r["id"]].get("state") == "unfiled" and str(r.get("session_id") or "") == sid and r["id"] not in covered]
+        refusals = [(a + ":", b) for a, b, fin in fl.refusals if fin]
+        known = set(rmap) | set(e[2] for e in rec.entries())
+        unknown = [c for c in cites if c not in known]
+        once = bool(unknown or refusals)
+        if not unfiled and not once:
+            return None
+        mine = [r for r in rows if str(r.get("session_id") or "") == sid]
+        scope = "%s:%s" % (sid, (mine[-1].get("prompt_id") or mine[-1].get("id")) if mine else "start")   # one scope per session and prompt
+        scopes = (read_dict(sdir / "track-block.json") or {}).get("scopes")
+        scopes = scopes if isinstance(scopes, dict) else {}
+        cur = scopes.get(scope)
+        n = cur.get("n") if isinstance(cur, dict) else 0
+        n = n if isinstance(n, int) and not isinstance(n, bool) else 0
+        if not ((unfiled and n < UNFILED_BLOCKS) or (once and n < ONCE_BLOCKS)):
+            return None
+        scopes.pop(scope, None)
+        scopes[scope] = {"n": n + 1, "at": now_iso()}
+        while len(scopes) > SCOPES_KEPT:
+            scopes.pop(next(iter(scopes)))
+        write_json(sdir / "track-block.json", {"v": 1, "scopes": scopes})
+        return json.dumps({"decision": "block", "reason": block_reason(unfiled, terms, refusals, unknown)})
+    finally:
+        unlock(fd)
+
+
 # ---------------------------------------------------------------- events
 
+def second_net(sdir, folder, sid, tp, t0):
+    """The Stop pass over the transcript (P1): adds the human messages the inbox lacks. Writes nothing when there is nothing to add."""
+    if not isinstance(tp, str) or not tp or not os.path.isfile(tp):
+        return
+    key = sid or os.path.basename(tp)
+    passes = (read_dict(sdir / "track-pass.json") or {}).get("passes")
+    cur = passes.get(key) if isinstance(passes, dict) else None
+    known = isinstance(cur, dict) and cur.get("path") == tp and isinstance(cur.get("offset"), int) and not isinstance(cur.get("offset"), bool)
+    offset, pid = (cur["offset"], str(cur.get("pid") or "")) if known else (tail_offset(tp), "")
+    res = scan_transcript(tp, offset, pid, t0 + SCAN_S)
+    if not res["entries"] and not (known and res["offset"] != offset):
+        return   # nothing to add, and no bookkeeping to move: nothing is written
+    entries = [dict(e, session_id=sid) for e in res["entries"]]
+    capture(sdir, folder, entries, dedupe=True, cursor=(key, {"offset": res["offset"], "pid": res["pid"], "path": tp}))
+
+
 def handle_event(data):
-    """One hook event. UserPromptSubmit stores the prompt; Stop runs the transcript pass. Prints nothing, never raises."""
+    """One hook event. UserPromptSubmit stores the prompt and prints nothing. Stop runs the transcript pass, then the filing and the unfiled gate (stop_gate): it returns the
+    block JSON text (the caller prints it) or None. Never raises."""
     try:
         t0 = time.monotonic()
         if not isinstance(data, dict) or data.get("hook_event_name") not in ("UserPromptSubmit", "Stop") or data.get("agent_id"):
-            return
+            return None
         project = project_dir(data)
-        on, folder = switched_on(project)
+        on, folder, base, rel = switched_full(project)
         if not on:
-            return
+            return None
         sid = str(data.get("session_id") or "")
         sdir = state_dir(project)
         if data.get("hook_event_name") == "UserPromptSubmit":
-            # hooks.json runs this event "async": true (plan section 5a, E3: live it waited 357 to 640 ms, over the 0.5 s limit), so the per-prompt line P2 adds will arrive a turn late
+            # hooks.json runs this event "async": true (plan section 5a, E3: live it waited 357 to 640 ms, over the 0.5 s limit): no per-prompt line (it would arrive a turn late);
+            # the Stop gate names the unfiled messages instead
             text = data.get("prompt")
             if isinstance(text, str):
                 capture(sdir, folder, [{"session_id": sid, "prompt_id": data.get("prompt_id"), "text": text}])
-            return
+            return None
         tp = native_path(data.get("transcript_path") or "")
-        if not isinstance(tp, str) or not tp or not os.path.isfile(tp):
-            return
-        key = sid or os.path.basename(tp)
-        passes = (read_dict(sdir / "track-pass.json") or {}).get("passes")
-        cur = passes.get(key) if isinstance(passes, dict) else None
-        known = isinstance(cur, dict) and cur.get("path") == tp and isinstance(cur.get("offset"), int) and not isinstance(cur.get("offset"), bool)
-        offset, pid = (cur["offset"], str(cur.get("pid") or "")) if known else (tail_offset(tp), "")
-        res = scan_transcript(tp, offset, pid, t0 + SCAN_S)
-        if not res["entries"] and not (known and res["offset"] != offset):
-            return   # nothing to add, and no bookkeeping to move: nothing is written
-        entries = [dict(e, session_id=sid) for e in res["entries"]]
-        capture(sdir, folder, entries, dedupe=True, cursor=(key, {"offset": res["offset"], "pid": res["pid"], "path": tp}))
+        try:
+            second_net(sdir, folder, sid, tp, t0)
+        except Exception:
+            pass
+        return stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0)
     except Exception:
-        pass
+        return None
 
 
 # ---------------------------------------------------------------- --list
@@ -794,7 +1638,9 @@ def main():
         data = stdin_json()
     except Exception:
         return
-    handle_event(data)
+    out = handle_event(data)
+    if out:
+        emit(out + "\n")
 
 
 if __name__ == "__main__":
