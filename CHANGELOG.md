@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.9 — unreleased, "the hooks file"
+## 0.7.9 — 2026-12-02, "the hooks file"
 The README's floor moves from Claude Code 2.1.300 to 2.1.332: the new `!`-line guard exists only from that version, and every measure since 0.7.6 was taken on it. Only the README badge states the floor; nothing in Claude Code tells an older version at run time (it updates itself by default). On 2.1.331 and 2.1.300 the new entry is ignored with a warning in the debug log, and the rest of the hooks file still loads (a SessionStart hook fired); tool and Stop hooks were not exercised (no sign-in, no model call). No new rule, gate, adapter key or option; `bash-guard.py` is unchanged. Plan: `docs/notes/0.7.9-plan.md`.
 - **A skill's `!` lines reach the guard** (F2, `hooks.json`). Claude Code runs a skill's `!` lines as the skill loads, before any `PreToolUse` hook, so bash-guard never saw them. A new `PreSkillShellCommand` entry (matcher `Bash|PowerShell`, the guard's own command, 10 s) hands each line to the guard first: the same rules, the fresh-source gate, the paid check and the switches as for a Bash call. A denied line does not run, and Claude Code prints `[not run: blocked by hook: <reason>]` in its place; the skill still loads. It covers every skill of every plugin and the user's own, not only smartuse's. None of our eight skills' lines was refused. A skill line run by a subagent takes the adapter's go only.
 - **Doctor proves it** (F2). `/smartuse:doctor` runs one harmless canary `!` line and prints a last line, `!-line guard: live — <reason>`, `not live` or `unclear`. It shows one `Not run in …` line each time: that line is the proof.
@@ -15,8 +15,9 @@ The README's floor moves from Claude Code 2.1.300 to 2.1.332: the new `!`-line g
   - A skill line that holds a denied command, in any plugin's skill, is refused with the reason shown, as a Bash call is. One line each; the skill still loads. Rules off reaches it unless the rule is always on.
   - A Python that cannot start isolated loses its `PYTHON*` names but a few on the second try (above).
   - `plugins/smartuse/docs/security-profiles.md` prints the new start text (`bash -p`).
-- **Counts and versions.** The badge said 6429 hook + 36 bench; it now says TESTCOUNT hook + 36 bench, PASS only, by the same rule (the ten hook suites of this release's T2, plus `36 bench`). Plugin and marketplace 0.7.9. `README.md`, `SECURITY.md`, `plugins/smartuse/README.md`, `docs/ROADMAP.md` and `docs/STATUS.md` follow.
-- Tests, PASS only: SUITELINE
+- **Counts and versions.** The badge said 6429 hook + 36 bench; it now says 6730 hook + 36 bench, PASS only, by the same rule (the ten hook suites of this release's T2, plus `36 bench`). Plugin and marketplace 0.7.9. `README.md`, `SECURITY.md`, `plugins/smartuse/README.md`, `docs/ROADMAP.md` and `docs/STATUS.md` follow.
+- **T3, a fresh review** (2026-12-02): every code check passed (20 of 20 commands start `bash -p`, the frozen files unchanged); its six minor findings were docs that claimed more than was measured, fixed before release. Live, headless, on Claude Code 2.1.334 (it had updated itself), Windows 11, mode `default`: `/smartuse:doctor` printed all five PASS and `!-line guard: live`; `sudo ls` was denied; `echo` ran; a typed `/smartuse:status` answered.
+- Tests, PASS only: run 3024 · ledger 108 · until-done 64 · file-guard 431 · heartbeat 400 · ab 36 · watch 63 · wait 211 · fresh 758 · recall 197 · paid 1474
 
 ## 0.7.8 — 2026-11-29, "the guard batch"
 A smartuse state folder and a `.claude` settings file are now the owner's against a command that names them: two new always-on rules (`owner-folder`, `settings-staged`), more `env` names compared by `file-guard`, and `ledger.py --put` no longer takes the hooks' fields. No new gate, adapter key, option, command or hook event; `hooks.json` and `py.sh` are unchanged. Plan: `docs/notes/0.7.8-plan.md`.
