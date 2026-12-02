@@ -19,10 +19,10 @@ These profiles are permission presets for your `settings.json`. They are not the
 
 ## Guard hook (every profile)
 
-The plugin registers it itself (`plugins/smartuse/hooks/hooks.json`), so there is nothing to paste:
+The plugin registers it itself (`plugins/smartuse/hooks/hooks.json`), so there is nothing to paste (since 0.7.9 the same guard also answers a skill's `!` lines, through a second entry for the `PreSkillShellCommand` event; Claude Code 2.1.332 and later):
 ```json
 "hooks": { "PreToolUse": [ { "matcher": "Bash|PowerShell", "hooks": [
-  { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --guard \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-guard.py\"", "timeout": 10 } ] } ] }
+  { "type": "command", "command": "bash -p \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --guard \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-guard.py\"", "timeout": 10 } ] } ] }
 ```
 `py.sh` is the launcher: it runs the hook with `python3`, else `python`, else `py -3` (a stock Windows install has only the Store stub as `python3`), and since 0.7.5 starts Python in its isolated mode (`-I -S`: no `PYTHON*` variable, user site or site folder is read; see `SECURITY.md`, "How the hooks start Python"). The layer that can protect the plugin's own files from edits is Claude Code's own permission rules and sandbox, which do not depend on the hooks; the hooks themselves cannot.
 
