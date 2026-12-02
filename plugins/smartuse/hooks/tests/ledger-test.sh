@@ -520,7 +520,7 @@ elif case == "L2":
     assert n == 1 and len(reads) == 3 and left == [], (n, len(reads), left)
     print("PASS L2: claimed file unreadable twice (PermissionError) then readable -> one line after 3 reads, no claimed file left")
 elif case == "L3":
-    assert n == 0 and len(reads) == 5 and left == [claimed.name] and claimed.read_bytes() == raw and dt < 0.5, (n, len(reads), left, dt)
+    assert n == 0 and len(reads) == 5 and left == [claimed.name] and claimed.read_bytes() == raw and dt < 2.0, (n, len(reads), left, dt)   # 0.8.0 T0: 5 tries of 20 ms; 0.5 s failed once on a busy macOS runner (0.504 s), 2 s still catches a wait that does not stop
     print("PASS L3: claimed file unreadable on all 5 tries -> no line, exactly 5 reads, file left with its bytes, wait %.0f ms" % (dt * 1000))
 elif case == "L4":
     assert n == 0 and len(reads) == 1 and left == [], (n, len(reads), left)
