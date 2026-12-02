@@ -128,6 +128,21 @@ Session-fixable fails join the Stop reason, once per scope. The rest go to the v
 | E3 | Method M (`docs/notes/light-fast-plan.md` §4): seconds waited per prompt and per Stop, before and after | A Stop that grows by over 0.15 s, or a prompt that waits over 0.5 s: capture goes `async` and its line arrives a turn late |
 | E4 | Replay: the parser and checks D and E over the owner's real past transcripts of the first adopter (read locally; only counts leave the laptop) | More than 1 false block in 50 real replies: cut the word lists until it holds, or D and E ship off by default |
 
+### 5a. Results (2026-12-02, Claude Code 2.1.334, haiku, about 16 headless runs on the laptop; the owner's own user hooks ran beside them)
+- **E1.** Every route that fires carries `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `hook_event_name`, `prompt`. The transcript's user rows carry `promptId` and `turnPromptId`.
+  - A typed `-p` prompt and a slash command fire (the slash text as typed).
+  - A message sent mid-turn fires, with the first prompt's `prompt_id`. In the transcript it is no `user` row: a `queue-operation` enqueue holding the text, an `attachment` of type `queued_command`, then a remove with reason `absorbed_mid_turn`. **The second net reads those records, not only user rows.**
+  - A task notification fires with a new `prompt_id`. Its text starts with the task-notification tag. A subagent's hand-back also fires as a prompt, with its text starting with the agent-message tag, a new `prompt_id` and no `agent_id` (transcript: `rowSource` `peer`, `isMeta` true). **Both are injected text: capture skips them** (by the opening tag and by `isMeta` / `rowSource` in the pass).
+  - A subagent's own prompt fires nothing. Its sidechain rows carry the parent's `promptId`.
+  - A phone or remote message: not measured, because it cannot be produced headless.
+- **E2.** `last_assistant_message` equals the transcript's last assistant text exactly: a 3-paragraph reply with a code block, plus 5 more runs.
+  - A Stop block reaches Claude as a user row `Stop hook feedback:
+<reason>` (`isMeta`, `rowSource` `hook`). UserPromptSubmit does not fire again, and the next Stop has `stop_hook_active` true. A headless `result` holds only the second reply. stream-json shows a notification "stop hook problem".
+  - SubagentStop carries `agent_id`, `agent_type`, `agent_transcript_path`, `stop_hook_active`. When the agent hands back by its hand-back tool, `last_assistant_message` is absent. **The hand-back is the `message` of the last SubagentHandback `tool_use` in `agent_transcript_path`.**
+- **E3.** The stub (lock, one appended line; at Stop it reads the reply and a 256 KB transcript tail), started through `py.sh` by itself: prompt median 0.25 s, Stop median 0.49 s (6 starts each). Inside a session the event's span was set by the owner's other hooks (1 to 9 s). The stub was never the longest, so no growth could be measured.
+  - The rule applied: the prompt hook's own 0.25 s is under 0.5 s, so **capture stays synchronous** and its line arrives in the same turn. Stop growth could not be measured, because Stop hooks run side by side. P1's interactive run measures track's Stop time against the ledger hook's on the same event. If track is the longer one by over 0.15 s, the transcript pass moves to SessionStart and the 3 s budget drops to 1 s.
+- **E4.** Waits until before P5, the only phase it gates. It needs the first adopter's repo named.
+
 ## 6. Build phases (each one day or less and shippable alone)
 Every phase: T1 `track-test.sh` (cases in `tests/cases-track.txt`, the bash 3.2 traps of `docs/notes/0.7.9-plan.md:76–80`), CI on Linux, macOS and Windows, a temp `HOME`, synthetic text only. Five new commands in `hooks.json` in the start form of the other 20; the suites' pins grow to 25. Frozen: `bash-guard.py`, `file-guard.py`, `recall.py`, `ledger.py`, `until-done.py`, `wait-gate.py`, `py.sh`; `heartbeat.py` moves in P4 only.
 
