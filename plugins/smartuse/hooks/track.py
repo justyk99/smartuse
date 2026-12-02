@@ -55,7 +55,7 @@ Windows: Git Bash converts POSIX paths in arguments and environment variables fo
 transcript_path go through native_path(); stdin is read as bytes and decoded as UTF-8; stdout is written as UTF-8 bytes.
 Python 3.9 stdlib only, no subprocess, no network, 0 model tokens. Any error, no stdin, or the 3 s budget spent: exit 0 and print nothing.
 """
-import collections, datetime, json, os, pathlib, posixpath, re, stat, sys, time
+import collections, datetime, json, os, pathlib, posixpath, re, stat, sys, time, unicodedata
 
 HOME = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))   # HOME first: on Windows expanduser("~") reads USERPROFILE and ignores HOME (the tests and users who set HOME need it)
 BUDGET_S = 3.0                 # the whole event; the hook's timeout is 5 s
@@ -81,7 +81,8 @@ ACK_WORDS = frozenset(("g", "go", "ok", "yes", "continue"))
 SLASH = re.compile(r"/[A-Za-z][A-Za-z0-9_:.-]*(?:\s|$)")
 ID_ROW = re.compile(rb'^\{"id":\s*"M-(\d{1,9})"', re.M)   # at most 9 digits: int() of a run of thousands raises (the 4,300-digit limit), and a longer id is no id of ours
 M_ID = re.compile(r"\bM-(\d{1,9})\b")
-ANY_ID = re.compile(r"\b[MIDT]-(\d{1,9})\b")
+ANY_ID = re.compile(r"\b[MIDT]-(\d{1,7})\b")   # at most 7 digits: a longer number in a record file is no id of ours and never lifts the floor
+FLOOR_ROOM = 100000            # a record file may hold ids this far above the inbox's highest; a higher number is ignored for the floor
 ASKED = re.compile(r"^[ \t]*-[ \t]*D-[A-Za-z0-9.]+[ \t]*\|[ \t]*asked[ \t]*(?:\||$)", re.M)
 
 
@@ -349,7 +350,8 @@ def track_folder(project, rel):
     path must lie inside the resolved project. A folder that does not exist (yet) is fine: ("ok", None); it is never made here."""
     s = str(rel or "").strip()
     if (s and ("\x00" in s or is_net_path(s) or DEVICE_FORMS.search(s) or s[0] in "/\\" or re.match(r"[A-Za-z]:", s) or os.path.isabs(s)
-               or ".." in re.split(r"[/\\]+", s) or ":" in s or any(odd_part(p) for p in re.split(r"[/\\]+", s)))):
+               or ".." in re.split(r"[/\\]+", s) or ":" in s or any(odd_part(p) for p in re.split(r"[/\\]+", s))
+               or any(p.lower() in (".git", ".claude") for p in re.split(r"[/\\]+", s)))):   # the record never goes into git's own folder or the plugin's settings folder
         return "denied", None
     s = folder_text(project, s)
     try:
@@ -398,7 +400,7 @@ def project_dir(data):
 
 # ---------------------------------------------------------------- the record files (read only here)
 
-def record_max_id(folder):
+def record_max_id(folder, cap=None):
     """The highest number named by an M-, I-, D- or T- id in IDEAS.md, DECISIONS.md or TASKS.md under the track folder (0 when there are none, or no folder). An item's
     id carries its message's number (I-0412 comes from M-0412), so an emptied inbox still never gives out a number an item holds."""
     best = 0
@@ -406,7 +408,9 @@ def record_max_id(folder):
         return best
     for name in RECORD_FILES:
         for m in ANY_ID.finditer(read_small(folder / name, RECORD_READ)):
-            best = max(best, int(m.group(1)))
+            n = int(m.group(1))
+            if cap is None or n <= cap:   # a planted number far above the inbox is ignored: it would lift every later id
+                best = max(best, n)
     return best
 
 
@@ -575,8 +579,16 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
             old = inbox_rows(inbox)
             have = collections.Counter((str(r.get("prompt_id") or ""), norm(r.get("text", ""))) for r in old)
             held = collections.Counter((str(r.get("session_id") or ""), norm(r.get("text", ""))) for r in old)   # per session and text, whatever the prompt id
+        free, marks = collections.defaultdict(list), []
+        if not dedupe:
+            # the prompt hook runs async, so the Stop pass may have added a row first: it carries src "pass" and no `hooked` mark. A hook event takes such a row (same
+            # session, prompt id and text) instead of adding a twin, and marks it, so two identical messages typed in one turn stay two rows.
+            for r in inbox_rows(inbox, 262144):
+                if r.get("src") == "pass" and not r.get("hooked") and isinstance(r.get("id"), str):
+                    free[(str(r.get("session_id") or ""), str(r.get("prompt_id") or ""), norm(r.get("text", "")))].append(r["id"])
         asked = has_asked(folder)
-        nxt = max(inbox_max_id(inbox), record_max_id(folder)) + 1
+        im = inbox_max_id(inbox)
+        nxt = max(im, record_max_id(folder, im + FLOOR_ROOM)) + 1
         rows, lines = [], []
         for e in entries:
             text = e.get("text")
@@ -584,6 +596,11 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
             if st == "skip":
                 continue
             k = (str(e.get("prompt_id") or ""), norm(text[:TEXT_CAP]))   # the cut form: the inbox holds the cut text, so a longer prompt compares equal to its own row
+            if not dedupe:
+                fk = (str(e.get("session_id") or ""), k[0], k[1])
+                if free.get(fk):
+                    marks.append(free[fk].pop(0))
+                    continue
             sk = (str(e.get("session_id") or ""), k[1])
             seen[sk] += 1
             if dedupe and k[0] == "":
@@ -598,6 +615,8 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
             added[sk] += 1
             row = {"id": "M-%04d" % nxt, "at": e.get("at") if isinstance(e.get("at"), str) and e.get("at") else now_iso(), "session_id": str(e.get("session_id") or ""),
                    "prompt_id": str(e.get("prompt_id") or ""), "text": text[:TEXT_CAP], "state": st}
+            if dedupe:
+                row["src"] = "pass"
             if len(text) > TEXT_CAP:
                 row["cut"] = True
             nxt += 1
@@ -605,6 +624,8 @@ def capture(sdir, folder, entries, dedupe=False, cursor=None):
             lines.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
         if lines:
             append_bytes(inbox, ("\n".join(lines) + "\n").encode("utf-8", "replace"))
+        if marks:
+            update_rows(inbox, dict((m, {"hooked": True}) for m in marks))
         if cursor is not None:
             sid, ent = cursor
             d = read_dict(sdir / "track-pass.json") or {}
@@ -749,12 +770,13 @@ ONCE_BLOCKS = 1                # check B and a refused Update block once
 TURN_TAIL = 262144             # the end of the transcript read for this turn's own text
 REASON_MAX = 1800              # the block reason, as until-done.py cuts its own
 PROPOSAL_ROWS = 200            # proposed filings kept
-LINE_START = re.compile("^[ \\t\u00a0]*(?:\\*\\*|__)?(Filed|Update)(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(.*)$")   # a line that starts Filed: or Update: (markdown bold marks around the word are fine; as wait-gate.py reads STOPPED:)
+LINE_START = re.compile("^(?:\\*\\*|__)?(Filed|Update)(?:\\*\\*|__)?[ \\t]*:(?:\\*\\*|__)?[ \\t]*(.*)$")   # a line that starts Filed: or Update: in column 0 (markdown bold marks around the word are fine; an indented line is an example, not a filing)
 FENCE = re.compile(r"^[ \t]*(?:```|~~~)")
 DASH = re.compile("^(?:[\u2014\u2013][ \\t]*|(?:--|-)[ \\t]+)(.*)$")   # an em dash or an en dash (a space after it is optional), or -- or - followed by a space
 M_TOK = re.compile(r"M-\d{1,9}$")
 ITEM_TOK = re.compile(r"([IDT])-(\d{1,9})(\.\d{1,3})?$")
-CITED = re.compile(r"(?<![A-Za-z0-9_])([IDTM])-(\d{4,9}(?:\.\d{1,3})?)(?![A-Za-z0-9_-])")   # at least four digits: our ids are zero padded, so I-95 or M-16 is no id of ours
+CITED = re.compile(r"(?<![A-Za-z0-9_/\\.-])([IDTM])-(\d{4,7}(?:\.\d{1,3})?)(?![A-Za-z0-9_/\\-]|\.[A-Za-z0-9])")   # at least four digits: our ids are zero padded, so I-95 or M-16 is no id of ours; not part of a path (docs/M-2024.md) or a longer word
+ID_ANY = re.compile(r"\b[IDTM]-\d{1,9}(?:\.\d{1,3})?\b")   # an id token: never read as a long number
 LONG_DIGITS = re.compile(r"(?<![0-9A-Fa-f])\d{8,}(?![0-9A-Fa-f])")   # a digit run that is not part of a commit id
 COMMIT = re.compile(r"[0-9a-fA-F]{7,40}$")
 PATHLINE = re.compile(r"([^\s:]+):(\d{1,7})$")
@@ -802,15 +824,36 @@ def secret_hit(s):
     return bool(LONG_DIGITS.search(s))
 
 
+def fold(s):
+    """The comparison form of a text, for the terms: NFKC (a no-break space, a full-width letter), the format characters (zero-width joiner, soft hyphen, U+2060, a BOM)
+    and the other control characters dropped, whitespace folded to single spaces, case folded."""
+    s = unicodedata.normalize("NFKC", str(s))
+    s = "".join(c if c.isspace() or unicodedata.category(c) not in ("Cf", "Cc") else "" for c in s)
+    return " ".join(s.split()).casefold()
+
+
 def load_terms(project):
-    """The private terms: `.smartuse-terms.local` at the project's root and at the main checkout's, in the format of scripts/term-scan.py (one term per line, a plain
-    substring, any case; `re:` starts a regex; `#` a comment). A missing, unreadable or linked file gives none. Never printed."""
-    out, seen = [], set()
+    """-> (terms, ok). The private terms: `.smartuse-terms.local` at the project's root and at the main checkout's, in the format of scripts/term-scan.py (one term per
+    line, a plain substring, any case; `re:` starts a regex; `#` a comment). A plain term is kept folded (see fold). A file that is missing means no terms (ok); one that
+    is a link or another kind of entry, over 256 KB or unreadable means ok is False: the hook then refuses to file (it cannot tell what is private). Never printed."""
+    out, ok, seen = [], True, set()
     for d in (pathlib.Path(project), main_checkout(project)):
         if str(d) in seen:
             continue
         seen.add(str(d))
-        for line in read_small(d / ".smartuse-terms.local", 262144).lstrip("\ufeff").splitlines():
+        f = d / ".smartuse-terms.local"
+        k = path_kind(str(f))
+        if k == "missing":
+            continue
+        try:
+            if k != "file" or os.path.getsize(str(f)) > 262144:
+                ok = False
+                continue
+            text = open(str(f), "rb").read(262145).decode("utf-8", "replace")
+        except (OSError, ValueError):
+            ok = False
+            continue
+        for line in text.lstrip("\ufeff").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -818,20 +861,24 @@ def load_terms(project):
             if not pat:
                 continue
             try:
-                out.append(re.compile(pat if line.startswith("re:") else re.escape(pat), re.I))
+                out.append(re.compile(pat, re.I) if line.startswith("re:") else fold(pat))
             except re.error:
                 continue
-    return out
+    return out, ok
 
 
 def terms_hit(terms, text):
-    plain = CTRL.sub("", text)
-    return any(rx.search(text) or rx.search(plain) for rx in terms)
+    """True when the text, as it is and as it will be written (clean_text), folded, holds a term (a regex term is also tried on the text with its control characters out)."""
+    plain = CTRL.sub("", str(text))
+    forms = [fold(text), fold(clean_text(text))]
+    return any((t.search(plain) or any(t.search(f) for f in forms)) if hasattr(t, "search") else any(t in f for f in forms) for t in terms if t)
 
 
 def clean_text(s, n=None):
-    """One plain line for a record: control characters out, whitespace collapsed, a pipe becomes a slash."""
-    s = " ".join(CTRL.sub(" ", str(s)).split()).replace("|", "/")
+    """One plain line for a record: control characters out, whitespace collapsed, a pipe becomes a slash, raw HTML is escaped (< and >), and `javascript:` is
+    written `javascript%3A` so a link in the record cannot run."""
+    s = " ".join(CTRL.sub(" ", str(s)).split()).replace("|", "/").replace("<", "&lt;").replace(">", "&gt;")
+    s = re.sub(r"(?i)javascript:", "javascript%3A", s)
     return s if n is None or len(s) <= n else s[:max(0, n - 1)].rstrip() + "\u2026"
 
 
@@ -859,10 +906,13 @@ def dash_text(rest):
     return t or None
 
 
-def commit_known(project, sha):
+def commit_known(project, sha, deadline=None, cache=None):
     """True when a 40-hex id that starts with `sha` is named in this clone's logs: .git/logs/HEAD, the branch logs and the logs of the linked worktrees (file reads only,
-    the last 512 KB of each, at most 60 files). Unreadable or not found: False (the id is then kept and marked unverified)."""
+    the last 512 KB of each, at most 60 files). Unreadable, not found, or `deadline` (time.monotonic) passed: False (the id is then kept and marked unverified). `cache`
+    (a dict kept by the caller) holds the ids found, so several commits in one Stop read the logs once."""
     sha = sha.lower()
+    if cache is not None and cache.get("ids") is not None:
+        return any(i.startswith(sha) for i in cache["ids"])
     try:
         g = pathlib.Path(project) / ".git"
         if path_kind(str(g)) != "dir":
@@ -884,16 +934,20 @@ def commit_known(project, sha):
                     files.append(q)
                 elif k == "dir" and len(roots) < 8:
                     roots.append(q)
+        found = set()
         for f in files[:60]:
+            if deadline is not None and time.monotonic() > deadline:
+                return any(i.startswith(sha) for i in found)   # out of time: what was read counts, the rest is not looked at, and nothing is cached
             if path_kind(str(f)) != "file":
                 continue
             with open(str(f), "rb") as fh:
                 size = os.fstat(fh.fileno()).st_size
                 fh.seek(max(0, size - 524288))
                 data = fh.read().decode("utf-8", "replace")
-            for m in re.finditer(r"\b[0-9a-f]{40}\b", data):
-                if m.group(0).startswith(sha):
-                    return True
+            found.update(m.group(0) for m in re.finditer(r"\b[0-9a-f]{40}\b", data))
+        if cache is not None:
+            cache["ids"] = found
+        return any(i.startswith(sha) for i in found)
     except Exception:
         pass
     return False
@@ -1071,7 +1125,7 @@ def write_new(path, data):
             except OSError:
                 if attempt < 4:
                     time.sleep(0.02)
-    except OSError:
+    except Exception:   # any failure on the way: the temp file goes, whatever raised
         pass
     try:
         os.unlink(str(tmp))
@@ -1106,8 +1160,9 @@ class Filer(object):
     """Applies Filed: and Update: lines to a Record and to the inbox rows (in memory: commit() writes). Every refusal is (label, reason, whether the line came from the final
     reply); a refused line writes nothing."""
 
-    def __init__(self, base, rec, rmap, terms, today):
+    def __init__(self, base, rec, rmap, terms, today, terms_ok=True, alt_base=None, deadline=None):
         self.base, self.rec, self.rmap, self.terms, self.today = base, rec, rmap, terms, today
+        self.terms_ok, self.alt_base, self.deadline, self.logs = terms_ok, alt_base, deadline, {}   # alt_base: the main checkout, tried after the worktree for path:line evidence
         self.refusals, self.updates = [], {}
 
     def refuse(self, label, reason, final):
@@ -1130,9 +1185,11 @@ class Filer(object):
         tok = take(body)[0]
         ident = tok if (M_TOK.match(tok) if kind == "Filed" else ITEM_TOK.match(tok)) else ""
         label = "%s %s" % (kind, ident) if ident else "%s line %d" % (kind, n)
+        if not self.terms_ok:
+            return self.refuse(label, "the private terms list could not be read", final)
         if terms_hit(self.terms, body):
             return self.refuse(label, "holds a private term (not shown)", final)
-        if secret_hit(body):
+        if secret_hit(ID_ANY.sub(" ", body)):   # an id token (M-10000000) is not a long number
             return self.refuse(label, "holds a token, an e-mail address or a long number", final)
         return self.filed(body, label, final) if kind == "Filed" else self.update(body, label, final)
 
@@ -1308,7 +1365,12 @@ class Filer(object):
         for t in toks:
             pl = PATHLINE.match(t)
             if pl and valid_rel(pl.group(1)):
-                why = path_line(self.base, pl.group(1), int(pl.group(2)))
+                why = "x"
+                for b in (self.base, self.alt_base):   # the worktree first, then the main checkout
+                    if b is not None:
+                        why = path_line(b, pl.group(1), int(pl.group(2)))
+                        if not why:
+                            break
                 if not why:
                     ok_path = t
                     break
@@ -1318,7 +1380,8 @@ class Filer(object):
         if ok_path:
             ev = ok_path
         elif commit:
-            ev = commit + ("" if commit_known(self.base, commit) else " unverified")
+            known = any(commit_known(b, commit, self.deadline, self.logs.setdefault(str(b), {})) for b in (self.base, self.alt_base) if b is not None)
+            ev = commit + ("" if known else " unverified")
         elif reason:
             return "\x00" + reason
         else:
@@ -1411,7 +1474,7 @@ def block_reason(unfiled, terms, refusals, unknown):
 
 
 def read_props(path):
-    """The proposed filings of worktree sessions: [{at, session_id, line}], oldest first; at most PROPOSAL_ROWS."""
+    """The proposed filings of worktree sessions: [{at, session_id, line}], oldest first."""
     out = []
     try:
         if path_kind(str(path)) != "file":
@@ -1425,7 +1488,7 @@ def read_props(path):
                 out.append(r)
     except OSError:
         pass
-    return out[-PROPOSAL_ROWS:]
+    return out
 
 
 def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
@@ -1463,11 +1526,17 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
     if fd is None:
         return None
     try:
+        if time.monotonic() - t0 > BUDGET_S - 1.0:
+            return None   # under a second left now that the lock is ours: nothing is written, the next Stop does it
+        on, folder, base, rel = switched_full(project)   # the folder and the record files are looked at again under the lock: another Stop may have made them since the check above
+        if not on:
+            return None
         rows = [r for r in inbox_rows(inbox) if isinstance(r.get("id"), str)]
         rmap = dict((r["id"], r) for r in rows)
-        terms = load_terms(project)
+        terms, terms_ok = load_terms(project)
         rec = Record(folder)
-        fl = Filer(base, rec, rmap, terms, datetime.date.today().isoformat())
+        wt_base = pathlib.Path(project) if linked else None
+        fl = Filer(wt_base or base, rec, rmap, terms, datetime.date.today().isoformat(), terms_ok, base if linked and str(base) != str(project) else None, t0 + BUDGET_S - 0.8)
         covered = set()
         if linked:
             props = read_props(prop_path)
@@ -1479,14 +1548,15 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
                     if (sid, line) not in have:
                         have.add((sid, line))
                         new.append({"at": now_iso(), "session_id": sid, "line": line})
-            if new:
+            if new and len(props) < PROPOSAL_ROWS * 10:
                 append_bytes(prop_path, "".join(json.dumps(p, ensure_ascii=False, separators=(",", ":")) + "\n" for p in new).encode("utf-8", "replace"))
             for p in read_props(prop_path):
                 t = take(p["line"][7:])[0] if p["line"].startswith("Filed: ") and p.get("session_id") == sid else ""
                 if M_TOK.match(t):
                     covered.add("M-%04d" % int(t[2:]))
         else:
-            props = read_props(prop_path)
+            allprops = read_props(prop_path)
+            props, rest = allprops[:PROPOSAL_ROWS], allprops[PROPOSAL_ROWS:]   # at most PROPOSAL_ROWS a Stop: the rest stay in the file for the next one
             for p in props:   # the proposals of worktree sessions go first, quietly: a refused one is dropped
                 k, _sep, b = p["line"].partition(": ")
                 if k in ("Filed", "Update"):
@@ -1497,6 +1567,8 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
                 fl.updates = dict((m, u) for m, u in fl.updates.items() if any(rmap[m].get(k) != v for k, v in u.items()))
                 if not update_rows(inbox, fl.updates):
                     fl.updates = {}   # the record is written and the rows are not: the next Stop finds the same lines and marks the rows
+                elif props and rest:
+                    write_bytes(prop_path, "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rest).encode("utf-8", "replace"))
                 elif props:
                     try:
                         os.unlink(str(prop_path))
@@ -1510,7 +1582,8 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         unfiled = [rmap[r["id"]] for r in rows if rmap[r["id"]].get("state") == "unfiled" and str(r.get("session_id") or "") == sid and r["id"] not in covered]
         refusals = [(a + ":", b) for a, b, fin in fl.refusals if fin]
         known = set(rmap) | set(e[2] for e in rec.entries())
-        unknown = [c for c in cites if c not in known]
+        top = max([int(m[2:]) for m in rmap if M_TOK.match(m)] + [int(e[2][2:].split(".")[0]) for e in rec.entries()] + [0])
+        unknown = [c for c in cites if c not in known and int(c[2:].split(".")[0]) <= top]   # an id counts only inside the range this repo has given out
         once = bool(unknown or refusals)
         if not unfiled and not once:
             return None
@@ -1527,7 +1600,8 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         scopes[scope] = {"n": n + 1, "at": now_iso()}
         while len(scopes) > SCOPES_KEPT:
             scopes.pop(next(iter(scopes)))
-        write_json(sdir / "track-block.json", {"v": 1, "scopes": scopes})
+        if not write_json(sdir / "track-block.json", {"v": 1, "scopes": scopes}):
+            return None   # the counter cannot be kept, so the bound cannot be kept: no block (a gate that cannot count must not block)
         return json.dumps({"decision": "block", "reason": block_reason(unfiled, terms, refusals, unknown)})
     finally:
         unlock(fd)
