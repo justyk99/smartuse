@@ -983,10 +983,10 @@ elif mode == "imports":  # imports <wait-gate.py>: stdlib only, no subprocess, t
                     and (n.attr in ("system", "popen", "fork", "startfile") or n.attr.startswith(("exec", "spawn")))})
     ok = set(mods) <= {"json", "os", "re", "sys", "time", "pathlib", "datetime", "hashlib", "winreg"} and not calls   # hashlib: 0.7.1 F1, winreg: 0.7.1 D8, both imported inside fit_key only
     print("ok" if ok else "imports %s, process calls %s" % (mods, calls))
-elif mode == "hooks":    # hooks <hooks.json>: the Stop entry runs ledger, until-done, wait-gate (timeout 10), heartbeat, in that order
+elif mode == "hooks":    # hooks <hooks.json>: the Stop entry runs ledger, until-done, wait-gate (timeout 10), heartbeat, then track (0.8.0 P1), in that order
     d = json.load(open(sys.argv[2], encoding="utf-8"))
     cmds = [(re.search(r"hooks/([a-z-]+)\.py", h["command"]).group(1), h.get("timeout")) for h in d["hooks"]["Stop"][0]["hooks"]]
-    print("ok" if cmds == [("ledger", 20), ("until-done", 330), ("wait-gate", 10), ("heartbeat", 5)] else "Stop hooks: %r" % cmds)
+    print("ok" if cmds == [("ledger", 20), ("until-done", 330), ("wait-gate", 10), ("heartbeat", 5), ("track", 5)] else "Stop hooks: %r" % cmds)
 PY
 
 py "$D/mk.py" "$D/t" || { echo "FAIL could not build the synthetic transcripts"; exit 1; }
@@ -1344,11 +1344,11 @@ if [ "$NT" = 1 ]; then
   same6k "e3 state folder of 220 characters, a paid counter in the full-key folder AND in the short-key folder (D9)" "$(lp $(( 220 - BL - 1 )))" both
 else skip "e2 (not Windows: a short key arises only past 255 characters, where its full-key folder cannot be made; the rule itself is in case f g5)"; fi
 rm -rf "$PROJ10"
-# f: fit_key is one helper, byte for byte in the six hooks (read with ast, no hook imported), and agrees with the rule on a table, for nt True and False
+# f: fit_key is one helper, byte for byte in the six hooks and track.py (0.8.0 P1; read with ast, no hook imported), and agrees with the rule on a table, for nt True and False
 cat > "$D/fk.py" <<'PY'
 import ast, hashlib, os, shutil, sys, tempfile, types
 H = sys.argv[1]
-FILES = ["heartbeat.py", "ledger.py", "recall.py", "until-done.py", "wait-gate.py", "bash-guard.py"]
+FILES = ["heartbeat.py", "ledger.py", "recall.py", "until-done.py", "wait-gate.py", "bash-guard.py", "track.py"]
 srcs = {}
 for f in FILES:
     text = open(os.path.join(H, f), encoding="utf-8").read()
@@ -1552,14 +1552,14 @@ finally:
     else: sys.modules["winreg"] = real_winreg
     shutil.rmtree(tmp, ignore_errors=True)
 PY
-r=$(py "$D/fk.py" "$H" </dev/null 2>&1); [ "$r" = ok ] && ok "f fit_key: one module-level function, hashlib imported inside it only, the six sources identical (ast, no hook imported), and the same answers for nt True and False on the table (20 characters; dirlen 194/195; 255/256 characters; an existing folder at 220, 232, 233); D8: with a fake winreg, Windows long paths on keeps an existing folder of 248 and off, or a read that raises, gives the short key; the switch is read only when the length test fails; no hashlib on the common path; a short key never starts with -; 0.7.2 F2 g1-g8: a short-key folder holding paid-runs.json wins over an existing full-key folder, on Windows (also with long paths on) and elsewhere, and a kept folder costs one sha1 and no counter is looked for on the common path; D9 g9-g10: not when the full-key folder holds a counter too" || ko "f fit_key: $r"
+r=$(py "$D/fk.py" "$H" </dev/null 2>&1); [ "$r" = ok ] && ok "f fit_key: one module-level function, hashlib imported inside it only, the seven sources (the six hooks and track.py) identical (ast, no hook imported), and the same answers for nt True and False on the table (20 characters; dirlen 194/195; 255/256 characters; an existing folder at 220, 232, 233); D8: with a fake winreg, Windows long paths on keeps an existing folder of 248 and off, or a read that raises, gives the short key; the switch is read only when the length test fails; no hashlib on the common path; a short key never starts with -; 0.7.2 F2 g1-g8: a short-key folder holding paid-runs.json wins over an existing full-key folder, on Windows (also with long paths on) and elsewhere, and a kept folder costs one sha1 and no counter is looked for on the common path; D9 g9-g10: not when the full-key folder holds a counter too" || ko "f fit_key: $r"
 [ "$(ls "$REAL_HOME/.claude/smartuse/projects" 2>/dev/null | grep -c 'xxxxxxxx')" = 0 ] && ok "F1: the real ~/.claude/smartuse gained no folder from these cases (the temp HOME took them all)" || ko "F1: a test folder reached the real ~/.claude/smartuse/projects"
 
 # ===== 11. what the owner's session gets: the Stop-hook JSON until-done.py prints; the hook is registered
 gate incident; py -c "import json,sys; d=json.loads(sys.argv[1]); assert d['decision']=='block' and isinstance(d['reason'],str) and sorted(d)==['decision','reason'] and all(ord(c)<128 for c in sys.argv[1]), d" "$OUT" 2>/dev/null \
   && ok "the block is {\"decision\":\"block\",\"reason\":...} on one line with ASCII escapes (no console re-encoding needed)" || ko "block shape: $OUT"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ] && ok "exactly one line on stdout" || ko "stdout is not one line: $OUT"
-r=$(py "$D/chk.py" hooks "$H/hooks.json" </dev/null); [ "$r" = ok ] && ok "hooks.json: Stop runs ledger, until-done, wait-gate (timeout 10), heartbeat" || ko "hooks.json: $r"
+r=$(py "$D/chk.py" hooks "$H/hooks.json" </dev/null); [ "$r" = ok ] && ok "hooks.json: Stop runs ledger, until-done, wait-gate (timeout 10), heartbeat, track" || ko "hooks.json: $r"
 # ===== 6. 0.6.1 F6: the level. Light (the default, also when Claude Code passes no option) leaves at once: nothing read, nothing printed, nothing
 # written. The gate runs when Strict guards is on, or the Wait gate option is on; a value that is neither on nor off counts as on (strict).
 # The adapter's `wait_gate: off` still wins per project. The options are set here in the main shell so a failed case still counts.
