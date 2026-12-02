@@ -256,4 +256,16 @@ Tap: 1 yes · 2 send a reference · 3 no
     - Item ids follow the message number (M-0412 gives I-0412, and a second item gets `.2`).
     - The 200-line cap refuses new lines until P4's archive.
     - The terms come from `.smartuse-terms.local` at the root and at the main checkout (§8).
+- P2 review (a fresh Opus review): 3 major, 7 minor, 6 nits.
+  - Major:
+    - A Stop that saw no folder yet wrote over another session's line.
+    - The terms check ran on the raw text, not the written text (NBSP, zero-width and full-width forms slipped through).
+    - A planted 7-digit record id stopped all filing.
+  - Fixes (merge ade151b): all of them, red first. The race test is now in-process with a barrier, and it went red 3 of 3 with the lock removed. track-test 103 PASS and 3 SKIP (the symlink halves run on Linux and macOS CI), wait-gate 211, until-done 64.
+- P2 live on ade151b (haiku, the scratch repo): one idea gave one gate block, then the reply ended `Filed: M-0009 idea — …`, IDEAS.md held `I-0009 | open`, and git status showed only `docs/`.
+  - Stop timing, all on the same Stops:
+    - first: track 1059 ms, ledger 1048, until-done 1078
+    - second, after the block: track 893, ledger 458, until-done 888, heartbeat 702
+  - Against ledger alone, the second Stop is +435 ms, over the 0.15 s rule. Stop hooks run side by side, though, so the turn waits for the slowest one. Track against the slowest other hook was −19 and +5 ms.
+  - Decision: the E3 rule is read as "track against the slowest other smartuse Stop hook", so the pass stays at Stop. P4's `--check` reports track's own Stop time, so a real slowdown shows.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
