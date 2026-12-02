@@ -269,4 +269,9 @@ Tap: 1 yes · 2 send a reference · 3 no
   - Against ledger alone, the second Stop is +435 ms, over the 0.15 s rule. Stop hooks run side by side, though, so the turn waits for the slowest one. Track against the slowest other hook was −19 and +5 ms.
   - Decision: the E3 rule is read as "track against the slowest other smartuse Stop hook", so the pass stays at Stop. P4's `--check` reports track's own Stop time, so a real slowdown shows.
 - P2 CI: `claude/fix-0.8.0` at 9209e00, run 46875343196, 5 of 5 on the first try. P2 is done.
+- **On hold (owner, 2026-12-02).** P3 is built and T1 green on branch p3-080 (WIP commit fef0a84, not merged or reviewed): track-test 125 PASS, recall 197, heartbeat 400; hooks.json at 24.
+  - Live: `/compact` and `/clear` work in stream-json (MSYS_NO_PATHCONV=1 in Git Bash). After `/compact`, "what is open?" was answered with no file read.
+  - In a fresh session the model still opened IDEAS.md first, because the digest has idea counts and no idea lines. Next step: list up to 10 open ideas in the digest (approved, not built).
+  - P3 then still needs its review, fixes, CI and merge. P4 to P6 and the release steps are not started.
+  - E4 needs the first adopter's repo; the owner has not answered yet.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
