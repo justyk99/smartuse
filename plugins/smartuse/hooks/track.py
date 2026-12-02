@@ -25,7 +25,7 @@ P2, at Stop (stop_gate, in one locked step; the lock is the one the ids use, a l
   record nor the inbox, and once for a refused Update. stop_hook_active is not the bound: Claude Code sets it on every Stop after anyone's block (until-done.py). The reason
   names the unfiled M- ids with a short scrubbed look at each, what was refused, and the grammar: 6 lines, 1,800 characters at most. A repo without `track:` is never blocked.
 P3, recall (plan 3.5; plain stdout, which Claude Code adds to the session's context; read only, nothing is written, no state folder made, nothing for an event with agent_id or in a repo without `track:`):
-  SessionStart, every source (startup, resume, clear, compact, fork; no source means startup): where the record and the view are · the asked decisions (10, newest first, the count of the rest)
+  SessionStart, every source (startup, resume, clear, compact, fork; no source means startup): where the record and the view are · the asked decisions (10, newest first, the count of the rest) · the open ideas (10, newest first, 160 characters each, the count of the rest; the digest only, not PreCompact)
   · the unfiled messages of the project (10, newest first, 160 characters each, scrubbed as recall.py scrubs: every session of the project, because P2's gate looks at the current session only
   and an old session's unfiled message must not be lost; the count of the rest) · the tasks doing (5) · one counts line · the Filed: / Update: grammar · "the summary is not a source: read the
   record before saying what is built" · at compact the first 15 lines of the `handoff:` card (recall.py prints them at startup, clear and resume only; the same path checks). At most 9,000
@@ -1700,6 +1700,8 @@ def list_text(project):
 # ---------------------------------------------------------------- P3: recall (SessionStart, PreCompact)
 
 ASKED_MAX, UNFILED_MAX, DOING_MAX = 10, 10, 5   # the caps of the digest (plan 3.5)
+IDEAS_MAX = 10                 # open ideas listed in the digest (not in PreCompact); the owner asked for them after P3's live run: without their lines "what is open?" sent the model to read IDEAS.md
+IDEA_CUT = 160                 # characters of one open idea
 UNFILED_CUT = 160              # characters of one unfiled message
 ITEM_CUT = 240                 # characters of one asked decision or doing task (its text and its other fields)
 HANDOFF_LINES = 15             # the first lines of the `handoff:` file (recall.py's number), printed at compact only
@@ -1778,7 +1780,7 @@ def open_items(folder, sdir):
     """What is open, newest first: {"asked": [(id, text)], "doing": [(id, text)], "unfiled": [row], "ack": n, "ideas": {state: n}, "todo": n, "n_items": all items}. Read only; a record
     file that is a link, a folder or too big reads as empty (Record), an inbox row that does not parse is left out, and a state folder that is a link is not read."""
     ents = Record(folder).entries() if folder is not None else []
-    out = {"asked": [], "doing": [], "unfiled": [], "ack": 0, "ideas": collections.Counter(), "todo": 0, "n_items": len(ents)}
+    out = {"asked": [], "doing": [], "open_ideas": [], "unfiled": [], "ack": 0, "ideas": collections.Counter(), "todo": 0, "n_items": len(ents)}
     for name, _i, iid, fl in reversed(ents):   # appended lines: the last is the newest
         state = fl[1].strip()
         text = " | ".join(fl[3:])
@@ -1786,6 +1788,8 @@ def open_items(folder, sdir):
             out["asked"].append((iid, text))
         elif name == "TASKS.md" and state == "doing":
             out["doing"].append((iid, text))
+        elif name == "IDEAS.md" and state == "open":
+            out["open_ideas"].append((iid, fl[3]))
     for name, _i, iid, fl in ents:
         state = fl[1].strip()
         if name == "IDEAS.md":
@@ -1799,14 +1803,19 @@ def open_items(folder, sdir):
     return out
 
 
-def item_lines(it, more=True):
-    """The three lists of the digest (and of PreCompact), the same lines in both, each list capped (10, 10, 5) with the count of the rest."""
+def item_lines(it, ideas=False):
+    """The lists of the digest (and of PreCompact), the same lines in both, each list capped (10, 10, 5) with the count of the rest; the digest alone (ideas=True) also lists the open ideas (10), after the asked decisions."""
     out = []
     if it["asked"]:
         out.append("Asked decisions, waiting for the owner's word (%d, newest first):" % len(it["asked"]))
         out += ["  %s %s" % (iid, snip(text, [], ITEM_CUT)) for iid, text in it["asked"][:ASKED_MAX]]
         if len(it["asked"]) > ASKED_MAX:
             out.append("  \u2026 %d more asked in DECISIONS.md" % (len(it["asked"]) - ASKED_MAX))
+    if ideas and it["open_ideas"]:
+        out.append("Open ideas (%d, newest first):" % len(it["open_ideas"]))
+        out += ["  %s %s" % (iid, snip(text, [], IDEA_CUT)) for iid, text in it["open_ideas"][:IDEAS_MAX]]
+        if len(it["open_ideas"]) > IDEAS_MAX:
+            out.append("  … %d more open in IDEAS.md" % (len(it["open_ideas"]) - IDEAS_MAX))
     if it["unfiled"]:
         out.append("Unfiled messages, every session of this project (%d, newest first; each needs a Filed: line):" % len(it["unfiled"]))
         out += ["  %s %s" % (str(r.get("id", "M-????"))[:12], snip(r.get("text", ""), [], UNFILED_CUT)) for r in it["unfiled"][:UNFILED_MAX]]
@@ -1844,7 +1853,7 @@ def recall_text(base, rel, folder, sdir, source):
         return fit(["smartuse track (%s): the record %s/ is empty and nothing is unfiled; to file a message end a reply with: %s" % (source, where, GRAMMAR[0])])
     view = "exists" if path_kind(str(base) + "/" + where + "/PROGRESS.md") == "file" else "not made yet"
     lines = ["smartuse track (%s): the record is %s/ (IDEAS.md, DECISIONS.md, TASKS.md; the hook writes them); the owner's view is %s/PROGRESS.md (%s)." % (source, where, where, view)]
-    lines += item_lines(it)
+    lines += item_lines(it, ideas=True)
     ideas = it["ideas"]
     lines.append("counts: ideas %d open, %d planned \u00b7 decisions %d asked \u00b7 tasks %d todo, %d doing \u00b7 messages %d unfiled, %d ack" % (
         ideas.get("open", 0), ideas.get("planned", 0), len(it["asked"]), it["todo"], len(it["doing"]), len(it["unfiled"]), it["ack"]))

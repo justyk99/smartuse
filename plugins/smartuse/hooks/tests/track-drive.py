@@ -1984,9 +1984,9 @@ def mode_unit(hook, cases, tmp):
             fh.write("- I-0997 | open | 2026-12-02 | yk key sk-abcdefghij0123456789 mail yk.tester@example.test phone 123456789012 " + "z" * 300 + "\n")
         out = M.handle_event(ssev(p, "startup"))
         ideas = items(out, "I")
-        assert len(ideas) == 10 and ideas[0].startswith("  I-0997") and ideas[1].startswith("  I-0314") and ideas[-1].startswith("  I-0307"), ideas
-        assert "I-0306" not in out and "I-0999" not in out and "I-0998" not in out, "only open ideas, ten of them"
-        assert "6 more open in IDEAS.md" in out, out
+        assert len(ideas) == 10 and ideas[0].startswith("  I-0997") and ideas[1].startswith("  I-0314") and ideas[-1].startswith("  I-0306"), ideas
+        assert "I-0305" not in out and "I-0999" not in out and "I-0998" not in out, "only open ideas, ten of them"
+        assert "5 more open in IDEAS.md" in out, out
         assert "[secret]" in ideas[0] and "[email]" in ideas[0] and "[number]" in ideas[0] and "sk-abcdefghij" not in out and "example.test" not in out and "123456789012" not in out, ideas[0]
         assert len(ideas[0]) <= len("  I-0997 ") + 160 and ideas[0].endswith("\u2026"), len(ideas[0])
         i_head, i_ideas, i_unf = out.index("Asked decisions"), out.index("Open ideas"), out.index("Unfiled messages")
