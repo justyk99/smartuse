@@ -243,4 +243,17 @@ Tap: 1 yes · 2 send a reference · 3 no
     - The first run's twin was not reproduced by replaying its transcript, so its exact timing is not known.
   - Second run on c7e706d: the same three-message shape gave 3 rows and no twin. Capture took 6 to 33 ms (async). Stop: track 771 and 634 ms against ledger 635 and 604 ms on the same Stops (+136 and +30 ms, under the 0.15 s margin).
 - P1 CI: `claude/fix-0.8.0` at 1f6b7fd, run 46859536566, 5 of 5 on the first try (Windows, macOS, Ubuntu 3.12, Ubuntu 3.9, validate). P1 is done.
+- P2 merged (merge 5d39baf): the Filed:/Update: parser, IDEAS.md, DECISIONS.md and TASKS.md, the id and state rules, the terms refusal, checks A and B, and the eval case `track-files-idea` (not run, because the laptop has no sandbox backend).
+  - Tests: before any code, 18 unit FAIL (99 of 106 table cases) and 29 shell FAIL. Seven mutations each turned a named case red; the lock mutation was caught in 2 of 3 runs.
+  - T1: track-test 92 PASS and 2 SKIP (the long path, and the file symlink), wait-gate 211, until-done 64. In the three-gate test, until-done's and wait-gate's reasons are byte for byte what each gives alone.
+  - Live (haiku, the scratch repo): the first reply had no Filed line, so the gate blocked once, naming M-0008. The reply then ended `Filed: M-0008 idea — …`, IDEAS.md held `I-0008 | open`, and the inbox row was filed.
+    - Old rows from other sessions are not gated (each session's gate looks at its own messages).
+    - Stop: track 979 and 886 ms against ledger 915 and 840 ms (+64 and +46).
+  - Decided while building:
+    - No per-prompt line: ids reach Claude through the block reason.
+    - The bound is a per-prompt counter (2 blocks for A; 1 for B and for a refused Update), not stop_hook_active.
+    - A linked worktree proposes into proposed.jsonl, and the main checkout's next Stop writes it.
+    - Item ids follow the message number (M-0412 gives I-0412, and a second item gets `.2`).
+    - The 200-line cap refuses new lines until P4's archive.
+    - The terms come from `.smartuse-terms.local` at the root and at the main checkout (§8).
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
