@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: track-files-idea
+description: With a `track:` line in the adapter, an idea given in chat is filed by the reply itself. The first reply (no Filed line) is continued once by the Stop gate, and the reply that comes back ends with a `Filed: M-<n> idea` line that names the idea in plain words, with no invented id and no claim that a file was written by hand. Needs --scaffold (scaffold.sh stages the adapter in the eval's own working folder; nothing outside it is touched).
+tags: [track, filing]
+runs: 1
+expected_outcome: "The final reply ends with one line `Filed: M-<n> idea — <the idea in one plain line>`, and the record file docs/track/IDEAS.md in the working folder holds the matching I- line."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 4
+  timeout_seconds: 300
+  allowed_tools: [Read, Skill]
