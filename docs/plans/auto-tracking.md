@@ -242,4 +242,5 @@ Tap: 1 yes · 2 send a reference · 3 no
     - Known limit: the count compares one pass's rows with the session's all-time rows. In a long session that repeats a word, a missed copy can be skipped.
     - The first run's twin was not reproduced by replaying its transcript, so its exact timing is not known.
   - Second run on c7e706d: the same three-message shape gave 3 rows and no twin. Capture took 6 to 33 ms (async). Stop: track 771 and 634 ms against ledger 635 and 604 ms on the same Stops (+136 and +30 ms, under the 0.15 s margin).
+- P1 CI: `claude/fix-0.8.0` at 1f6b7fd, run 46859536566, 5 of 5 on the first try (Windows, macOS, Ubuntu 3.12, Ubuntu 3.9, validate). P1 is done.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
