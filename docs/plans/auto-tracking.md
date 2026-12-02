@@ -221,3 +221,15 @@ Unknown: which human routes fire `UserPromptSubmit` → E1 · what a block looks
 Not in this: the page's look (research running) · a guard on the record files · a plugin-wide switch · another AI or session
 Alt: none (the Edit-and-check route and the skill-command route are D3 and D4)
 Tap: 1 yes · 2 send a reference · 3 no
+
+## 11. Results (filled as each phase lands)
+- T0 (2026-12-02): 0.7.9's CI line written into its plan. ledger-test L3's wait bound went from 0.5 s to 2 s (a busy macOS runner took 0.504 s); ledger-test passes.
+- P1 merged (merge 111028d): track.py, `/smartuse:track`, track-test (55 PASS, 1 SKIP for the long real path), hooks.json at 22 commands, ci.yml compiles track.py and runs track-test, and all.sh NAMES includes it.
+  - Decided while building: a refused `track:` value means off. While a decision is `asked`, none of the five ack words is acked. A linked worktree with no `track:` line of its own uses the main checkout's. The first Stop pass reads the last 256 KB of the transcript, then a cursor resumes it. Text is cut at 200,000 characters.
+  - On the base, without track.py: 53 FAIL. Five mutations (no lock, no id floor, ack despite an asked decision, no dedupe, agent_id not skipped) each turned a named case red.
+  - The live check waits for the owner's one adapter line in a scratch repo. Writing an adapter is human-only, and bash-guard refused it rightly.
+- P1 review (a fresh Opus review): 3 major, 4 minor, plus test gaps.
+  - Major: `track: off` switched capture on. track-drive used a 3.10+ argument, which would break the 3.9 CI job. Tool-output tags (`<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<cross-session-message>`) were not on the skip list.
+  - Minor: a cut prompt was stored twice; a twin row came from a skipped row's prompt id; a linked state folder was followed; a huge id broke parsing; the POSIX lock had no wait limit.
+  - Accepted as stated, for the P6 docs: a cloned repo or archive that ships an adapter can switch capture on, the class SECURITY.md already states for other adapter keys. A fix round follows.
+- Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
