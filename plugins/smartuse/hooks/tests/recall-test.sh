@@ -302,18 +302,18 @@ elif mode == "scrub":      # scrub <recall.py> <check>: e-mail masking through t
                 bad.append("wrong result for a %d-character case" % len(s))
         secs = time.perf_counter() - t0
         print("ok" if not bad and secs < 2.0 else "%s in %.1f s" % (bad or "right results", secs))
-elif mode == "hooks":      # hooks <hooks.json>: the PreCompact entry and the second SessionStart command
+elif mode == "hooks":      # hooks <hooks.json>: the PreCompact entry and the second SessionStart command (track.py follows recall.py on both)
     d = json.load(open(sys.argv[2], encoding="utf-8"))
     want = 'bash -p "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/recall.py"'   # 0.7.9 F1: -p right after bash
     pc = d["hooks"].get("PreCompact") or []
-    if not (len(pc) == 1 and pc[0].get("matcher") == "manual|auto" and len(pc[0]["hooks"]) == 1):
+    if not (len(pc) == 1 and pc[0].get("matcher") == "manual|auto" and len(pc[0]["hooks"]) == 2):   # 0.8.0 P3: track.py runs after recall.py on PreCompact and SessionStart
         print("PreCompact: %r" % pc); sys.exit()
     h = pc[0]["hooks"][0]
     if not (h.get("type") == "command" and h.get("command") == want and h.get("timeout") == 10):
         print("PreCompact hook: %r" % h); sys.exit()
     ss = d["hooks"].get("SessionStart") or []
     cmds = [(re.search(r"hooks/([a-z-]+)\.py", x["command"]).group(1), x.get("timeout")) for x in ss[0]["hooks"]] if len(ss) == 1 else None
-    if cmds != [("heartbeat", 5), ("recall", 10)] or "matcher" in ss[0] or ss[0]["hooks"][1]["command"] != want:
+    if cmds != [("heartbeat", 5), ("recall", 10), ("track", 10)] or "matcher" in ss[0] or ss[0]["hooks"][1]["command"] != want:
         print("SessionStart: %r" % (cmds,)); sys.exit()
     print("ok" if "recall" in d.get("description", "") else "description does not mention recall")
 PY
