@@ -1,4 +1,4 @@
-# smartuse `track`: automated progress tracking (plan, 2026-12-02; not approved yet)
+# smartuse `track`: automated progress tracking (plan, 2026-12-02; approved 2026-12-02)
 
 Base: after 0.7.9 (in flight on `fix-0.7.9`; by `docs/notes/0.7.9-plan.md` §10, R3, T2, F4, T3 and CI are left). Proposed version 0.8.0. Line numbers are of the working tree read 2026-12-02; a builder re-checks each one. Plans otherwise live in `docs/notes/`; this path was named by the owner's session.
 
@@ -184,6 +184,8 @@ Every phase: T1 `track-test.sh` (cases in `tests/cases-track.txt`, the bash 3.2 
 - **D7 · the unfiled gate lets go after 2 blocks** and keeps showing the item. Or it holds to Claude Code's cap of 8.
 - **D8 · order.** Finish 0.7.9 first, then this as 0.8.0 from the released main. Or this first, from 0.7.8: `hooks.json` is then merged twice.
 - **D9 · the names:** `docs/track/`, `IDEAS.md`, `DECISIONS.md`, `TASKS.md`, `PROGRESS.md`, the `track:` key, `/smartuse:track`.
+
+**Approval (2026-12-02, the owner's words):** "Finish 0.7.9 first, then build automated tracking (track) per docs/plans/auto-tracking.md as 0.8.0. Decisions D1 to D9: take the plan's own picks, I approve them. Start with its section 5 experiments, then phase P1. Push when each phase passes its tests." D1 to D9 are taken as recommended: D1 yes (raw messages in the state folder), D2 one adapter line, D3 the hook writes the track folder, D4 `Filed:` lines, D5 auto-ack, D6 block once, D7 let go after 2, D8 0.7.9 first, D9 the names as listed.
 
 ## 10. Card A
 FINISH LINE: automated progress tracking (smartuse `track`)
