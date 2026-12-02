@@ -1264,6 +1264,7 @@ TABLE = {
     "make-prompt": ["ledger.py --state-dir --create", "ledger.py --put pending.json *", "watch.py --git origin *"],
     "run-plan": ["ledger.py --state-dir --create", "ledger.py --put routing.json *", "ledger.py --put pending.json *", "ledger.py --unit *", "ledger.py --run *", "ledger.py --get routing.json", "ledger.py --receipts *"],
     "reply-style": [],
+    "track": ["track.py --list"],
 }
 def frontmatter(text):
     m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
@@ -1921,7 +1922,7 @@ fi
 # ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. `-p` stops the launcher's bash from reading BASH_ENV/ENV, importing exported functions and honouring SHELLOPTS/BASHOPTS; PATH, HOME, POSIXLY_CORRECT and
 # BASH_COMPAT still reach it. The first shell Claude Code starts the command with (Git Bash on Windows; `sh -c` on macOS and Linux, which is bash on macOS and some Linux) still reads what that shell reads, including exported
 # functions and SHELLOPTS where `sh` is bash. The commands of settings.json and the skills keep their text.
-# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (19 or 20 of them: 20 with F2's PreSkillShellCommand entry); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
+# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (21 or 22 of them: 22 with F2's PreSkillShellCommand entry; 20 and 19 before track.py's two commands in 0.8.0 P1); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
 ROOT=$(wp "$H/.."); ROOT=${ROOT%/}
 h2check() { py - "$1" <<'PY'
 import json, sys
@@ -1935,8 +1936,8 @@ for ev, ents in h.items():
             c = hd.get("command", "")
             if not c.startswith(PRE):
                 bad.append("%s: %s" % (ev, c[:70]))
-if n not in (19, 20):
-    bad.append("%d handlers, expected 20 (19 without the PreSkillShellCommand entry)" % n)
+if n not in (21, 22):   # 0.8.0 P1: track.py on UserPromptSubmit and on Stop added two to the 20 of 0.7.9
+    bad.append("%d handlers, expected 22 (21 without the PreSkillShellCommand entry)" % n)
 print("BAD " + "; ".join(bad) if bad else "OK %d of %d handlers start with bash -p" % (n, n))
 PY
 }
