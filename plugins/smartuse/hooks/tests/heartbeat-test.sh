@@ -829,6 +829,45 @@ doc() { CLAUDE_PROJECT_DIR="$1" py "$H/heartbeat.py" --doctor; }   # $1 = the pr
 ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"d1\",\"source\":\"startup\",$C}"; ev "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"d1\",$C}"
 OUT=$(doc "$PW"); N=$(printf '%s\n' "$OUT" | wc -l)
 case "$OUT" in *"python: "*"plugin: smartuse "*"hooks registered: "*"SessionStart"*"heartbeat: live · last event "*"s ago"*"level: light · rules off: none"*"state folder: writable"*) [ "$N" -le 8 ] && echo "PASS F7 --doctor, a fresh event: python, plugin, hooks, heartbeat live, level light, state folder writable ($N lines)" || { echo "FAIL F7 --doctor has $N lines (limit 8): $OUT"; fail=1; };; *) echo "FAIL F7 --doctor, a fresh event: $OUT"; fail=1;; esac
+# --- 0.8.0 P4 (track): track.json, read here as wait.json is. In a repo without it `--line` is byte for byte what it was, and doctor's five checks are unchanged (a last line `tracking: ...` is added,
+# it is not one of the five). With it the line ends ` · N unfiled`, and doctor says `tracking: PASS | FAIL | off`. Deterministic lines only (no age in them): no status file, and a needs-you routing.
+NOWZ=$(py -c "import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+lineof() { CLAUDE_PROJECT_DIR="$1" py "$H/heartbeat.py" --line; }
+mkdir -p "$D/projT" "$D/projU"; PT=$(wp "$D/projT"); PU=$(wp "$D/projU")
+PTD="$HOME/.claude/smartuse/projects/$(key "$PT")"; PUD="$HOME/.claude/smartuse/projects/$(key "$PU")"
+mkdir -p "$PTD" "$PUD"
+printf '%s\n' '{"active":true,"needs_human":"yk pick the font"}' > "$PUD/routing.json"
+for PX in T U; do
+  if [ "$PX" = T ]; then PXW=$PT; PXD=$PTD; else PXW=$PU; PXD=$PUD; fi
+  B0=$(lineof "$PXW")
+  printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":2}" > "$PXD/track.json"; B1=$(lineof "$PXW")
+  [ "$B1" = "$B0 · 2 unfiled" ] && echo "PASS P4 --line ($PX): track.json with unfiled 2 appends ' · 2 unfiled' and nothing else changes ($B1)" || { echo "FAIL P4 --line ($PX): '$B0' then '$B1'"; fail=1; }
+  printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":0}" > "$PXD/track.json"; B2=$(lineof "$PXW")
+  [ "$B2" = "$B0 · 0 unfiled" ] && echo "PASS P4 --line ($PX): a tracking repo with nothing unfiled says ' · 0 unfiled'" || { echo "FAIL P4 --line ($PX): zero: '$B2'"; fail=1; }
+  bad=""
+  for tj in '{"v":1,"at":"x","unfiled":2}' '{"v":1,"unfiled":2}' '{"v":1,"at":"NOW","unfiled":-1}' '{"v":1,"at":"NOW","unfiled":true}' '{"v":1,"at":"NOW","unfiled":"2"}' '[]' 'not json' ''; do
+    printf '%s\n' "${tj//NOW/$NOWZ}" > "$PXD/track.json"; BX=$(lineof "$PXW"); [ "$BX" = "$B0" ] || bad="$bad [$tj -> $BX]"
+  done
+  [ -z "$bad" ] && echo "PASS P4 --line ($PX): a track.json that is not a dict with a readable at and a whole unfiled is ignored: the line is byte for byte as without it" || { echo "FAIL P4 --line ($PX) bad track.json:$bad"; fail=1; }
+  rm -f "$PXD/track.json"; BR=$(lineof "$PXW")
+  [ "$BR" = "$B0" ] && echo "PASS P4 --line ($PX): without track.json the line is byte for byte as before" || { echo "FAIL P4 --line ($PX) after removing track.json: '$BR' vs '$B0'"; fail=1; }
+done
+case "$B0" in *unfiled*) echo "FAIL P4 --line: the line of a repo without track.json mentions unfiled: $B0"; fail=1;; esac
+D0=$(doc "$PW"); N0=$(printf '%s\n' "$D0" | wc -l)
+case "$D0" in *$'\n'"tracking: off") echo "PASS P4 --doctor, no track.json: the last line is 'tracking: off' ($N0 lines)";; *) echo "FAIL P4 --doctor, no track.json: $D0"; fail=1;; esac
+printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":2,\"stop_ms\":640,\"checks\":{\"of\":9,\"fails\":[]}}" > "$P/track.json"
+D1=$(doc "$PW"); N1=$(printf '%s\n' "$D1" | wc -l)
+case "$D1" in *$'\n'"tracking: PASS · 9 of 9 checks · last Stop 640 ms · 2 unfiled") echo "PASS P4 --doctor, track.json with nine passing checks: 'tracking: PASS' ($N1 lines)";; *) echo "FAIL P4 --doctor PASS: $D1"; fail=1;; esac
+[ "$(printf '%s\n' "$D0" | grep -v '^heartbeat:' | grep -v '^tracking:')" = "$(printf '%s\n' "$D1" | grep -v '^heartbeat:' | grep -v '^tracking:')" ] && [ "$N0" = "$N1" ] && [ "$N1" -le 8 ] && echo "PASS P4 --doctor: the lines before tracking are the same with and without track.json (python, plugin, hooks, level, state folder), at most eight in all" || { echo "FAIL P4 --doctor: the first lines changed: '$D0' vs '$D1'"; fail=1; }
+printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":0,\"stop_ms\":700,\"checks\":{\"of\":9,\"fails\":[{\"n\":4,\"name\":\"links resolve\",\"detail\":\"I-0412 links T-0999\",\"fixable\":true}]}}" > "$P/track.json"
+D2=$(doc "$PW")
+case "$D2" in *$'\n'"tracking: FAIL · check 4 (links resolve): I-0412 links T-0999 · 1 of 9 failed · ask the session to fix it"*"last Stop 700 ms") echo "PASS P4 --doctor, a failed check: 'tracking: FAIL' names the check, the detail, who fixes it and the Stop time";; *) echo "FAIL P4 --doctor FAIL: $D2"; fail=1;; esac
+printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":1}" > "$P/track.json"
+D3=$(doc "$PW"); case "$D3" in *$'\n'"tracking: on · messages are captured; the first Stop makes the checks") echo "PASS P4 --doctor, a prompt came but no Stop has checked yet: says so, not PASS";; *) echo "FAIL P4 --doctor on: $D3"; fail=1;; esac
+rm -f "$P/track.json"
+case "$(doc "$PW")" in *$'\n'"tracking: off") echo "PASS P4 --doctor: track.json removed, back to 'tracking: off'";; *) echo "FAIL P4 --doctor after removing track.json"; fail=1;; esac
+SK="$H/../skills/doctor/SKILL.md"
+[ "$(grep -c 'All five PASS' "$SK")" = 1 ] && [ "$(grep -c 'N of 5 FAIL' "$SK")" = 1 ] && grep -q '`tracking:`' "$SK" && ! grep -q 'All six' "$SK" && echo "PASS P4 doctor skill: still ends with 'All five PASS' / 'N of 5 FAIL', and tells how to print the tracking: line" || { echo "FAIL P4 doctor skill pins"; fail=1; }
 # --- 0.7.5 F4 (D-YK41): the python: line says how Python started, a tail read from sys.flags. d1: through the launcher (-I -S) the line ends `· isolated`. d2: the same file started
 # by the real interpreter with no flag ends with the not-isolated tail, and is still no FAIL (the hooks run). d3 (pins): at most eight lines, the F7 order check above passes unedited on both, no FAIL on the line.
 PL1=$(printf '%s\n' "$OUT" | head -1); PL1=${PL1%$'\r'}
@@ -1267,7 +1306,7 @@ TABLE = {
     "make-prompt": ["ledger.py --state-dir --create", "ledger.py --put pending.json *", "watch.py --git origin *"],
     "run-plan": ["ledger.py --state-dir --create", "ledger.py --put routing.json *", "ledger.py --put pending.json *", "ledger.py --unit *", "ledger.py --run *", "ledger.py --get routing.json", "ledger.py --receipts *"],
     "reply-style": [],
-    "track": ["track.py --list"],
+    "track": ["track.py --list", "track.py --check"],
 }
 def frontmatter(text):
     m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)

@@ -46,12 +46,15 @@ Render (no model tokens):
                          routing.json has a running unit and "· loop block <blocks>/<max>" in an until-done run.
                          Then " · squeezed N× (last HH:MM)" while the session has been compacted (SessionStart source "compact" of the
                          same session adds one: status.json compactions + compact_at).
+                         Then " · N unfiled" when the repo tracks (0.8.0): track.json, written by track.py at each prompt and Stop, read here as wait.json is
+                         (a dict with a readable "at" and a whole "unfiled"; any other file is ignored). A repo without `track:` has no such file: the line is byte for byte as before.
   --json                 status.json + "project" (folder name), "project_path", "state_dir", the derived "state" (needs_human |
                          ended | waiting_on_you | waiting_on_agent | working | stopped | waiting_on_handoff | stalled | none) and "line".
   --doctor               (0.6.1 F7, /smartuse:doctor) at most eight lines, read-only: the Python it runs on · the plugin version (plugin.json) · the
                          events hooks.json registers · the age of this repo's last event ("no event: the hooks are not firing, restart Claude
                          Code") · the level, the rules off and any unknown name (the stored `config`) · whether the state folder can be
-                         written. A failing line says FAIL and carries its fix. It never creates the state folder.
+                         written. A failing line says FAIL and carries its fix. It never creates the state folder. A last line `tracking: off | on | PASS | FAIL`
+                         (0.8.0) is read from track.json as above: the summary of track.py's nine checks; it is not one of the five checks of /smartuse:doctor.
   --statusline           for ~/.claude/settings.json statusLine: reads Claude Code's status JSON on stdin and prints
                          "[<model>] ctx <used>% · $<cost> · <line without the smartuse prefix>".
   --subagent-statusline  for the plugin's subagentStatusLine: one JSON line per task {"id", "content"}.
@@ -544,6 +547,16 @@ def live_wait(sdir, st):
     return None if pa is not None and at < pa else w
 
 
+def live_track(sdir):
+    """track.json (track.py, 0.8.0: written at each prompt and each Stop of a repo whose adapter has a `track:` line) when it is a dict with a readable "at" and a whole,
+    non-negative "unfiled"; else None (no file, a file this code cannot read, a bad field: the line and doctor then say nothing about tracking, as in a repo without `track:`)."""
+    t = read_dict(sdir / "track.json")
+    if not t or parse_ts(t.get("at")) is None:
+        return None
+    u = t.get("unfiled")
+    return t if isinstance(u, int) and not isinstance(u, bool) and u >= 0 else None
+
+
 def render(sdir, now=None, name=None):
     """-> {"state", "line" (with the smartuse prefix), "short" (without), "status"}; name = the repo folder name for the
     "no activity" line (the state dir's name by default, which is the path key)."""
@@ -599,6 +612,9 @@ def render(sdir, now=None, name=None):
         body += f" · {n_off} rule{'' if n_off == 1 else 's'} off"
     if st and to_int(st.get("compactions")) > 0:
         body += f" · squeezed {to_int(st.get('compactions'))}×" + (f" (last {hhmm(st.get('compact_at'))})" if hhmm(st.get("compact_at")) else "")
+    tr = live_track(sdir)
+    if tr:   # only a repo that tracks (0.8.0): the messages nobody has filed yet
+        body += f" · {tr['unfiled']} unfiled"
     return {"state": state, "line": flag + PREFIX + body, "short": flag + body, "status": st}
 
 
@@ -753,7 +769,27 @@ def doctor_lines(sdir, now=None):
         gone = (f"delete ~/.claude/smartuse/projects/{left[0]} with rm -rf in Git Bash (Windows PowerShell 5.1 and rd left a folder that long in place)"
                 if n_left > LEFT_RM_OVER else f"delete {left[0]}")   # 0.7.4 F2c (E1e): past 244 characters only rm -rf in Git Bash took such a folder away
         out.append(f"state folder: FAIL · the paid counter is in {left[0]} ({n_left} characters), but smartuse now uses {left[1]}, which holds none: the paid check refuses every paid run: turn Windows long paths back on (the count carries on), or {gone} (the count starts again; its receipts go with it)")
+    out.append(tracking_line(sdir))
     return out
+
+
+def tracking_line(sdir):
+    """0.8.0: `tracking: off` (no track.json: no `track:` line in the adapter, or no prompt or Stop yet) · `tracking: on` (a prompt came, no Stop has checked yet) · `tracking: PASS` · `tracking: FAIL` with the first failed check, from the
+    summary track.py stores in track.json at each Stop. Not one of doctor's five checks, and it never changes `All five PASS`."""
+    t = live_track(sdir)
+    if not t:
+        return "tracking: off"
+    ck = t.get("checks") if isinstance(t.get("checks"), dict) else {}
+    fails = [f for f in (ck.get("fails") or []) if isinstance(f, dict)]
+    if not isinstance(ck.get("of"), int) or isinstance(ck.get("of"), bool):
+        return "tracking: on · messages are captured; the first Stop makes the checks"
+    ms = t.get("stop_ms")
+    tail = f" · last Stop {ms} ms" if isinstance(ms, int) and not isinstance(ms, bool) else ""
+    if fails:
+        f = fails[0]
+        who = "ask the session to fix it (/smartuse:track shows all nine checks)" if f.get("fixable") else "see /smartuse:track for all nine checks"
+        return f"tracking: FAIL · check {f.get('n')} ({str(f.get('name') or '')[:60]}): {oneline(f.get('detail'), 110)} · {len(fails)} of {ck.get('of') or 9} failed · {who}{tail}"
+    return f"tracking: PASS · {ck.get('of') or 9} of {ck.get('of') or 9} checks{tail} · {t['unfiled']} unfiled"
 
 
 def statusline():
