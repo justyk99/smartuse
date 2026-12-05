@@ -82,9 +82,9 @@ track: docs/track
   Update: I-0007 parked — needs the print library first
   ```
   A turn that leaves one of your messages unfiled is sent back, at most twice; then it ends and the message stays listed. A `done` or `built` needs a commit id or a real `path:line`, and a line that holds a token, an e-mail address, a long number or a term of your private terms file is refused.
-- **Recall.** At session start (startup, resume, clear, compact) and before a compaction, Claude is told the asked decisions, the open ideas, the unfiled messages and the tasks being done, with "the summary is not a source".
-- **What you see.** `docs/track/PROGRESS.md` (and `progress.json`): a verdict (nothing needed from you, your decision needed, or blocked), what finished since last time, now and next, and your ideas with their state, in plain words; nothing to tap or type. `/smartuse:track` lists the unfiled messages and runs nine checks; `/smartuse:doctor` prints a `tracking:` line; the status line adds `· 2 unfiled`. Message text never reaches the page: it is built from the record.
-- **Not yet (0.8.1):** a check that "pushed", "recorded" or "done" comes with proof, and a sweep of old transcripts into the inbox. The page says "Claims without proof: not checked yet".
+- **Recall.** At session start (startup, resume, clear, compact) Claude is told the asked decisions, the open ideas, the unfiled messages and the tasks being done, with "the summary is not a source"; before a compaction the summary is asked to keep the asked decisions, unfiled messages and tasks being done verbatim.
+- **What you see.** `docs/track/PROGRESS.md` (and `progress.json`): a verdict (nothing needed from you, your decision needed, or blocked, which no record state sets in 0.8.0), what finished since last time, now and next, and your ideas with their state, in plain words; nothing to tap or type. `/smartuse:track` lists the unfiled messages and runs nine checks; `/smartuse:doctor` prints a `tracking:` line; the status line adds `· 2 unfiled`. Message text never reaches the page: it is built from the record.
+- **Not yet:** 0.8.1 is memory: decided items with their reasons at session start, a search over every message and record line, and past sessions loaded in. A check that "pushed", "recorded" or "done" comes with proof (P5) comes after it. The page says "Claims without proof: not checked yet".
 
 ## How it works
 
@@ -220,7 +220,7 @@ Since 0.7.5 the hooks start in Python's isolated mode wherever that Python accep
 
 | Hook | Reads |
 |---|---|
-| `heartbeat` | its own state folder: `status.json`, `routing.json`, `wait.json`. Of an event it keeps the tool name, ids, agent type and times, never a tool's arguments, file contents or prompts. `--doctor` also reads the plugin's `plugin.json` and `hooks.json`, and looks for the name `paid-runs.json` in the project's two possible state folders (never its content) |
+| `heartbeat` | its own state folder: `status.json`, `routing.json`, `wait.json`, and with track on `track.json`; the adapter's `track:` line, and a worktree's `.git` file and `gitdir` to find the main checkout's state folder. Of an event it keeps the tool name, ids, agent type and times, never a tool's arguments, file contents or prompts. `--doctor` also reads the plugin's `plugin.json` and `hooks.json`, and looks for the name `paid-runs.json` in the project's two possible state folders (never its content) |
 | `ledger` | the session transcript and the session's agent transcripts (to sum token usage since the skill's `started_at`), `pending.json`, `routing.json` |
 | `until-done` | `routing.json`; the `check:` line of the adapter; on Linux and macOS `/etc/smartuse/trusted-checks.json` and the pinned script |
 | `wait-gate` | the session transcript (one pass); `wait_gate:` in the adapter; `.git/HEAD` for the branch name |
@@ -231,7 +231,7 @@ Since 0.7.5 the hooks start in Python's isolated mode wherever that Python accep
 
 `ledger.py --view` (what `/smartuse:ledger` runs, since 0.7.7) reads `ledger.jsonl` and, for a run-plan line, that line's own project's `runs/` folder under `~/.claude/smartuse/` (every project the ledger names, as `--report` lists every project), and writes nothing: it makes no folder and opens only the folder the key rule gives for the line's `project_path`.
 
-On Windows, the six hooks that name the state folder may also read one registry value, `LongPathsEnabled`, read only, and only when a state folder of more than 232 characters already exists under the full key (it decides whether that folder is kept, see `SECURITY.md`).
+On Windows, the seven hooks that name the state folder may also read one registry value, `LongPathsEnabled`, read only, and only when a state folder of more than 232 characters already exists under the full key (it decides whether that folder is kept, see `SECURITY.md`).
 
 **Writes.** The hooks write under `~/.claude/smartuse/`. Inside your repo they write nothing, except `track` when your adapter has a `track:` line (the table after the state folder's). `<key>` is the repository's full path with every character outside `A-Z a-z 0-9 . _ -` replaced by `-`, so two folders with the same name never share a state folder. A path too long for its state folder to hold its files (a whole file path may hold 259 characters on Windows, one name 255 elsewhere) gets a shorter name: its last 40 characters, `-`, and 12 hex digits of a hash of the whole path. 0.3.0 keyed the folder by name alone; nothing writes `projects/<folder name>/` any more, and `/smartuse:receipts` still lists its old runs, marked as shared.
 
@@ -279,7 +279,7 @@ The shell may read the paid counter, its lock and the markers, and nothing else,
 ```
 plugins/smartuse/      the plugin: skills/ (9: make-prompt · run-plan · living-docs · reply-style · ledger · receipts · status · doctor · track) · output-styles/ (7) ·
                        hooks/ (8: bash-guard with the fresh-source gate · file-guard · ledger · until-done · wait-gate · heartbeat · recall · track;
-                       watch.py, the watcher a session runs in the background; tests/ with all.sh) · evals/ (10 cases) · docs/
+                       watch.py, the watcher a session runs in the background; tests/ with all.sh) · evals/ (11 cases) · docs/
 bench/                 reproducible mini-benchmark: sample repo + 5 asks + runner
 docs/research/         the reading behind the design (reply styles, security profiles, the routing landscape)
 docs/notes/            18: design notes with test logs (make-prompt, living-docs, receipts, heartbeat) · the 1.0 audit (audit-2026-10-22) · one session that delegates (built in 0.5: watch.py, the wait gate, the steering) · the 0.5.1 launcher fix (plan, brief) · recall (0.6.0: the design and build contract) · lighter, faster, switchable (0.6.1: brief, plan) · the paid-call guard (0.7.0: plan, briefs) · relay guards (rule 4 built in 0.7.0; the rest a proposal, not built)
