@@ -288,4 +288,5 @@ Tap: 1 yes · 2 send a reference · 3 no
   - track-test 135 PASS, recall-test 197.
 - Live after the fixes (Claude Code 2.1.336, haiku): a fresh-session "what is open?" named every open item correctly, but read IDEAS.md and DECISIONS.md first (Glob plus 2 Reads), with two wordings of the closing line.
   - Decision: keep the safety framing. Two small reads to check quoted lines are the right behaviour once a line can be hand-edited. P3's "no file opened first" acceptance is met only after `/compact` (earlier run).
+- P3 CI: `claude/fix-0.8.0` at 51f4406, run 47467394893, 5 of 5 on the first try. P3 is done.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
