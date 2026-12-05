@@ -315,4 +315,9 @@ Tap: 1 yes · 2 send a reference · 3 no
 - **The owner's real goal (2026-12-05, verbatim):** "I dont need to read th3 progress. The important thing is u AI can know all the fking context wven u build the apps or software for like 3 months. Because claude code sesion even i do a lot of .md or like memory it still forget a lot of details, main point of waut we discuss and atuff like that"
   - Reading: the page (P4) is secondary. The measure is that Claude still knows, months later, what was discussed and decided and why.
   - Owner's word 2026-12-05: "Just g" to this proposal: release 0.8.0 as built, since capture, filing and recall are the memory core. Then 0.8.1 = recall of decided items with their reasons, `--find` search over every message and record line, and the P6 backfill of past sessions. P5 (proof of claims) moves after that.
+- T2 (2026-12-05): 13 suites, 0 FAIL (run 3028, ledger 108, until-done 64, file-guard 431, heartbeat 422, ab 36, watch 63, wait 211, fresh 758, recall 197, paid 1474, track 173, then 175 after the page look and 177 after T3; term-scan-test 31). Badge: 6933 hook + 36 bench.
+- T3 (a fresh Opus review): 2 major, 7 minor, 3 nits.
+  - Major: the docs still put P5 in 0.8.1, and a hand-edited plan path reached `--check`, doctor and a Stop reason unescaped.
+  - Fixed in the main session (merge 3613fe0), because the Sonnet weekly limit stopped the builder: check details now go through snip with escaping and terms, page fields are checked, VIEW_VERSION is 2, and the docs were made true. track-test 177, heartbeat-test 422, validate passes.
+- **0.8.0 released 2026-12-05.** CI on `claude/fix-0.8.0` at ffc572f, run 47494712056, 5 of 5 on the first try. Main moved 9abe24b..ffc572f. The scan found 0 private hits.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
