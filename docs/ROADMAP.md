@@ -191,7 +191,7 @@ Released 2026-12-05. Automated progress tracking: a hook keeps every owner messa
 - [x] P4 the view and doctor: `PROGRESS.md` and `progress.json`, the archive at 151 lines, `track.py --check` (nine checks), doctor's `tracking:` line, the status line's `· N unfiled`
 - [x] R1 to R4 one fresh review per phase, each with its fix round, red cases first (P1: 3 major, 4 minor; P2: 3 major, 7 minor; P3: 1 major, 5 minor; P4: 3 major, 6 minor); the majors are listed by class in the CHANGELOG
 - [x] CI: five of five jobs on the first try after each phase (P1 `1f6b7fd`, P2 `9209e00`, P3 `51f4406`, P4 `4a98b07`)
-- [x] Docs, counts and version: README (a Track section, "What it reads and writes", Uninstall, the two "never inside your repo" sentences), `SECURITY.md` ("Tracking (0.8.0)"), CHANGELOG, `plugins/smartuse/README.md`, CONTRIBUTING, STATUS, both manifests at 0.8.0 · [x] the T2 counts and the badge (6931 hook + 36 bench)
+- [x] Docs, counts and version: README (a Track section, "What it reads and writes", Uninstall, the two "never inside your repo" sentences), `SECURITY.md` ("Tracking (0.8.0)"), CHANGELOG, `plugins/smartuse/README.md`, CONTRIBUTING, STATUS, both manifests at 0.8.0 · [x] the T2 counts and the badge (6933 hook + 36 bench)
 - [x] T2 (13 suites, 0 FAIL) · [x] T3 (a fresh review: 2 major, 7 minor, 3 nits, all fixed before release) · [x] released 2026-12-05 · [ ] tag (the maintainer's)
 - [x] The page's look: the owner's g on 2026-12-05 (one row per line on GitHub; "Where it stands" only while something is being built)
 - [ ] `recall.py` takes a mid-turn message only with `origin.kind` human, and on 2.1.334 such a message has no `origin`: for recall's own release (it was frozen in 0.8.0)
