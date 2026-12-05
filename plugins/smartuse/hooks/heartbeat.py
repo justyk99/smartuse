@@ -68,7 +68,7 @@ false / no / 0 counts as strict), --line ends " · N rule(s) off" and SessionSta
 (not for source "compact"). Unknown names and the floor rules do not count. This is the one thing a hook run prints.
 Never blocks a turn. Any error -> exit 0 silently (a heartbeat must never stop the work).
 """
-import json, os, sys, re, time, datetime, pathlib
+import json, os, sys, re, time, datetime, pathlib, posixpath, stat
 
 HOME = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))   # HOME first: on Windows expanduser("~") reads USERPROFILE and ignores HOME (the tests and users who set HOME need it)
 EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop",
@@ -547,17 +547,215 @@ def live_wait(sdir, st):
     return None if pa is not None and at < pa else w
 
 
+# ---- 0.8.0 P4 review: which repo tracks, and where its state is. Copied from track.py (no import between hooks; the tests compare them): the main checkout of a worktree (its key holds track.json), the
+# adapter's `track:` line and the folder it names. A repo with no valid `track:` line has no `unfiled` and no `tracking:` result, whatever track.json holds.
+
+OFF_WORDS = frozenset(("off", "no", "false", "disabled", "none"))   # a `track:` value that means off, any case
+
+
+DEFAULT_TRACK = "docs/track"
+
+
+def is_link_stat(st):
+    """True when an lstat result is a link: a symlink, or on Windows a link-like reparse point (a symlink, a junction or mount
+    point: a junction is not a symlink to os.path.islink on 3.9). A reparse point is link-like when its tag has the name-surrogate
+    bit (0x20000000); cloud-sync placeholders carry a reparse point with another tag and are ordinary files and folders."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        return bool(getattr(st, "st_reparse_tag", 0) & 0x20000000)
+    return False
+
+
+def path_kind(p):
+    """What a path is, decided with os.lstat so that a link is never followed: "missing", "link" (see is_link_stat), "file", "dir"
+    or "other". A path that cannot be looked at is "link": refused, never read. A link inside a project (or one that arrives with
+    a cloned repo or an archive) can lead to a share or to a file the owner never named, so links are refused, whatever they
+    point at."""
+    try:
+        st = os.lstat(p)
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except (OSError, ValueError):
+        return "link"
+    if is_link_stat(st):
+        return "link"
+    return "file" if stat.S_ISREG(st.st_mode) else "dir" if stat.S_ISDIR(st.st_mode) else "other"
+
+
+def is_net_path(s):
+    """True for text that starts with two path separators (//host/share, \\\\host\\share, //?/..., \\\\?\\...). Decided on the text alone,
+    before any filesystem call: on Windows merely looking at such a path can send the user's credentials to that host."""
+    s = str(s or "")
+    return len(s) >= 2 and s[0] in "/\\" and s[1] in "/\\"
+
+
+DEVICE_FORMS = re.compile(r"\\\?\?\\|\\\\\?\\|\\\\\.\\|//\?/|//\./|GLOBALROOT", re.I)   # \??\  \\?\  \\.\  //?/  //./  GLOBALROOT (bash-guard.py's list, copied)
+
+
+AUTOMOUNT = re.compile(r"/(?:net|Network)(?:/|$)", re.I)
+
+
+def automount_text(s):
+    """True when the text, with its `.` and `..` parts folded away, starts with an automount prefix (/net/host/..., /Network/...):
+    those reach a remote host by name. Text only, no filesystem call."""
+    return bool(AUTOMOUNT.match(posixpath.normpath(str(s).replace("\\", "/"))))
+
+
+def plain_local_target(s):
+    """A gitdir: value in a plain local spelling, decided on the text before any filesystem call: X:\\... or X:/... (not X://),
+    /... (not // or /\\), or relative with no leading separator and no drive (`..` allowed: git may write a relative gitdir).
+    The \\\\?\\ \\??\\ \\\\.\\ //?/ //./ and GLOBALROOT forms are refused anywhere in the value: they can reach a share or a device."""
+    s = str(s or "")
+    if not s or "\x00" in s or DEVICE_FORMS.search(s):
+        return False
+    if re.match(r"/(?:net|Network)(?:[/\\]|$)", s, re.I) or (s[:1] in ("/", "\\") and automount_text(s)):
+        return False   # the automount prefixes of some systems (/net/host/..., /Network/...) reach a remote host by name, also spelled with . and .. parts
+    drive = bool(re.match(r"[A-Za-z]:[\\/](?![\\/])", s))
+    if drive or re.match(r"/(?![/\\])", s):
+        parts = re.split(r"[\\/]", s)[1 if drive else 0:]   # a drive path: the first part is the drive letter
+        return not any(":" in p for p in parts)   # a ":" in a later part is a drive letter mid-path or a stream name: refused by text, no file call
+    return not (s[:1] in ("/", "\\") or re.match(r"[A-Za-z]:", s) or any(":" in p for p in re.split(r"[\\/]", s)))
+
+
+def odd_part(p):   # only dots and spaces before any :stream, and not exactly "", "." or ".." (file-guard.py's rule, copied)
+    return p not in ("", ".", "..") and p.split(":")[0].strip(". ") == ""
+
+
+def read_small(path, limit):
+    """The first `limit` bytes of a regular file (a link or another kind of entry is never opened), decoded as UTF-8; "" when unreadable."""
+    try:
+        if path_kind(str(path)) != "file":
+            return ""
+        with open(path, "rb") as fh:
+            return fh.read(limit).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
+
+
+def main_checkout(project):
+    """The main checkout of `project`: itself, unless its `.git` is a FILE `gitdir: <path>` that leads back. It leads back when the target is a plain
+    local spelling (decided on the text before any filesystem call), is a real folder (not a link) named <something>/.git/worktrees/<name>, whose
+    own `gitdir` file names this project's .git file; then the main checkout is the folder that holds that .git. A submodule's .git file
+    (.git/modules/...), a target that does not name us back, an odd spelling or any error: the project itself, as for every other hook. Reads the
+    two small files only, no subprocess. A resolved Path, always."""
+    try:
+        proj = pathlib.Path(project).resolve()
+    except Exception:
+        return pathlib.Path(project)
+    try:
+        g = proj / ".git"
+        if path_kind(str(g)) != "file":
+            return proj
+        m = re.match(r"gitdir:[ \t]*(.+)", read_small(g, 4096).strip())
+        if not m or not plain_local_target(m.group(1).strip()):
+            return proj
+        gd = pathlib.Path(m.group(1).strip())
+        gd = pathlib.Path(os.path.normpath(str(gd if gd.is_absolute() else proj / gd)))
+        if path_kind(str(gd)) != "dir":
+            return proj
+        real = pathlib.Path(os.path.realpath(str(gd)))
+        if real.parent.name != "worktrees" or real.parent.parent.name != ".git" or path_kind(str(real.parent.parent)) != "dir":
+            return proj
+        back = read_small(gd / "gitdir", 4096).strip()
+        if not back or not plain_local_target(back):
+            return proj
+        bp = pathlib.Path(back)
+        bp = bp if bp.is_absolute() else gd / bp
+        if os.path.normcase(os.path.realpath(str(bp))) != os.path.normcase(os.path.realpath(str(g))):
+            return proj
+        return real.parent.parent.parent
+    except Exception:
+        return proj
+
+
+def adapter_track(project):
+    """None when the adapter has no `track:` line; False when its first value is off, no, false, disabled or none (any case: the line says off); else the
+    first value of the first such line ("" for an empty value: the default folder). The adapter is read the way recall.py reads its keys: `track:` at the
+    start of a line, the first wins, wherever it is in the file."""
+    try:
+        with open(pathlib.Path(project) / ".claude" / "smartuse.local.md", "rb") as fh:   # opened as recall.py opens it (a linked adapter file is read too)
+            text = fh.read(262144).decode("utf-8-sig", "replace")
+        m = re.search(r"^track:[ \t]*(.*?)[ \t\r]*$", text, re.M)
+        if not m:
+            return None
+        vals = [v for v in (x.strip().strip("'\"").strip() for x in m.group(1).split(",")) if v]
+        if vals and vals[0].lower() in OFF_WORDS:
+            return False
+        return vals[0] if vals else ""
+    except Exception:
+        return None
+
+
+def folder_text(project, rel):
+    """The track folder as relative text: `.` and empty parts dropped, `/` as the separator; the default for an empty value."""
+    return "/".join(p for p in re.split(r"[/\\]+", str(rel or "").strip()) if p not in ("", ".")) or DEFAULT_TRACK
+
+
+def track_folder(project, rel):
+    """-> ("ok", Path or None) or ("denied", None). Checked the way recall.py's handoff_target() checks `handoff:`: as text first (relative, no `..` part,
+    no drive letter, no leading separator, no network or device spelling, no `:`, no part of only dots and spaces), then every part below the project
+    is looked at with lstat: a link (symlink, junction) or an entry that is not a folder is refused, even when it points inside the project; then the resolved
+    path must lie inside the resolved project. A folder that does not exist (yet) is fine: ("ok", None); it is never made here."""
+    s = str(rel or "").strip()
+    if (s and ("\x00" in s or is_net_path(s) or DEVICE_FORMS.search(s) or s[0] in "/\\" or re.match(r"[A-Za-z]:", s) or os.path.isabs(s)
+               or ".." in re.split(r"[/\\]+", s) or ":" in s or any(odd_part(p) for p in re.split(r"[/\\]+", s))
+               or any(p.lower() in (".git", ".claude") for p in re.split(r"[/\\]+", s)))):   # the record never goes into git's own folder or the plugin's settings folder
+        return "denied", None
+    s = folder_text(project, s)
+    try:
+        cur = str(project)
+        for part in s.split("/"):
+            cur = os.path.join(cur, part)
+            kind = path_kind(cur)
+            if kind == "missing":
+                return "ok", None
+            if kind != "dir":
+                return "denied", None
+        base = os.path.realpath(str(project))
+        real = os.path.realpath(os.path.join(base, s))
+        nbase = os.path.normcase(base)
+        if os.path.commonpath([nbase, os.path.normcase(real)]) != nbase or os.path.normcase(real) == nbase:
+            return "denied", None
+        return "ok", pathlib.Path(real)
+    except (ValueError, OSError):
+        return "denied", None
+
+
+def switched_full(project):
+    """-> (True, track folder Path or None, the project the adapter line was read in, the line's value) when the adapter has a `track:` line whose value is a
+    plain folder inside the project, else (False, None, None, None). A linked worktree with no `track:` line of its own (no adapter, or none with the line)
+    uses the main checkout's adapter and folder."""
+    v = adapter_track(project)
+    if v is None:   # .claude/*.local.md is gitignored, so a worktree never has one; its own `track:` line, good or bad, wins over the main checkout's
+        main = main_checkout(project)
+        if main != pathlib.Path(project).resolve():
+            project, v = main, adapter_track(main)
+    if v is None or v is False:
+        return False, None, None, None
+    st, folder = track_folder(project, v)
+    return (True, folder, pathlib.Path(project), v) if st == "ok" else (False, None, None, None)
+
+
+def track_sdir(project):
+    """The state folder that holds track.json for `project` (the main checkout's: a worktree's session shares it), or None when the repo does not track (no `track:` line, or one that is off or bad)."""
+    try:
+        return state_dir(main_checkout(project)) if project is not None and switched_full(project)[0] else None
+    except Exception:
+        return None
+
+
 def live_track(sdir):
     """track.json (track.py, 0.8.0: written at each prompt and each Stop of a repo whose adapter has a `track:` line) when it is a dict with a readable "at" and a whole,
     non-negative "unfiled"; else None (no file, a file this code cannot read, a bad field: the line and doctor then say nothing about tracking, as in a repo without `track:`)."""
-    t = read_dict(sdir / "track.json")
+    t = read_dict(sdir / "track.json") if sdir is not None else None
     if not t or parse_ts(t.get("at")) is None:
         return None
     u = t.get("unfiled")
     return t if isinstance(u, int) and not isinstance(u, bool) and u >= 0 else None
 
 
-def render(sdir, now=None, name=None):
+def render(sdir, now=None, name=None, project=None):
     """-> {"state", "line" (with the smartuse prefix), "short" (without), "status"}; name = the repo folder name for the
     "no activity" line (the state dir's name by default, which is the path key)."""
     now = now or utcnow()
@@ -612,7 +810,7 @@ def render(sdir, now=None, name=None):
         body += f" · {n_off} rule{'' if n_off == 1 else 's'} off"
     if st and to_int(st.get("compactions")) > 0:
         body += f" · squeezed {to_int(st.get('compactions'))}×" + (f" (last {hhmm(st.get('compact_at'))})" if hhmm(st.get("compact_at")) else "")
-    tr = live_track(sdir)
+    tr = live_track(track_sdir(project))
     if tr:   # only a repo that tracks (0.8.0): the messages nobody has filed yet
         body += f" · {tr['unfiled']} unfiled"
     return {"state": state, "line": flag + PREFIX + body, "short": flag + body, "status": st}
@@ -720,7 +918,7 @@ def can_write(d):
         return False, getattr(e, "strerror", None) or type(e).__name__
 
 
-def doctor_lines(sdir, now=None):
+def doctor_lines(sdir, now=None, project=None):
     """--doctor: at most eight lines, read-only (the one write is the throwaway file of can_write). A failing line says FAIL and carries its fix.
     python · plugin (plugin.json beside this file's folder, no import) · hooks registered (hooks.json) · heartbeat (age of status.json's
     `updated`) · level, rules off and unknown names (status.json's stored `config`) · state folder."""
@@ -769,14 +967,14 @@ def doctor_lines(sdir, now=None):
         gone = (f"delete ~/.claude/smartuse/projects/{left[0]} with rm -rf in Git Bash (Windows PowerShell 5.1 and rd left a folder that long in place)"
                 if n_left > LEFT_RM_OVER else f"delete {left[0]}")   # 0.7.4 F2c (E1e): past 244 characters only rm -rf in Git Bash took such a folder away
         out.append(f"state folder: FAIL · the paid counter is in {left[0]} ({n_left} characters), but smartuse now uses {left[1]}, which holds none: the paid check refuses every paid run: turn Windows long paths back on (the count carries on), or {gone} (the count starts again; its receipts go with it)")
-    out.append(tracking_line(sdir))
+    out.append(tracking_line(track_sdir(project)))
     return out
 
 
-def tracking_line(sdir):
+def tracking_line(tsdir):
     """0.8.0: `tracking: off` (no track.json: no `track:` line in the adapter, or no prompt or Stop yet) · `tracking: on` (a prompt came, no Stop has checked yet) · `tracking: PASS` · `tracking: FAIL` with the first failed check, from the
-    summary track.py stores in track.json at each Stop. Not one of doctor's five checks, and it never changes `All five PASS`."""
-    t = live_track(sdir)
+    summary track.py stores in track.json at each Stop (`tsdir` = track_sdir(): None when the repo does not track). Not one of doctor's five checks, and it never changes `All five PASS`."""
+    t = live_track(tsdir)
     if not t:
         return "tracking: off"
     ck = t.get("checks") if isinstance(t.get("checks"), dict) else {}
@@ -801,7 +999,7 @@ def statusline():
     ws = data.get("workspace") if isinstance(data.get("workspace"), dict) else {}
     cwd = native_path(ws.get("project_dir") or ws.get("current_dir") or data.get("cwd")) or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     proj = pathlib.Path(str(cwd))
-    hb = render(state_dir(proj), name=proj.name)
+    hb = render(state_dir(proj), name=proj.name, project=proj)
     head = []
     model = data.get("model") if isinstance(data.get("model"), dict) else {}
     if model.get("display_name"):
@@ -865,12 +1063,12 @@ def main():
             pass
     args = sys.argv[1:]
     if "--line" in args:
-        print(render(cli_sdir(), name=project_dir().name)["line"])
+        print(render(cli_sdir(), name=project_dir().name, project=project_dir())["line"])
     elif "--doctor" in args:
-        print("\n".join(doctor_lines(cli_sdir())))
+        print("\n".join(doctor_lines(cli_sdir(), project=project_dir())))
     elif "--json" in args:
         proj, sdir = project_dir(), cli_sdir()
-        hb = render(sdir, name=proj.name)
+        hb = render(sdir, name=proj.name, project=proj)
         print(json.dumps({**(hb["status"] or {}), "project": proj.name, "project_path": str(proj.resolve()), "state_dir": str(sdir),
                           "state": hb["state"], "line": hb["line"]}, indent=2, ensure_ascii=False))
     elif "--statusline" in args:

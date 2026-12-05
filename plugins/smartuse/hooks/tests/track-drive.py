@@ -303,6 +303,16 @@ def mode_pins(root):
         assert re.search(r'^NAMES="[^"]*\btrack\b[^"]*"', t, re.M), "track is not in NAMES"
         assert "track-test.sh" in t, "all.sh does not know track-test.sh"
     check("all.sh: track is in NAMES and its script is track-test.sh", allsh)
+
+    def copies():
+        """The helpers heartbeat.py copies from track.py (which repo tracks, the main checkout of a worktree) are the same text in both."""
+        hb = open(os.path.join(root, "hooks", "heartbeat.py"), encoding="utf-8").read()
+        tr = open(os.path.join(root, "hooks", "track.py"), encoding="utf-8").read()
+        for name in ("is_link_stat", "path_kind", "is_net_path", "automount_text", "plain_local_target", "odd_part", "read_small", "main_checkout", "adapter_track", "folder_text", "track_folder", "switched_full"):
+            s = tr.index("def " + name + "(")
+            blk = tr[s:tr.index(nl + nl + nl, s)]
+            assert blk in hb, name + " differs between track.py and heartbeat.py"
+    check("heartbeat.py: the track-or-not helpers are the same text as track.py's", copies)
     sys.exit(1 if fails else 0)
 
 
@@ -2312,7 +2322,7 @@ def mode_unit(hook, cases, tmp):
         assert asked["verdict"]["state"] == "decision" and asked["verdict"]["text"] == "Your decision needed"
         mk = lambda ids, decs: M.build_view(M.parse_items(M.Record(put_rec(mkproj("v2"), ids, decs, G_TASKS))), dict(G_STATS), "0" * 16, [])
         stuck = mk(G_IDEAS, [G_DECS[0]])
-        assert stuck["verdict"]["state"] == "blocked" and stuck["verdict"]["text"] == "Blocked or slipping" and "I-0004" in json.dumps(stuck["verdict"]), stuck["verdict"]
+        assert stuck["verdict"]["state"] == "nothing" and stuck["stands"][0]["stage"] == "stuck", stuck["verdict"]   # a parked idea is shown as Stuck in its part, it does not make the whole project "blocked"
         quiet_ = mk([G_IDEAS[0], G_IDEAS[2]], [G_DECS[0]])
         assert quiet_["verdict"]["state"] == "nothing" and quiet_["verdict"]["text"] == "Nothing needed from you", quiet_["verdict"]
         assert quiet_["verdict"]["decision"] is None
@@ -2368,8 +2378,10 @@ def mode_unit(hook, cases, tmp):
         put_inbox(M.state_dir(main), [mkrow(1, "filed", "yk")])   # a state folder, so the Stop has something to look at (the hook makes none of its own)
         stopf(wt, "yk reply", session="s-wt")
         assert not (main / "docs" / "track" / "PROGRESS.md").exists(), "a worktree's Stop rendered the view"
-        q = mkproj("render0")   # tracking on, no record folder yet: nothing is made in the repo
+        q = mkproj("render0")   # tracking on, a state folder, no record folder yet: the Stop's P4 step runs (track.json is written) and nothing is made in the repo
+        put_inbox(M.state_dir(q), [mkrow(1, "ack", "g")])
         stopf(q, "yk reply")
+        assert (M.state_dir(q) / "track.json").is_file(), "the P4 step did not run: the case proves nothing"
         assert not (q / "docs").exists()
 
     @case("P4 view: a hand edit of PROGRESS.md (or progress.json, or a deleted one) is rendered back at the next Stop, though the record did not move")
@@ -2394,16 +2406,24 @@ def mode_unit(hook, cases, tmp):
 
     @case("P4 view: a link or a folder in place of PROGRESS.md is never written through")
     def _():
-        p = mkproj("viewlink")
-        put_rec(p, G_IDEAS, G_DECS, G_TASKS)
-        f = p / "docs" / "track"
-        (f / "PROGRESS.md").mkdir()
-        stopf(p, "yk reply")
+        calls, real = [], M.render_view
+        M.render_view = lambda *a: (calls.append(1), real(*a))[1]
+        try:
+            p = mkproj("viewlink")
+            put_rec(p, G_IDEAS, G_DECS, G_TASKS)
+            put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])   # a state folder: without one the Stop's P4 step is never reached
+            f = p / "docs" / "track"
+            (f / "PROGRESS.md").mkdir()
+            stopf(p, "yk reply")
+            assert calls, "render_view never ran: the case proves nothing"
+        finally:
+            M.render_view = real
         assert (f / "PROGRESS.md").is_dir() and os.listdir(str(f / "PROGRESS.md")) == []
         victim = pathlib.Path(work) / "viewvictim.txt"
         victim.write_text("keep me\n", encoding="utf-8")
         q = mkproj("viewlink2")
         fq = put_rec(q, G_IDEAS, G_DECS, G_TASKS)
+        put_inbox(M.state_dir(q), [mkrow(1, "filed", "yk")])
         try:
             os.symlink(str(victim), str(fq / "progress.json"))
         except (OSError, NotImplementedError, AttributeError):
@@ -2466,8 +2486,6 @@ def mode_unit(hook, cases, tmp):
 
     def ck_proj(name, **kw):
         p = fixture(name, seed=False, rows=[mkrow(*r) for r in CK_ROWS])
-        for r in (1, 2, 3, 5):
-            pass
         rows = read_rows(M.state_dir(p))
         for r in rows:
             if r["state"] == "filed":
@@ -2540,12 +2558,12 @@ def mode_unit(hook, cases, tmp):
 
     @case("P4 check 4: a link to an id the record lacks, a superseded-by that is gone and a plan file that is gone are red; the session can fix it")
     def _():
-        for label, ideas, tasks in (("link", ["- I-0001 | planned | 2026-11-20 | Export | links T-0999"], CK_TASKS),
-                                    ("plan", CK_IDEAS, ["- T-0002 | doing | 2026-11-21 | Build | plan docs/plans/gone.md:3"])):
+        for label, ideas, tasks, fixable in (("link", ["- I-0001 | planned | 2026-11-20 | Export | links T-0999"], CK_TASKS, True),
+                                             ("plan", CK_IDEAS, ["- T-0002 | doing | 2026-11-21 | Build | plan docs/plans/gone.md:3"], False)):   # no Update line can clear a dead plan path: not for the session
             p = ck_proj("ck4", ideas=ideas, tasks=tasks)
             stopf(p, "yk reply", session="s-none")
             r = res_of(p)
-            assert not r[4]["ok"] and r[4]["fixable"] is True, (label, r[4])
+            assert not r[4]["ok"] and r[4]["fixable"] is fixable, (label, r[4])
         p = ck_proj("ck4b", decs=["- D-0003 | superseded | 2026-11-21 | old | note superseded by D-0999", CK_DECS[1]])
         assert 4 in bad_of(p)
 
@@ -2677,6 +2695,196 @@ def mode_unit(hook, cases, tmp):
         out = M.check_text(p)
         assert out.split("\n")[0] == "track check: 8 of 9 PASS" and "FAIL 8 " in out and "the session can fix it" in out, out
         assert M.check_text(mkproj("ckoff", "handoff: STATUS.md\n")).startswith("track: off") and len(M.check_text(mkproj("ckoff2", "track: off\n")).split("\n")) == 1
+
+    # ================================================================ the P4 review fix round (p4fix-080)
+    def run_prompts(p, n=2, session="s-u"):
+        """n owner prompts that need no filing (g is an ack), each followed by a Stop: the replies of the Stops."""
+        out = []
+        for k in range(n):
+            M.handle_event(event(p, "g", session=session, pid="p-fx-%d" % k))
+            out.append(stopf(p, "yk reply", session=session))
+        return out
+
+    def tj_of(p):
+        return json.loads(read_text(M.state_dir(p) / "track.json"))
+
+    @case("P4fix 1: a PROGRESS.md or progress.json the hook did not write (no track-view footer) stays byte for byte; the page says it is not ours (check 6, trust line); a file with our footer that was hand-edited is still rendered back; the last good copy goes to the state folder")
+    def _():
+        p = ck_proj("fx1")
+        f = p / "docs" / "track"
+        mine = "# My own progress notes\nyk wrote this by hand\n"
+        with open(str(f / "PROGRESS.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(mine)
+        with open(str(f / "progress.json"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('{"owner": "notes"}\n')
+        stopf(p, "yk reply", session="s-none")
+        assert read_text(f / "PROGRESS.md") == mine and read_text(f / "progress.json") == '{"owner": "notes"}\n', "an owner's file was overwritten"
+        r = res_of(p)[6]
+        assert not r["ok"] and "not ours" in r["detail"], r
+        assert any(x["n"] == 6 and "not ours" in x["detail"] for x in tj_of(p)["checks"]["fails"]), tj_of(p)["checks"]
+        stopf(p, "yk reply", session="s-none")
+        assert read_text(f / "PROGRESS.md") == mine
+        q = ck_proj("fx1b")
+        stopf(q, "yk reply", session="s-none")
+        fq = q / "docs" / "track"
+        good = read_text(fq / "PROGRESS.md")
+        with open(str(fq / "PROGRESS.md"), "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("a hand-written line\n")
+        stopf(q, "yk reply", session="s-none")
+        assert read_text(fq / "PROGRESS.md") == good, "our own page, hand-edited, was not rendered back"
+        bak = M.state_dir(q) / "PROGRESS.md.bak"
+        assert bak.is_file() and read_text(bak).endswith("a hand-written line\n"), "no last good copy of the page in the state folder"
+
+    @case("P4fix 2: a record line with a byte that is not UTF-8 (Caf\\xe9) still gives a page and a track.json with the checks; the archive keeps such a line byte for byte; a step that raises is a FAIL of the view, not a lost track.json")
+    def _():
+        p = mkproj("fx2")
+        f = p / "docs" / "track"
+        f.mkdir(parents=True)
+        (f / "IDEAS.md").write_bytes(b"# yk\n- I-0001 | open | 2026-12-01 | Caf\xe9 menu for yk\n")
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        stopf(p, "yk reply", session="s-none")
+        assert (f / "PROGRESS.md").is_file() and "Caf" in read_text(f / "PROGRESS.md"), os.listdir(str(f))
+        assert tj_of(p)["checks"]["of"] == 9, tj_of(p)
+        q = mkproj("fx2b")
+        fq = q / "docs" / "track"
+        fq.mkdir(parents=True)
+        lines = [("- I-%04d | built | 2026-10-01 | yk line %d" % (k, k)).encode() for k in range(1, 152)]
+        lines[4] += b" Caf\xe9"
+        (fq / "IDEAS.md").write_bytes(b"# yk\n" + b"\n".join(lines) + b"\n")
+        put_inbox(M.state_dir(q), [mkrow(1, "filed", "yk")])
+        stopf(q, "yk reply", session="s-none")
+        arch = (fq / "archive" / "2026-10.md").read_bytes()
+        assert b"yk line 5 Caf\xe9\n" in arch and arch.count(b"- I-") == 151, "the archive lost or changed the line"
+        r = mkproj("fx2c")
+        put_rec(r, G_IDEAS, G_DECS, G_TASKS)
+        put_inbox(M.state_dir(r), [mkrow(1, "filed", "yk")])
+        real = M.render_view
+        def boom(*a):
+            raise ValueError("yk boom")
+        M.render_view = boom
+        try:
+            stopf(r, "yk reply", session="s-none")
+        finally:
+            M.render_view = real
+        t = tj_of(r)
+        assert t["checks"]["of"] == 9 and any(x["n"] == 6 and "PROGRESS.md" in x["detail"] for x in t["checks"]["fails"]), t["checks"]
+
+    @case("P4fix 3: a dead plan path is not something a session can fix: over 3 owner prompts the Stop never blocks for it; it is in --check and in track.json; a dead link between ids still is session-fixable")
+    def _():
+        p = mkproj("fx3")
+        f = p / "docs" / "track"
+        f.mkdir(parents=True)
+        (f / "TASKS.md").write_text("# yk\n- T-0001 | todo | 2026-12-01 | yk build it | plan docs/gone.md:3\n", encoding="utf-8")
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        assert run_prompts(p, 3) == [None, None, None]
+        assert not res_of(p)[4]["ok"] and res_of(p)[4]["fixable"] is False
+        assert any(x["n"] == 4 and x["fixable"] is False for x in tj_of(p)["checks"]["fails"])
+
+    @case("P4fix 4: the page and its data are safe: < and > escaped (a decision question that starts a line with <!-- cannot hide the page), a javascript: link neutralised, a token, an e-mail address and a private term masked")
+    def _():
+        p = mkproj("fx4")
+        f = p / "docs" / "track"
+        f.mkdir(parents=True)
+        (p / ".smartuse-terms.local").write_text("zorblax\n", encoding="utf-8")
+        (f / "DECISIONS.md").write_text("# yk\n- D-0001 | asked | 2026-12-01 | <!-- yk | pick a, b\n", encoding="utf-8")
+        (f / "IDEAS.md").write_text("# yk\n- I-0001 | open | 2026-12-01 | [yk link](javascript:alert(1)) </details> after\n- I-0002 | open | 2026-12-01 | key sk-abcdefghijklmnop to yk@example.com about zorblax\n", encoding="utf-8")
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        stopf(p, "yk reply", session="s-none")
+        for name in ("PROGRESS.md", "progress.json"):
+            t = read_text(f / name)
+            low = t.lower()
+            assert "zorblax" not in low and "sk-abcdefghijklmnop" not in t and "yk@example.com" not in t and "javascript:" not in low, (name, t[:300])
+        md = read_text(f / "PROGRESS.md")
+        assert md.count("<!--") == 1 and md.count("</details>") == 1 and "&lt;!--" in md and "&lt;/details&gt;" in md, md[:400]
+        assert md.split("\n")[3].startswith("&lt;!-- yk"), md.split("\n")[:5]
+
+    def big_fixture(name):
+        p = mkproj(name)
+        f = p / "docs" / "track"
+        (f / "archive").mkdir(parents=True)
+        (p / "docs" / "plans").mkdir()
+        (p / "docs" / "plans" / "a.md").write_text("x\n" * 50000, encoding="utf-8")
+        I = ["- I-%04d | open | 2026-12-01 | yk idea %d %s | links T-%04d" % (k, k, "w" * 150, k + 200) for k in range(1, 201)]
+        D = ["- D-%04d | picked | 2026-12-01 | yk q %d %s | pick a" % (k, k, "w" * 150) for k in range(201, 401)]
+        T = ["- T-%04d | todo | 2026-12-01 | yk t %d %s | plan docs/plans/a.md:%d" % (k, k, "w" * 100, k) for k in range(201, 401)]
+        for n, L in (("IDEAS.md", I), ("DECISIONS.md", D), ("TASKS.md", T)):
+            with open(str(f / n), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# yk\n" + "".join(x + "\n" for x in L))
+        for mth in range(24):
+            with open(str(f / "archive" / ("20%02d-%02d.md" % (24 + mth // 12, 1 + mth % 12))), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# a\n" + "".join("- T-%04d | done | 2024-01-01 | yk old %s\n" % (k, "w" * 200) for k in range(1000 + mth * 1000, 1000 + mth * 1000 + 900)))
+        rows = [{"id": "M-%04d" % k, "at": "2026-12-01T00:00:00Z", "session_id": "s0", "prompt_id": "q%d" % k, "text": "yk " + "t" * 400, "state": "filed", "items": []} for k in range(1, 5001)]
+        put_inbox(M.state_dir(p), rows)
+        return p
+
+    @case("P4fix 6: a full record (3 x 200 lines, 24 archive months, 5,000 inbox rows): the Stop's P4 step, including the render, takes under 300 ms in-process (a timing line is printed; the bound is generous for a slow runner, the laptop measures about 180 ms, 340 ms before the fix)")
+    def _():
+        p = big_fixture("fx6")
+        sdir, f = M.state_dir(p), p / "docs" / "track"
+        M.stop_tail(p, "s-none", sdir, time.monotonic())   # a first run: files in the cache, the view made
+        best = None
+        for k in range(3):
+            os.unlink(str(f / "PROGRESS.md"))   # the page is made again
+            t0 = time.monotonic()
+            M.stop_tail(p, "s-none", sdir, t0)
+            dt = time.monotonic() - t0
+            best = dt if best is None else min(best, dt)
+        assert (f / "PROGRESS.md").is_file()
+        print("INFO P4fix 6: the Stop's P4 step on a full record, best of 3: %.0f ms" % (best * 1000))
+        assert best < 0.30, "the P4 step took %.0f ms" % (best * 1000)
+
+    @case("P4fix 6b: a Stop that has little time left does not start the render or the checks; the archive scan is cut at a deadline")
+    def _():
+        p = big_fixture("fx6b")
+        sdir, f = M.state_dir(p), p / "docs" / "track"
+        ids = M.archive_ids(f, time.monotonic() - 1)   # a deadline already passed: nothing is read
+        assert ids == [], len(ids)
+        assert len(M.archive_ids(f, time.monotonic() + 30)) > 1000
+        M.stop_tail(p, "s-none", sdir, time.monotonic() - 1.9)   # 1.1 s left of the 3 s: too little for the heavy steps
+        assert not (f / "PROGRESS.md").exists(), "the render ran with no time left"
+
+    @case("P4fix 7: a record file or an archive file made by a person that ends its lines with CRLF is read as the same lines: a line already in the archive is not added again, and the ids are not twice")
+    def _():
+        p = mkproj("fx8")
+        f = p / "docs" / "track"
+        (f / "archive").mkdir(parents=True)
+        lines = ["- I-%04d | %s | 2026-10-01 | yk line %d" % (k, "built" if k == 1 else "open", k) for k in range(1, 152)]
+        (f / "IDEAS.md").write_bytes(("# yk\n" + "".join(x + "\n" for x in lines)).encode())
+        (f / "archive" / "2026-10.md").write_bytes(b"# ARCHIVE 2026-10\r\n" + lines[0].encode() + b"\r\n")
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        stopf(p, "yk reply", session="s-none")
+        a = (f / "archive" / "2026-10.md").read_bytes()
+        assert a.count(b"- I-0001 |") == 1, a
+        assert 1 not in bad_of(p) or "I-0001" not in res_of(p)[1]["detail"], res_of(p)[1]
+
+    @case("P4fix 8: a parked idea does not make the verdict 'Blocked or slipping' (that needs a blocked task, which the record has no state for); 'Since last time' is in finish-date order when the lines carry a closed date; an idea whose task is in the archive keeps its stage")
+    def _():
+        ideas = ["- I-0001 | parked | 2026-12-01 | yk parked idea | note waits for yk"]
+        d = M.build_view(M.parse_items(M.Record(put_rec(mkproj("fx9"), ideas, [], []))), dict(G_STATS), "0" * 16, [])
+        assert d["verdict"]["state"] == "nothing" and d["verdict"]["text"] == "Nothing needed from you", d["verdict"]
+        tasks = ["- T-0001 | done | 2026-11-01 | yk first | evidence 3a459ee | closed 2026-12-05", "- T-0009 | done | 2026-11-02 | yk second | evidence 3a459ee | closed 2026-12-01",
+                 "- T-0005 | done | 2026-11-03 | yk third | evidence 3a459ee"]
+        d = M.build_view(M.parse_items(M.Record(put_rec(mkproj("fx9b"), None, None, tasks))), dict(G_STATS), "0" * 16, [])
+        assert [x["id"] for x in d["since"]] == ["T-0001", "T-0009", "T-0005"], d["since"]   # the two with a closed date by date, then the one without (id order)
+        p = mkproj("fx9c")
+        f = put_rec(p, ["- I-0001 | planned | 2026-11-01 | yk planned idea | links T-0002"], [], [])
+        (f / "archive").mkdir()
+        (f / "archive" / "2026-11.md").write_text("# a\n- T-0002 | done | 2026-11-02 | yk archived task | evidence 3a459ee\n", encoding="utf-8")
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        stopf(p, "yk reply", session="s-none")
+        st = json.loads(read_text(f / "progress.json"))["stands"]
+        assert st[0]["stage"] == "building", st   # its task is finished and archived: not "still working out the approach"
+
+    @case("P4fix nits: head_id refuses a ref that names another host (//host, \\\\host); the page footer carries the view version")
+    def _():
+        p = mkproj("fxn")
+        (p / ".git" / "refs" / "heads").mkdir(parents=True)
+        (p / ".git" / "refs" / "heads" / "main").write_text("a" * 40 + "\n", encoding="utf-8")
+        for ref in ("//host/share/x", "\\\\host\\x", "refs/heads/main"):
+            (p / ".git" / "HEAD").write_text("ref: %s\n" % ref, encoding="utf-8")
+            assert (M.head_id(p) == "a" * 40) == (ref == "refs/heads/main"), ref
+        (md, js), data = golden_view()
+        assert "<!-- track-view v%d " % M.VIEW_VERSION in md
 
     # ---- run
     fails = 0
