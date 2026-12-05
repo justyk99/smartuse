@@ -1923,31 +1923,41 @@ def build_view(items, stats, rec_hash, fails, terms=(), arch_states=None):
             "checks": {"of": CHECKS_OF, "ok": CHECKS_OF - len(fails), "open": ["%s: %s" % (f.get("name", ""), str(f.get("detail", ""))[:100]) for f in fails[:3]]}}
 
 
+def hard_break(s):
+    """A line that ends with a Markdown hard break, so GitHub shows the next line on its own row (a backslash; two spaces when the text itself ends in a backslash)."""
+    return s + ("  " if s.endswith(chr(92)) else chr(92))
+
+
 def render_md(d):
-    """The page (the one function that is the look): five blocks, one Details fold. Reads only the data of build_view()."""
+    """The page (the one function that is the look): five blocks, one Details fold. Reads only the data of build_view(). GitHub joins lines that follow each other into one paragraph, so every
+    line is a list item, a heading, or a line that ends with a hard break, and a paragraph line never follows a list item without a blank line. "Where it stands" is left out (heading too)
+    while every part is Not started."""
     v = d["verdict"]
-    L = ["# Progress", "", "**%s**" % v["text"]]
+    top = []
     if v.get("decision"):
         dec = v["decision"]
         q = dec["question"]
         if q and (q[:1] in "#>-*+|`~=![" or re.match(r"[0-9]+[.)] ", q)):
             q = chr(92) + q   # a text at the start of a line is never a heading, a list or a quote
-        L.append("%s (%s)" % (q, dec["id"]))
+        top.append("%s (%s)" % (q, dec["id"]))
         if dec["recommendation"]:
-            L.append("Recommended: %s" % dec["recommendation"])
+            top.append("Recommended: %s" % dec["recommendation"])
         if dec["others"]:
-            L.append("Or: %s" % ", ".join(dec["others"]))
+            top.append("Or: %s" % ", ".join(dec["others"]))
     elif v.get("reason"):
-        L.append(v["reason"])
+        top.append(v["reason"])
+    top = [hard_break(x) for x in top[:-1]] + top[-1:]
+    L = ["# Progress", "", hard_break("**%s**" % v["text"]) if top else "**%s**" % v["text"]] + top
     L += ["", "## Since last time"]
     L += ["- ✔ %s" % x["text"] for x in d["since"]] or ["- nothing finished yet"]
     L.append("- Not yet checked: %s" % ("; ".join(x["text"] for x in d["not_checked"]) or "nothing"))
-    L += ["", "## Where it stands"]
-    L += ["- %s %s: %s" % (x["symbol"], x["word"], x["text"]) for x in d["stands"]] or ["- nothing yet"]
+    if any(x["stage"] != "not_started" for x in d["stands"]):
+        L += ["", "## Where it stands"]
+        L += ["- %s %s: %s" % (x["symbol"], x["word"], x["text"]) for x in d["stands"]]
     L += ["", "## Now and next"]
-    L.append("Now: " + ("; ".join(x["text"] for x in d["now"]) or "nothing"))
-    L.append("Next: " + ("; ".join(x["text"] for x in d["next"]) or "nothing"))
-    L.append("Later: %d more" % d["later"])
+    L.append("- Now: " + ("; ".join(x["text"] for x in d["now"]) or "nothing"))
+    L.append("- Next: " + ("; ".join(x["text"] for x in d["next"]) or "nothing"))
+    L.append("- Later: %d more" % d["later"])
     L += ["", "## Your ideas"]
     for x in d["ideas"]:
         tail = (" — in %s" % x["where"] if x["where"] else "") + (" — %s" % x["note"] if x["note"] else "")
@@ -1955,15 +1965,16 @@ def render_md(d):
     if not d["ideas"]:
         L.append("- none yet")
     if d["ideas_more"]:
-        L.append("and %d more" % d["ideas_more"])
+        L += ["", "and %d more" % d["ideas_more"]]
     t, ck = d["trust"], d["checks"]
-    L += ["", "<details>", "<summary>Details</summary>", "", "Decided for you"]
+    L += ["", "<details>", "<summary>Details</summary>", "", "Decided for you", ""]
     L += ["- %s %s: %s" % (x["id"], x["text"], x["outcome"]) for x in d["decided"]] or ["- nothing yet"]
     if d["waiting"]:
-        L.append("Also waiting: %s" % ", ".join(d["waiting"]))
-    L.append("Messages: %d captured, %d filed, %d set aside as nothing, %d acknowledged, %d unfiled." % (t["captured"], t["filed"], t["none"], t["ack"], t["unfiled"]))
-    L.append("Claims without proof: not checked yet. Long messages filed as one item or as nothing: %d." % t["long_one_or_none"])
-    L.append("Checks: all %d pass." % ck["of"] if not ck["open"] else "Checks needing a look: %s." % "; ".join(ck["open"]))
+        L.append("- Also waiting: %s" % ", ".join(d["waiting"]))
+    L += ["", "* Messages: %d captured, %d filed, %d set aside as nothing, %d acknowledged, %d unfiled." % (t["captured"], t["filed"], t["none"], t["ack"], t["unfiled"])]   # `*` after the `-` list: a new list
+    L.append("* Claims without proof: not checked yet.")
+    L.append("* Long messages filed as one item or as nothing: %d." % t["long_one_or_none"])
+    L.append("* Checks: all %d pass." % ck["of"] if not ck["open"] else "* Checks needing a look: %s." % "; ".join(ck["open"]))
     L += ["", "</details>", ""]
     return "\n".join(L)
 

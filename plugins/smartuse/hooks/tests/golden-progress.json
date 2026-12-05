@@ -1,7 +1,7 @@
 {
   "v": 1,
   "record_hash": "761d2de4ea155caa",
-  "view_hash": "15df336a53619c23",
+  "view_hash": "3a48b58f4d6c9f72",
   "verdict": {"state": "decision", "text": "Your decision needed", "reason": "", "decision": {"id": "D-0006", "question": "Ship the chart in this release?", "recommendation": "no", "others": ["after the tests", "yes"]}},
   "since": [{"id": "T-0009", "text": "Fix the totals row"}, {"id": "I-0001", "text": "Let customers export the report as a PDF"}, {"id": "T-0001", "text": "Build the PDF export"}],
   "not_checked": [{"id": "T-0009", "text": "Fix the totals row"}],
