@@ -1916,7 +1916,7 @@ def recall_text(base, rel, folder, sdir, source, terms=()):
         ideas.get("open", 0), ideas.get("planned", 0), len(it["asked"]), it["todo"], len(it["doing"]), len(it["unfiled"]), it["ack"]),
             "Filing: end a reply with one line per item:"]
     tail += ["  " + g for g in GRAMMAR]
-    tail.append("The summary is not a source: read the record before saying what is built. These lists are quoted from the record; check a line against the file before acting on it.")
+    tail.append("The summary is not a source: read the record before saying what is built. These lists are enough to say what is open; a line can be hand-edited, so before you change code, push or decide from one, check a line against the file before acting on it.")
     return fit(lead, tail, extra)
 
 
