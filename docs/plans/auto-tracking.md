@@ -320,4 +320,6 @@ Tap: 1 yes · 2 send a reference · 3 no
   - Major: the docs still put P5 in 0.8.1, and a hand-edited plan path reached `--check`, doctor and a Stop reason unescaped.
   - Fixed in the main session (merge 3613fe0), because the Sonnet weekly limit stopped the builder: check details now go through snip with escaping and terms, page fields are checked, VIEW_VERSION is 2, and the docs were made true. track-test 177, heartbeat-test 422, validate passes.
 - **0.8.0 released 2026-12-05.** CI on `claude/fix-0.8.0` at ffc572f, run 47494712056, 5 of 5 on the first try. Main moved 9abe24b..ffc572f. The scan found 0 private hits.
+- **0.8.1 size: small (owner, 2026-12-05, verbatim):** "small and smart use is to help people save token, i feel like if building that use a lot of token it break the purpose of smartuse."
+  - Applied: 0.8.1 = lean scope (search, backfill, decided recall), built the cheap way. One builder for the whole scope, one fresh review at the end instead of one per phase, fixes by the same builder, and small steps done in the main session. Checks F and G and P5 wait until a real miss shows they are needed.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
