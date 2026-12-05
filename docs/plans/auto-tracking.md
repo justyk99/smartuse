@@ -312,4 +312,7 @@ Tap: 1 yes · 2 send a reference · 3 no
   - Every line gets its own row: GitHub joined the decision block, "Now and next" and Details into run-on lines.
   - "Where it stands" is shown only while something is being built.
 - P4 CI: `claude/fix-0.8.0` at 4a98b07, run 47472989115, 5 of 5 on the first try. P4 is done, apart from the owner's word on the page's look.
+- **The owner's real goal (2026-12-05, verbatim):** "I dont need to read th3 progress. The important thing is u AI can know all the fking context wven u build the apps or software for like 3 months. Because claude code sesion even i do a lot of .md or like memory it still forget a lot of details, main point of waut we discuss and atuff like that"
+  - Reading: the page (P4) is secondary. The measure is that Claude still knows, months later, what was discussed and decided and why.
+  - Proposed to the owner, waiting for his word: release 0.8.0 as built, since capture, filing and recall are the memory core. Then 0.8.1 = recall of decided items with their reasons, `--find` search over every message and record line, and the P6 backfill of past sessions. P5 (proof of claims) moves after that.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
