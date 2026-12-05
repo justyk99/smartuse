@@ -167,7 +167,8 @@ PB7=$(listing "$D/proj7"); SB7=$(listing "$SD7")
 NEWM=$(inbox "$SD7" | tail -1 | cut -d'|' -f1)   # the newest message's id: ids start above the highest id the record holds (T-0106), so the 12 messages are M-0107 to M-0118
 fire ss-compact.json; TC=$OUT; TCL=$(chars "$TC")
 LN16=0; case "$TC" in *"yk status line 16 "*) LN16=1;; esac
-[ "$RC" = 0 ] && [ -z "$ERR" ] && [ "$TCL" -le 9000 ] && [ "$LN16" = 0 ] \
+TCUT=0; case "$TC" in *"[cut: "*) TCUT=1;; esac   # the digest says so when it drops or cuts anything: "not cut" is proved by that marker being absent, not by a length (the fit stops at 8,999, so a length cannot tell)
+[ "$RC" = 0 ] && [ -z "$ERR" ] && [ "$TCL" -le 9000 ] && [ "$LN16" = 0 ] && [ "$TCUT" = 0 ] \
   && case "$TC" in "smartuse track (compact)"*) true;; *) false;; esac \
   && [ "$(printf '%s\n' "$TC" | grep -c '^  D-00')" = 10 ] && [ "$(printf '%s\n' "$TC" | grep -c '^  M-0')" = 10 ] && [ "$(printf '%s\n' "$TC" | grep -c '^  T-01')" = 5 ] \
   && printf '%s' "$TC" | grep -q '  D-0012 ' && printf '%s' "$TC" | grep -q "  $NEWM " && printf '%s' "$TC" | grep -q '  T-0106 ' \
@@ -194,7 +195,7 @@ RO=$(bash -p "$H/py.sh" "$H/recall.py" < "$D/ev/ss-compact.json" 2>"$D/err"; ech
 RL=$(chars "$RO")
 case "$RO" in *"smartuse recall: squeezed"*"yk owner prompt 8 "*) R8=1;; *) R8=0;; esac
 case "$TC" in *"he summary is not a source: read the record"*) T9=1;; *) T9=0;; esac
-[ "$RRC" = 0 ] && [ ! -s "$D/err" ] && [ "$R8" = 1 ] && [ "$T9" = 1 ] && [ "$RL" -lt 9000 ] && [ "$TCL" -lt 9000 ] \
+[ "$RRC" = 0 ] && [ ! -s "$D/err" ] && [ "$R8" = 1 ] && [ "$T9" = 1 ] && [ "$RL" -lt 9000 ] && [ "$TCUT" = 0 ] \
   && ok "recall.py and track.py both print at compact in one repo, neither cut: recall $RL + track $TCL = $((RL + TCL)) characters (each its own hook output, each under the 10,000 a hook may print)" \
   || ko "both at compact: recall rc $RRC err '$(cat "$D/err")' chars $RL has prompt 8: $R8; track chars $TCL has closing line: $T9"
 
