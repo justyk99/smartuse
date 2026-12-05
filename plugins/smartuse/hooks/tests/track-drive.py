@@ -2301,7 +2301,7 @@ def mode_unit(hook, cases, tmp):
         (md, js), data = golden_view()
         heads = [ln for ln in md.split("\n") if ln.startswith("## ") or ln.startswith("# ")]
         assert heads == ["# Progress", "## Since last time", "## Where it stands", "## Now and next", "## Your ideas"], heads
-        assert md.split("\n")[2] == "**Your decision needed**", "the verdict is the first block"
+        assert md.split("\n")[2] == "**Your decision needed**" + chr(92), "the verdict is the first block (its line ends with a hard break)"
         assert md.count("<details>") == 1 and md.count("</details>") == 1 and md.count("<summary>Details</summary>") == 1, "one Details fold"
         assert md.count("Recommended:") == 1 and "Ship the chart in this release?" in md and "Rename the report?" not in md.split("<details>")[0], "at most one decision above the fold"
         d = data
@@ -2315,6 +2315,60 @@ def mode_unit(hook, cases, tmp):
         for bad in ("<input", "<table", "<progress", "%", "burn", "filter", "<img", "color", "colour"):
             assert bad not in low, "left-out item on the page: " + bad
         assert not re.search(r"\.md\b|\.jsonl?\b", body), "a file name above the fold"
+
+    def joined_lines(md):
+        """The lines GitHub would join into one paragraph: a line that is not blank, a heading, a list item, <details>, </details>, <summary> or the footer must be followed by a blank line or end
+        with a hard break (a backslash, or two spaces), and must not follow a list item directly (it would be read as the item's second line)."""
+        ls, bad = md.split("\n"), []
+        for i, ln in enumerate(ls):
+            if not ln.strip() or ln.startswith("#") or re.match(r"[-*] ", ln) or ln in ("<details>", "</details>") or ln.startswith("<summary>") or ln.startswith("<!-- track-view"):
+                continue
+            nxt = ls[i + 1] if i + 1 < len(ls) else ""
+            if nxt.strip() and not (ln.endswith(chr(92)) or ln.endswith("  ")):
+                bad.append("joined with the next line: " + ln)
+            if i and re.match(r"[-*] ", ls[i - 1]):
+                bad.append("joins the list item above: " + ln)
+        return bad
+
+    @case("P4 view: no line of the page is joined with its neighbour by GitHub: the verdict, now and next, the Details fold, the ideas tail, in every state of the page")
+    def _():
+        (md, js), data = golden_view()
+        assert not joined_lines(md), joined_lines(md)
+        lines = md.split("\n")
+        i = lines.index("**Your decision needed**" + chr(92))
+        assert lines[i + 1:i + 4] == ["Ship the chart in this release? (D-0006)" + chr(92), "Recommended: no" + chr(92), "Or: after the tests, yes"], lines[i:i + 5]
+        assert [x for x in lines if x[:6] in ("- Now:", "- Next", "- Late")] == ["- Now: Build the e-mail sender", "- Next: Schedule the weekly send; Add the unsubscribe link; Write the sender's tests", "- Later: 1 more"]
+        d = md.split("<details>")[1].split("\n")
+        a, b = d.index("- D-0002 Which e-mail service?: the built-in one"), d.index("* Messages: 14 captured, 9 filed, 2 set aside as nothing, 2 acknowledged, 1 unfiled.")
+        assert "" in d[a:b] and d[b + 1].startswith("* Claims") and d[b + 2].startswith("* Long messages") and d[b + 3].startswith("* Checks"), d   # two lists (a new bullet after a blank line): separate rows, not one loose list
+        assert d[a - 1] == "" and d[a - 2] == "Decided for you"
+        quiet = dict(data, verdict={"state": "nothing", "text": "Nothing needed from you", "decision": None, "reason": ""}, ideas=[], ideas_more=0, decided=[], waiting=[], since=[], not_checked=[], now=[], next=[], later=0)
+        slip = dict(data, verdict={"state": "blocked", "text": "Blocked or slipping", "decision": None, "reason": "T-0002: waits for yk"}, checks={"of": 9, "ok": 7, "open": ["a: yk", "b: yk"]})
+        bs = dict(data, verdict=dict(data["verdict"], decision=dict(data["verdict"]["decision"], recommendation="yk" + chr(92), others=["x" + chr(92)])))
+        one = dict(data, verdict=dict(data["verdict"], decision=dict(data["verdict"]["decision"], recommendation="", others=[])))
+        for label, dd in (("nothing needed", quiet), ("blocked", slip), ("backslash at the end of a text", bs), ("a decision with no options", one)):
+            m = M.render_md(dd)
+            assert not joined_lines(m), (label, joined_lines(m), m)
+        assert M.render_md(quiet).split("\n")[2] == "**Nothing needed from you**", "no hard break when nothing follows the verdict line"
+        assert M.render_md(slip).split("\n")[2:4] == ["**Blocked or slipping**" + chr(92), "T-0002: waits for yk"]
+        assert "Recommended: yk" + chr(92) + "  " in M.render_md(bs).split("\n"), "a text that ends in a backslash gets a two-space break, not a second backslash"
+
+    @case("P4 view: 'Where it stands' is left out, heading and all, while every part is Not started; shown when one part is being built (or done, stuck, or still being planned); the data keeps its parts")
+    def _():
+        idle = ["- I-0001 | open | 2026-12-01 | yk first", "- I-0002 | open | 2026-12-02 | yk second", "- I-0003 | planned | 2026-12-02 | yk third | links T-0001"]
+        tasks = ["- T-0001 | todo | 2026-12-02 | yk task"]
+        for n, (ids, tk) in enumerate(((idle, tasks), (idle[:2], []), ([], []))):
+            d = M.build_view(M.parse_items(M.Record(put_rec(mkproj("ws%d" % n), ids, [], tk))), dict(G_STATS), "0" * 16, [])
+            md = M.render_md(d)
+            assert "Where it stands" not in md and "Not started" not in md, md
+            assert [x["stage"] for x in d["stands"]] == ["not_started"] * len(ids), d["stands"]   # progress.json keeps the parts
+            assert [x for x in md.split("\n") if x.startswith("## ")] == ["## Since last time", "## Now and next", "## Your ideas"], md
+        for n, (ids, tk, stage) in enumerate(((idle, ["- T-0001 | doing | 2026-12-02 | yk task"], "Building it"), (idle + ["- I-0004 | built | 2026-12-03 | yk done | evidence 3a459ee"], tasks, "Done"),
+                                                 (idle + ["- I-0004 | parked | 2026-12-03 | yk stuck | note yk"], tasks, "Stuck"), (idle[:2] + ["- I-0003 | planned | 2026-12-02 | yk third"], [], "Still working out the approach"))):
+            d = M.build_view(M.parse_items(M.Record(put_rec(mkproj("wt%d" % n), ids, [], tk))), dict(G_STATS), "0" * 16, [])
+            md = M.render_md(d)
+            assert "## Where it stands" in md and "%s: " % stage in md, (stage, md)
+            assert not joined_lines(md), joined_lines(md)
 
     @case("P4 view: the verdict is one of three states: a decision waits, else a part is stuck, else nothing is needed")
     def _():
