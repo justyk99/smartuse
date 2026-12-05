@@ -1665,7 +1665,7 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
 VIEW_MD, VIEW_JSON = "PROGRESS.md", "progress.json"
 VIEW_CAP = 120                 # lines in each view file (plan 3.3)
 VIEW_READ = 1048576            # bytes read of a view file
-VIEW_VERSION = 1               # the look: raise it when render_md() changes, and every page is made again at the next Stop
+VIEW_VERSION = 2               # the look: raise it when render_md() changes, and every page is made again at the next Stop
 ARCHIVE_OVER = 150             # a record file with more item lines than this has its old closed lines moved to archive/ (plan 3.3: "once a file passes 150 lines")
 ARCHIVE_DAYS = 14              # closed lines at least this old move; the line's own date is the only date the record holds
 ARCHIVE_READ = 4194304         # bytes read of one archive file; a bigger one is left as it is
@@ -1911,7 +1911,9 @@ def build_view(items, stats, rec_hash, fails, terms=(), arch_states=None):
             where = xget(x["extra"], "links").replace(" ", ", ")
         if x["state"] in ("parked", "dropped"):
             note = xget(x["extra"], "note") or ""
-        shown.append({"id": x["id"], "text": x["text"], "state": x["state"], "date": short_date(x["date"]), "where": where, "note": note})
+        st = x["state"] if x["state"] in ALL_STATES["I"] else sv(x["state"])   # a hand-edited state or date is shown escaped, never as markup (`<!--` would hide the page)
+        dt = short_date(x["date"]) if DATE_RE.match(str(x["date"])) else sv(x["date"])
+        shown.append({"id": x["id"], "text": x["text"], "state": st, "date": dt, "where": sv(where), "note": sv(note)})
     decided = []
     for x in newest(x for x in decs if x["state"] in ("picked", "accepted", "rejected"))[:3]:
         decided.append({"id": x["id"], "text": x["text"], "outcome": (xget(x["extra"], "pick") or x["state"]) if x["state"] == "picked" else x["state"]})
@@ -2234,8 +2236,13 @@ CHECK_FNS = ((1, ck_parse), (2, ck_messages), (3, ck_inbox), (4, ck_links), (5, 
 
 def run_checks(c, skip=(), cache=None):
     """[{n, name, ok, detail, fixable}] for the checks not in `skip`; a check of `cache` ({n: result}, made earlier in the same Stop from the same record) is not run again, except 6 and 7, which
-    look at the view. A check that raises passes with a note: a fault of this hook is never a fault of the record. A check may return a third value: whether a session can fix its fail."""
+    look at the view. A check that raises passes with a note: a fault of this hook is never a fault of the record. A check may return a third value: whether a session can fix its fail.
+    A detail can quote record text (a plan path, a line): it goes through snip with escaping and the private terms, as the digest does, before any output or track.json sees it."""
     out = []
+    try:
+        terms = load_terms(c["base"])[0]
+    except Exception:
+        terms = []
     for n, fn in CHECK_FNS:
         if n in skip:
             continue
@@ -2247,6 +2254,7 @@ def run_checks(c, skip=(), cache=None):
             ok, detail, fixable = res[0], res[1], (res[2] if len(res) > 2 else n in FIXABLE)
         except Exception:
             ok, detail, fixable = True, "could not be checked", False
+        detail = snip(detail, terms, 200, True) if detail else ""
         out.append({"n": n, "name": CHECK_NAMES[n], "ok": bool(ok), "detail": detail, "fixable": bool(fixable) and not ok})
     return out
 

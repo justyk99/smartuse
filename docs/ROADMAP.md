@@ -183,7 +183,7 @@ Released 2026-11-24 (T3 and the review done; the live F2 adapter check skipped, 
 - [x] T3 (2026-12-02) · [x] released 2026-12-02 (main 9abe24b; CI's five jobs green on a re-run) · [ ] tag (the maintainer's)
 
 ## 0.8.0 — track (plan `docs/plans/auto-tracking.md`; approved 2026-12-02; built phases P1 to P4; a new hook file, a new skill and one new adapter key, off unless the owner adds `track:`; no new rule or option)
-Built, release pending. Automated progress tracking: a hook keeps every owner message, the reply files it, a hook writes and checks the record, a script renders one page. No second AI, 0 model tokens.
+Released 2026-12-05. Automated progress tracking: a hook keeps every owner message, the reply files it, a hook writes and checks the record, a script renders one page. No second AI, 0 model tokens.
 - [x] E1 to E3 on Claude Code 2.1.334 (2026-12-02, haiku, about 16 headless runs): which routes fire `UserPromptSubmit` (a mid-turn message fires but has no user row in the transcript: the Stop pass reads the queue records), where a subagent's hand-back is, what a Stop block looks like; E3's rule read as "track against the slowest other smartuse Stop hook" · [ ] E4 (a replay over real replies) waits for P5, the only phase it gates
 - [x] P1 capture: `track.py` on `UserPromptSubmit` (async after the first live run) and at Stop, `inbox.jsonl`, auto-ack, the `track:` key, `/smartuse:track`; hooks.json 20 → 22 commands
 - [x] P2 filing and the unfiled gate: the `Filed:` and `Update:` parser, `IDEAS.md`, `DECISIONS.md`, `TASKS.md`, the id and state rules, the terms refusal, checks A and B (2 blocks per prompt, then let go); eval case `track-files-idea` (written, not run: no sandbox backend on the laptop)
@@ -191,12 +191,18 @@ Built, release pending. Automated progress tracking: a hook keeps every owner me
 - [x] P4 the view and doctor: `PROGRESS.md` and `progress.json`, the archive at 151 lines, `track.py --check` (nine checks), doctor's `tracking:` line, the status line's `· N unfiled`
 - [x] R1 to R4 one fresh review per phase, each with its fix round, red cases first (P1: 3 major, 4 minor; P2: 3 major, 7 minor; P3: 1 major, 5 minor; P4: 3 major, 6 minor); the majors are listed by class in the CHANGELOG
 - [x] CI: five of five jobs on the first try after each phase (P1 `1f6b7fd`, P2 `9209e00`, P3 `51f4406`, P4 `4a98b07`)
-- [x] Docs, counts and version: README (a Track section, "What it reads and writes", Uninstall, the two "never inside your repo" sentences), `SECURITY.md` ("Tracking (0.8.0)"), CHANGELOG, `plugins/smartuse/README.md`, CONTRIBUTING, STATUS, both manifests at 0.8.0 · [ ] the T2 counts and the badge to fill
-- [ ] T2 · [ ] T3 · [ ] released · [ ] tag (the maintainer's)
-- [ ] The page's look: the owner was sent the real render on 2026-12-05. Proposed: show "Where it stands" only for work in progress, because today it repeats the ideas. Waits for the owner's word; not built
+- [x] Docs, counts and version: README (a Track section, "What it reads and writes", Uninstall, the two "never inside your repo" sentences), `SECURITY.md` ("Tracking (0.8.0)"), CHANGELOG, `plugins/smartuse/README.md`, CONTRIBUTING, STATUS, both manifests at 0.8.0 · [x] the T2 counts and the badge (6931 hook + 36 bench)
+- [x] T2 (13 suites, 0 FAIL) · [x] T3 (a fresh review: 2 major, 7 minor, 3 nits, all fixed before release) · [x] released 2026-12-05 · [ ] tag (the maintainer's)
+- [x] The page's look: the owner's g on 2026-12-05 (one row per line on GitHub; "Where it stands" only while something is being built)
 - [ ] `recall.py` takes a mid-turn message only with `origin.kind` human, and on 2.1.334 such a message has no `origin`: for recall's own release (it was frozen in 0.8.0)
 
-## 0.8.1 — track: proof of claims, and the backfill (plan `docs/plans/auto-tracking.md` P5 and P6; not started)
+## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; not started)
+The owner's goal (2026-12-05): Claude still knows, months into a build, what was discussed and decided and why.
+- [ ] Decided items with their reasons in the session-start digest
+- [ ] `track.py --find` / `--show` over every message and record line, used by Claude before it says something was never discussed
+- [ ] P6 backfill of past sessions into a searchable history in the state folder
+
+## After 0.8.1 — track: proof of claims (plan `docs/plans/auto-tracking.md` P5)
 - [ ] E4 a replay of the parser and checks D and E over real past replies (the first adopter is not named, so smartuse itself); more than 1 false block in 50 cuts the word lists, or D and E ship off by default
 - [ ] P5 proof of claims: checks C (`pushed` with no push in the remote's log), D (a record or ship word with no id, path or commit) and E (`done`, `fixed`, `passes` with no evidence) on `Stop`, D and E on `SubagentStop`; block once per scope; the adapter key `track_claims: off` drops D and E and leaves A to C on
 - [ ] P6 backfill and ties: `track.py --backfill <days>` (old local transcripts into the inbox as "old messages to review", 20 per turn, no gate); run-plan's close prints `Update:` lines; a security round over `track.py` (a planted record line, a linked `track:` folder, a cloned repo that ships a record); README, `SECURITY.md`, CHANGELOG and both manifests
