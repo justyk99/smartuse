@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""track.py: automated progress tracking, phases P1 "capture", P2 "filing and the unfiled gate" and P3 "recall" (docs/plans/auto-tracking.md, sections 3.1 to 3.5 and 3.7). UserPromptSubmit + Stop + SessionStart + PreCompact hook.
+"""track.py: automated progress tracking, phases P1 "capture", P2 "filing and the unfiled gate", P3 "recall" and P4 "the view and doctor" (docs/plans/auto-tracking.md, sections 3.1 to 3.8). UserPromptSubmit + Stop + SessionStart + PreCompact hook.
 
 The problem is a class: the owner gives an idea in chat and it is lost, because the session both writes the record and reports on it. This hook has no model in it. It
 stores what the owner typed, word for word, before any model sees it (P1); at Stop it reads the reply's own `Filed:` / `Update:` lines, writes the record, and blocks
@@ -31,7 +31,20 @@ P3, recall (plan 3.5; plain stdout, which Claude Code adds to the session's cont
   record before saying what is built" · at compact the first 15 lines of the `handoff:` card (recall.py prints them at startup, clear and resume only; the same path checks). At most 9,000
   characters (the handoff is last, so it is cut first). A record with no item and no unfiled message prints one line. PreCompact: "keep these ids and lines verbatim" and the same lists; nothing
   when nothing is open. recall.py's own output is untouched.
-  Not here (later phases): the per-prompt line (capture is async, so it would arrive a turn late; the gate names the ids instead), checks C to E, the view, doctor, archive.
+  Not here (later phases): the per-prompt line (capture is async, so it would arrive a turn late; the gate names the ids instead), checks C to E.
+P4, the view and doctor (plan 3.3, 3.6, 3.8; after the gate, in stop_tail: one locked step, main checkout only, nothing when the state folder does not exist yet, so a Stop with nothing to do still makes no file):
+  Archive: a record file with more than 150 item lines gives its closed lines (built, dropped, picked, accepted, rejected, superseded, done) that are 14 days old or more, by the line's own date, to
+  <track>/archive/<year>-<month>.md (the month of that date); an id is never given twice across the files and the archive (the id floor reads the archive; a message whose item moved gets `.2`); an
+  archived id still resolves for a cited id and a link; an Update on it says it is archived. Nothing moves when no line is old enough: the 200-line cap then refuses new lines.
+  View: PROGRESS.md and progress.json in the track folder, rendered when the record or HEAD moved since the last render, or when either file is not what the last render wrote (a hand edit, a deletion);
+  the same bytes are never written again; written like the record files (plain file or nothing, a temp file made with O_EXCL). Built from the record's items and from counts, never from message text:
+  build_view() makes the data (progress.json), render_md() is the look (five blocks in a fixed order, one Details fold), the page ends with a footer that holds the record's hash and the hash of the page above it.
+  Checks (--check, and at every Stop): 1 lines parse, ids unique across files and archive · 2 every item's M- id is in the inbox (an item older than the inbox is a note) · 3 every inbox row has a state of ours, a filed row's
+  items exist · 4 links resolve · 5 done / built have evidence, accepted / rejected an owner answer · 6 the view matches the record · 7 caps · 8 the handoff card cites live ids · 9 no record file was changed outside the hook while HEAD
+  stood still (the hash of what the hook last wrote is kept in track.json; a moved HEAD accepts what is there; with no readable HEAD it cannot say). The fails a session can fix (4, 5, 8) join the Stop's block
+  once per scope (session and last prompt); the rest are in the view's trust line and doctor's `tracking:` line.
+  track.json (state folder, read by heartbeat.py as wait.json is): at, unfiled (the status line's `N unfiled`), stop_ms (this hook's own time on the last Stop, from the start of its process: the E3 rule is read
+  against the slowest other smartuse Stop hook), the check summary, the hashes of the record files, the view's hashes. `track.py --check` prints the nine checks; /smartuse:track shows them.
 Off unless the repo's human-only adapter `.claude/smartuse.local.md` has a `track:` line (read the way recall.py reads `handoff:`: one line, the first
 wins, values split on commas, the first one is the folder, empty means docs/track, off / no / false / disabled / none in any case means off). The value is checked as recall.py checks `handoff:`: a relative
 folder inside the project, no `..` part, no drive letter, no leading separator, no network or device spelling, no stream, and no link anywhere on its path
@@ -63,6 +76,8 @@ transcript_path go through native_path(); stdin is read as bytes and decoded as 
 Python 3.9 stdlib only, no subprocess, no network, 0 model tokens. Any error, no stdin, or the 3 s budget spent: exit 0 and print nothing.
 """
 import collections, datetime, json, os, pathlib, posixpath, re, stat, sys, time, unicodedata
+
+PROC_T0 = time.monotonic()   # the start of this Python process, as far as the hook can tell: P4 stores a Stop's own duration from here (plan section 11: the E3 rule is read against the slowest other Stop hook)
 
 HOME = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))   # HOME first: on Windows expanduser("~") reads USERPROFILE and ignores HOME (the tests and users who set HOME need it)
 BUDGET_S = 3.0                 # the whole event; the hook's timeout is 5 s
@@ -418,6 +433,17 @@ def record_max_id(folder, cap=None):
             n = int(m.group(1))
             if cap is None or n <= cap:   # a planted number far above the inbox is ignored: it would lift every later id
                 best = max(best, n)
+    adir = folder / "archive"   # P4: a moved line keeps its number: an id is never given twice across the files and the archive
+    if path_kind(str(adir)) == "dir":
+        try:
+            names = sorted(e for e in os.listdir(str(adir)) if e.endswith(".md"))[-36:]
+        except OSError:
+            names = []
+        for e in names:
+            for m in ANY_ID.finditer(read_small(adir / e, RECORD_READ)):
+                n = int(m.group(1))
+                if cap is None or n <= cap:
+                    best = max(best, n)
     return best
 
 
@@ -448,7 +474,7 @@ def norm(text):
 
 # ---------------------------------------------------------------- the inbox: lock, ids, append
 
-def lock(sdir):
+def lock(sdir, wait=None):
     """Exclusive lock so two hooks firing at once give different ids. POSIX: fcntl.flock on inbox.lock (heartbeat.py's lock shape), not blocking, tried every
     5 ms. Windows (no fcntl): one byte of the file through msvcrt.locking, the same way. Both for at most LOCK_WAIT_S, then None: the caller writes nothing (never
     unlocked: a twin id is worse than a late row, the next Stop pass adds it). Released when the fd closes. Makes the state folder."""
@@ -462,7 +488,7 @@ def lock(sdir):
         except ImportError:
             fcntl = None
             import msvcrt
-        end = time.monotonic() + LOCK_WAIT_S
+        end = time.monotonic() + (LOCK_WAIT_S if wait is None else wait)
         while True:
             try:
                 if fcntl is not None:
@@ -994,6 +1020,7 @@ class Record(object):
     def __init__(self, folder):
         self.folder = folder
         self.f = {}
+        self._arch = None
         for name in RECORD_FILES:
             d = {"lines": [], "nl": "\n", "exists": False, "bad": None, "dirty": False, "orig": None}
             if folder is not None:
@@ -1036,6 +1063,12 @@ class Record(object):
 
     def count(self, name):
         return sum(1 for e in self.entries() if e[0] == name)
+
+    def archived(self):
+        """The ids of the lines in archive/*.md (P4: closed lines moved out of the record files; they still resolve). Read only, once."""
+        if self._arch is None:
+            self._arch = set(archive_ids(self.folder))
+        return self._arch
 
     def family(self, base_id):
         """The items that came from one message and kind: I-0412, I-0412.2, ..."""
@@ -1084,6 +1117,7 @@ class Record(object):
                 write_bytes(sdir / (name + ".bak"), d["orig"])
             if not write_new(folder / name, data):
                 return False
+        remember_hashes(sdir, folder, base, dirty)   # P4: the hook's own write is not "edited by hand" (check 9); the caller holds the lock
         return True
 
 
@@ -1273,8 +1307,9 @@ class Filer(object):
         if self.rec.count(name) >= CAP_LINES:
             return self.refuse(label, "%s is full (%d lines)" % (name, CAP_LINES), final)
         iid = base_id
-        if family:
-            iid = base_id + "." + str(max([1] + [int(e[2].split(".")[1]) if "." in e[2] else 1 for e in family]) + 1)
+        gone = [a for a in self.rec.archived() if a == base_id or a.startswith(base_id + ".")]   # P4: an id moved to the archive is never given again
+        if family or gone:
+            iid = base_id + "." + str(max([1] + [int(e[2].split(".")[1]) if "." in e[2] else 1 for e in family] + [int(a.split(".")[1]) if "." in a else 1 for a in gone]) + 1)
         self.rec.put(name, None, fit_line([iid, state, self.today, want] + extras))
         self.mark_item(mid, iid)
         return True
@@ -1287,7 +1322,7 @@ class Filer(object):
         self.mark(mid, "filed", items=cur)
 
     def exists(self, xid):
-        return xid in self.rmap or self.rec.find(xid) is not None
+        return xid in self.rmap or self.rec.find(xid) is not None or xid in self.rec.archived()
 
     # ---- Update:
     def update(self, body, label, final):
@@ -1298,7 +1333,7 @@ class Filer(object):
         pre = mt.group(1)
         found = self.rec.find(itok)
         if found is None:
-            return self.refuse(label, "%s is not in the record" % itok, final)
+            return self.refuse(label, ("%s is in the archive (a closed line moved out of the record)" if itok in self.rec.archived() else "%s is not in the record") % itok, final)
         name, idx, fl = found
         stok, rest = take(rest)
         state = stok.lower()
@@ -1588,7 +1623,7 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
                 rmap[m] = dict(rmap[m], **u)
         unfiled = [rmap[r["id"]] for r in rows if rmap[r["id"]].get("state") == "unfiled" and str(r.get("session_id") or "") == sid and r["id"] not in covered]
         refusals = [(a + ":", b) for a, b, fin in fl.refusals if fin]
-        known = set(rmap) | set(e[2] for e in rec.entries())
+        known = set(rmap) | set(e[2] for e in rec.entries()) | rec.archived()
         top = max([int(m[2:]) for m in rmap if M_TOK.match(m)] + [int(e[2][2:].split(".")[0]) for e in rec.entries()] + [0])
         unknown = [c for c in cites if c not in known and int(c[2:].split(".")[0]) <= top]   # an id counts only inside the range this repo has given out
         once = bool(unknown or refusals)
@@ -1610,6 +1645,644 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         if not write_json(sdir / "track-block.json", {"v": 1, "scopes": scopes}):
             return None   # the counter cannot be kept, so the bound cannot be kept: no block (a gate that cannot count must not block)
         return json.dumps({"decision": "block", "reason": block_reason(unfiled, terms, refusals, unknown)})
+    finally:
+        unlock(fd)
+
+
+# ---------------------------------------------------------------- P4: the owner view, the archive, the nine checks (plan 3.3, 3.6, 3.8)
+
+VIEW_MD, VIEW_JSON = "PROGRESS.md", "progress.json"
+VIEW_CAP = 120                 # lines in each view file (plan 3.3)
+VIEW_READ = 1048576            # bytes read of a view file
+VIEW_VERSION = 1               # the look: raise it when render_md() changes, and every page is made again at the next Stop
+ARCHIVE_OVER = 150             # a record file with more item lines than this has its old closed lines moved to archive/ (plan 3.3: "once a file passes 150 lines")
+ARCHIVE_DAYS = 14              # closed lines at least this old move; the line's own date is the only date the record holds
+ARCHIVE_READ = 4194304         # bytes read of one archive file; a bigger one is left as it is
+CLOSED = {"I": ("built", "dropped"), "D": ("picked", "accepted", "rejected", "superseded"), "T": ("done", "dropped")}
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}$")
+ARCH_ID = re.compile(r"^- ([IDT]-\d{1,9}(?:\.\d{1,3})?) \|", re.M)
+FOOTER = re.compile(r"<!-- track-view v1 record:([0-9a-f]{16}) body:([0-9a-f]{16}) -->\s*$")
+FILE_PREFIX = {"IDEAS.md": "I", "DECISIONS.md": "D", "TASKS.md": "T"}
+CHECKS_OF = 9
+CHECK_NAMES = {1: "every line parses, ids are unique", 2: "every item has its message", 3: "every message is filed, none, ack or counted", 4: "links resolve",
+               5: "done has evidence, accepted has an owner row", 6: "the view matches the record", 7: "files are within their caps", 8: "the handoff card cites live ids",
+               9: "no record file was edited by hand"}
+FIXABLE = (4, 5, 8)            # the fails a session can fix with an Update: line or an edit of the handoff card; the rest go to the view's trust line and doctor (plan 3.8)
+INBOX_WINDOW = 2097152         # bytes of the inbox's end the Stop-time checks read (older items count as "before the inbox", a note)
+LONG_MSG = 600                 # characters: a message this long that was filed as one item or as nothing is counted in the trust line
+UNFILED_RE = re.compile(rb'"state"\s*:\s*"unfiled"')
+STATE_RE = re.compile(rb'"state"\s*:\s*"([a-z]+)"')
+SYMBOL = {"done": ("✔", "Done"), "building": ("▶", "Building it"), "approach": ("◐", "Still working out the approach"),
+          "not_started": ("○", "Not started"), "stuck": ("✖", "Stuck")}
+STAGE_ORDER = ("stuck", "building", "approach", "not_started", "done")
+IDEAS_SHOWN = 4                # the owner's ideas shown on the page, newest first; the rest is a count (the page is about 150 words)
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def sha16(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def read_bytes(path, limit):
+    """The first `limit` bytes of a plain file (a link, a folder or another entry is never opened), or None."""
+    try:
+        if path_kind(str(path)) != "file":
+            return None
+        with open(str(path), "rb") as fh:
+            return fh.read(limit)
+    except (OSError, ValueError):
+        return None
+
+
+def record_hashes(folder):
+    """-> (the record's hash, {file name: hash of that file, "" when it is missing or empty}): 16 hex of sha256, over the three record files only (the view and the archive are not in it)."""
+    per = {}
+    for name in RECORD_FILES:
+        raw = read_bytes(folder / name, RECORD_READ + 1) if folder is not None else None
+        per[name] = sha16(raw) if raw else ""
+    return sha16("|".join(per[n] for n in RECORD_FILES).encode("ascii")), per
+
+
+def head_id(base):
+    """The commit id HEAD points at, read from .git as files (no subprocess): .git/HEAD, then the ref's file or packed-refs. "" when this is not a plain clone or anything is unreadable."""
+    try:
+        g = pathlib.Path(base) / ".git"
+        if path_kind(str(g)) != "dir":
+            return ""
+        txt = read_small(g / "HEAD", 512).strip()
+        m = re.match(r"ref:[ \t]*(\S+)$", txt)
+        if not m:
+            return txt if re.match(r"[0-9a-f]{40}$", txt) else ""
+        ref = m.group(1)
+        if ref.startswith("/") or ".." in ref.split("/") or ":" in ref:
+            return ""
+        v = read_small(g.joinpath(*ref.split("/")), 128).strip()
+        if re.match(r"[0-9a-f]{40}$", v):
+            return v
+        for ln in read_small(g / "packed-refs", 1048576).splitlines():
+            if ln.endswith(" " + ref) and re.match(r"[0-9a-f]{40} ", ln):
+                return ln[:40]
+    except Exception:
+        pass
+    return ""
+
+
+def archive_ids(folder):
+    """The item ids named by the lines of archive/*.md (the last 36 files by name), as a list (a repeat shows)."""
+    out = []
+    if folder is None:
+        return out
+    adir = folder / "archive"
+    if path_kind(str(adir)) != "dir":
+        return out
+    try:
+        names = sorted(e for e in os.listdir(str(adir)) if e.endswith(".md"))[-36:]
+    except OSError:
+        return out
+    for e in names:
+        out += ARCH_ID.findall(read_small(adir / e, ARCHIVE_READ))
+    return out
+
+
+def remember_hashes(sdir, folder, base, names):
+    """Record in track.json the hash of the record files the hook has just written (`names`), so check 9 does not call the hook's own write a hand edit. The caller holds the lock;
+    the hash of a file nobody has written is left as it was (a hand edit of it stays visible), and the head is only set when none is kept."""
+    try:
+        t = read_dict(sdir / "track.json") or {}
+        files = t.get("files") if isinstance(t.get("files"), dict) else {}
+        per = record_hashes(folder)[1]
+        for n in names:
+            files[n] = per[n]
+        t["v"], t["files"] = 1, files
+        if not t.get("head"):
+            t["head"] = head_id(base)
+        write_json(sdir / "track.json", t)
+    except Exception:
+        pass
+
+
+def id_num(iid):
+    m = re.match(r"[A-Z]-(\d+)(?:\.(\d+))?$", str(iid))
+    return (int(m.group(1)), int(m.group(2) or 1)) if m else (0, 0)
+
+
+def xget(extra, key):
+    """The text after `key ` in the first extra field that starts with it ("" for the bare key), else None."""
+    for e in extra:
+        if e == key:
+            return ""
+        if e.startswith(key + " "):
+            return e[len(key) + 1:]
+        if e.startswith(key + ": "):   # a line written by an early P2 build: `pick: a, b`
+            return e[len(key) + 2:]
+    return None
+
+
+def parse_items(rec):
+    """The item lines of a Record as dicts: id, file, line (1-based), kind (I, D or T), state, date, text, extra (the fields after the text)."""
+    return [{"id": iid, "file": name, "line": i + 1, "kind": iid[0], "state": fl[1].strip(), "date": fl[2].strip(), "text": fl[3], "extra": [x.strip() for x in fl[4:]]}
+            for name, i, iid, fl in rec.entries()]
+
+
+def short_date(s):
+    m = re.match(r"\d{4}-(\d{2})-(\d{2})$", str(s))
+    return "%d %s" % (int(m.group(2)), MONTHS[int(m.group(1)) - 1]) if m and 1 <= int(m.group(1)) <= 12 else str(s)
+
+
+def stage_of(idea, tasks):
+    """The part's stage (plan 3.6): done (built) · stuck (parked) · building (a linked task is doing or done) · not started (open, or only todo tasks) · still working out the approach (planned, no task yet)."""
+    if idea["state"] == "built":
+        return "done"
+    if idea["state"] == "parked":
+        return "stuck"
+    links = set(re.findall(r"\bT-\d{1,9}(?:\.\d{1,3})?\b", xget(idea["extra"], "links") or ""))
+    num = id_num(idea["id"])[0]
+    mine = [t for t in tasks if t["state"] != "dropped" and (t["id"] in links or id_num(t["id"])[0] == num)]
+    if any(t["state"] in ("doing", "done") for t in mine):
+        return "building"
+    if mine:
+        return "not_started"
+    return "approach" if idea["state"] == "planned" else "not_started"
+
+
+def build_view(items, stats, rec_hash, fails):
+    """The data of the owner view (progress.json), from the record's items and counts only, never from message text: `stats` = {captured, filed, none, ack, unfiled, long},
+    `fails` = the failed checks [{name, detail}]. Deterministic: no clock, no counter."""
+    newest = lambda xs: sorted(xs, key=lambda x: id_num(x["id"]), reverse=True)
+    ideas = newest(x for x in items if x["kind"] == "I")
+    decs = [x for x in items if x["kind"] == "D"]
+    tasks = [x for x in items if x["kind"] == "T"]
+    asked = sorted((x for x in decs if x["state"] == "asked"), key=lambda x: id_num(x["id"]))
+    stuck = sorted((x for x in ideas if x["state"] == "parked"), key=lambda x: id_num(x["id"]))
+    verdict = {"state": "nothing", "text": "Nothing needed from you", "decision": None, "reason": ""}
+    if asked:
+        opts = [o.strip() for o in (xget(asked[0]["extra"], "pick") or "").split(",") if o.strip()]
+        verdict = {"state": "decision", "text": "Your decision needed", "reason": "",
+                   "decision": {"id": asked[0]["id"], "question": asked[0]["text"], "recommendation": opts[0] if opts else "", "others": opts[1:3]}}
+    elif stuck:
+        verdict = {"state": "blocked", "text": "Blocked or slipping", "decision": None, "reason": "%s: %s" % (stuck[0]["id"], xget(stuck[0]["extra"], "note") or stuck[0]["text"])}
+    shipped = newest(x for x in items if (x["kind"] == "T" and x["state"] == "done") or (x["kind"] == "I" and x["state"] == "built"))
+    since = [{"id": x["id"], "text": x["text"]} for x in shipped[:3]]
+    unchecked = [{"id": x["id"], "text": x["text"]} for x in shipped if "unverified" in (xget(x["extra"], "evidence") or "").split()]
+    parts = sorted((x for x in ideas if x["state"] != "dropped"), key=lambda x: STAGE_ORDER.index(stage_of(x, tasks)))
+    stands = [{"id": x["id"], "text": x["text"], "stage": stage_of(x, tasks), "symbol": SYMBOL[stage_of(x, tasks)][0], "word": SYMBOL[stage_of(x, tasks)][1]} for x in parts[:5]]
+    doing = newest(x for x in tasks if x["state"] == "doing")
+    todo = sorted((x for x in tasks if x["state"] == "todo"), key=lambda x: id_num(x["id"]))
+    shown = []
+    for x in ideas[:IDEAS_SHOWN]:
+        where, note = "", ""
+        if x["state"] == "planned" and xget(x["extra"], "links"):
+            where = xget(x["extra"], "links").replace(" ", ", ")
+        if x["state"] in ("parked", "dropped"):
+            note = xget(x["extra"], "note") or ""
+        shown.append({"id": x["id"], "text": x["text"], "state": x["state"], "date": short_date(x["date"]), "where": where, "note": note})
+    decided = []
+    for x in newest(x for x in decs if x["state"] in ("picked", "accepted", "rejected"))[:3]:
+        decided.append({"id": x["id"], "text": x["text"], "outcome": (xget(x["extra"], "pick") or x["state"]) if x["state"] == "picked" else x["state"]})
+    return {"v": 1, "record_hash": rec_hash, "verdict": verdict, "since": since, "not_checked": unchecked[:3], "stands": stands,
+            "now": [{"id": x["id"], "text": x["text"]} for x in doing[:3]], "next": [{"id": x["id"], "text": x["text"]} for x in todo[:3]], "later": max(0, len(todo) - 3),
+            "ideas": shown, "ideas_more": max(0, len(ideas) - IDEAS_SHOWN), "decided": decided, "waiting": [x["id"] for x in asked[1:4]],
+            "trust": {"captured": stats.get("captured", 0), "filed": stats.get("filed", 0), "none": stats.get("none", 0), "ack": stats.get("ack", 0), "unfiled": stats.get("unfiled", 0),
+                      "claims": None, "long_one_or_none": stats.get("long", 0)},
+            "checks": {"of": CHECKS_OF, "ok": CHECKS_OF - len(fails), "open": ["%s: %s" % (f.get("name", ""), str(f.get("detail", ""))[:100]) for f in fails[:3]]}}
+
+
+def render_md(d):
+    """The page (the one function that is the look): five blocks, one Details fold. Reads only the data of build_view()."""
+    v = d["verdict"]
+    L = ["# Progress", "", "**%s**" % v["text"]]
+    if v.get("decision"):
+        dec = v["decision"]
+        L.append("%s (%s)" % (dec["question"], dec["id"]))
+        if dec["recommendation"]:
+            L.append("Recommended: %s" % dec["recommendation"])
+        if dec["others"]:
+            L.append("Or: %s" % ", ".join(dec["others"]))
+    elif v.get("reason"):
+        L.append(v["reason"])
+    L += ["", "## Since last time"]
+    L += ["- ✔ %s" % x["text"] for x in d["since"]] or ["- nothing finished yet"]
+    L.append("- Not yet checked: %s" % ("; ".join(x["text"] for x in d["not_checked"]) or "nothing"))
+    L += ["", "## Where it stands"]
+    L += ["- %s %s: %s" % (x["symbol"], x["word"], x["text"]) for x in d["stands"]] or ["- nothing yet"]
+    L += ["", "## Now and next"]
+    L.append("Now: " + ("; ".join(x["text"] for x in d["now"]) or "nothing"))
+    L.append("Next: " + ("; ".join(x["text"] for x in d["next"]) or "nothing"))
+    L.append("Later: %d more" % d["later"])
+    L += ["", "## Your ideas"]
+    for x in d["ideas"]:
+        tail = (" — in %s" % x["where"] if x["where"] else "") + (" — %s" % x["note"] if x["note"] else "")
+        L.append("- %s · %s · %s · %s%s" % (x["id"], x["state"], x["date"], x["text"], tail))
+    if not d["ideas"]:
+        L.append("- none yet")
+    if d["ideas_more"]:
+        L.append("and %d more" % d["ideas_more"])
+    t, ck = d["trust"], d["checks"]
+    L += ["", "<details>", "<summary>Details</summary>", "", "Decided for you"]
+    L += ["- %s %s: %s" % (x["id"], x["text"], x["outcome"]) for x in d["decided"]] or ["- nothing yet"]
+    if d["waiting"]:
+        L.append("Also waiting: %s" % ", ".join(d["waiting"]))
+    L.append("Messages: %d captured, %d filed, %d set aside as nothing, %d acknowledged, %d unfiled." % (t["captured"], t["filed"], t["none"], t["ack"], t["unfiled"]))
+    L.append("Claims without proof: not checked yet. Long messages filed as one item or as nothing: %d." % t["long_one_or_none"])
+    L.append("Checks: all %d pass." % ck["of"] if not ck["open"] else "Checks needing a look: %s." % "; ".join(ck["open"]))
+    L += ["", "</details>", ""]
+    return "\n".join(L)
+
+
+def view_texts(data):
+    """-> (PROGRESS.md text, progress.json text). The page ends with a footer that holds the record's hash and the hash of everything above it; the data repeats both."""
+    body = render_md(data)
+    bh = sha16(body.encode("utf-8"))
+    md = body + "<!-- track-view v1 record:%s body:%s -->\n" % (data["record_hash"], bh)
+    out = {"v": data["v"], "record_hash": data["record_hash"], "view_hash": bh}
+    out.update((k, x) for k, x in data.items() if k not in out)
+    js = "{\n" + ",\n".join("  %s: %s" % (json.dumps(k), json.dumps(x, ensure_ascii=False, separators=(", ", ": "))) for k, x in out.items()) + "\n}\n"
+    return md, js
+
+
+def old_enough(s, today):
+    try:
+        if not DATE_RE.match(s):
+            return False
+        y, m, d = (int(x) for x in s.split("-"))
+        return (today - datetime.date(y, m, d)).days >= ARCHIVE_DAYS
+    except (ValueError, TypeError):
+        return False
+
+
+def archive_move(rec, folder, base, rel, sdir, today):
+    """Plan 3.3: a record file with more than ARCHIVE_OVER item lines gives its closed lines (built, dropped, picked, accepted, rejected, superseded, done) that are ARCHIVE_DAYS old or more,
+    by the line's own date, to archive/<year>-<month>.md (the month of that date), after the archive file is safely written; the record file is then rewritten without them (atomic, the last
+    good copy kept). Nothing moves when no line is old enough: the file then keeps growing to its cap of 200 and refuses new lines there. -> the number of lines moved."""
+    ents, plan = rec.entries(), {}
+    counts = collections.Counter(e[0] for e in ents)
+    for name, i, iid, fl in ents:
+        if counts[name] > ARCHIVE_OVER and not rec.f[name]["bad"] and fl[1].strip() in CLOSED[iid[0]] and old_enough(fl[2].strip(), today):
+            plan.setdefault(name, []).append(i)
+    if not plan or folder is None:
+        return 0
+    adir = folder / "archive"
+    k = path_kind(str(adir))
+    if k == "missing":
+        try:
+            os.mkdir(str(adir))
+        except OSError:
+            return 0
+    elif k != "dir":
+        return 0
+    by_month = collections.OrderedDict()
+    for name, idxs in plan.items():
+        for i in idxs:
+            ln = rec.f[name]["lines"][i]
+            by_month.setdefault(ln[2:].split(" | ")[2].strip()[:7], []).append(ln)
+    for month, lines in by_month.items():
+        path = adir / (month + ".md")
+        kk = path_kind(str(path))
+        if kk not in ("missing", "file"):
+            return 0
+        old = read_bytes(path, ARCHIVE_READ + 1) if kk == "file" else None
+        if old is not None and len(old) > ARCHIVE_READ:
+            return 0
+        text = old.decode("utf-8", "replace") if old else "# ARCHIVE %s: closed lines moved here by the smartuse track hook (the ids still resolve)\n" % month
+        have = set(text.split("\n"))
+        add = [ln for ln in lines if ln not in have]
+        if add and not write_new(path, (text + ("" if text.endswith("\n") else "\n") + "".join(x + "\n" for x in add)).encode("utf-8")):
+            return 0
+    moved = 0
+    for name, idxs in plan.items():
+        d, drop = rec.f[name], set(idxs)
+        d["lines"] = [ln for j, ln in enumerate(d["lines"]) if j not in drop]
+        d["dirty"] = True
+        moved += len(drop)
+    return moved if rec.commit(base, rel, sdir) else 0
+
+
+# ---- the nine checks (plan 3.8). c = gather(); each check returns (ok, detail)
+
+def gather(base, rel, folder, sdir, window):
+    rec = Record(folder)
+    rh, per = record_hashes(folder)
+    return {"base": base, "rel": rel, "folder": folder, "sdir": sdir, "rec": rec, "items": parse_items(rec), "arch": archive_ids(folder), "rh": rh, "per": per, "head": head_id(base),
+            "rows": [] if state_linked(sdir) else inbox_rows(sdir / "inbox.jsonl", window), "tj": read_dict(sdir / "track.json") or {}, "hand": None}
+
+
+def hand_edits(tj, per, head):
+    """The record files changed outside the hook while HEAD stood still: the ones noted before (still the same HEAD) and any whose hash differs from the one the hook last stored. HEAD
+    unknown (no plain clone): nothing can be said, so none. A moved HEAD (a commit, a checkout) accepts what is there."""
+    flagged, files, cur = tj.get("hand_edited"), tj.get("files"), []
+    if not head:
+        return cur
+    if isinstance(flagged, dict) and flagged.get("head") == head and isinstance(flagged.get("files"), list):
+        cur = [n for n in flagged["files"] if n in RECORD_FILES]
+    if tj.get("head") == head and isinstance(files, dict):
+        cur += [n for n in RECORD_FILES if n in files and files[n] != per[n] and n not in cur]
+    return cur
+
+
+def row_numbers(rows):
+    return sorted(int(r["id"][2:]) for r in rows if isinstance(r.get("id"), str) and M_TOK.match(r["id"]))
+
+
+def listed(names, n=3):
+    return ", ".join(names[:n]) + (" and %d more" % (len(names) - n) if len(names) > n else "")
+
+
+def ck_parse(c):
+    bad, dup, seen = [], [], set()
+    for name in RECORD_FILES:
+        pre = FILE_PREFIX[name]
+        for i, ln in enumerate(c["rec"].f[name]["lines"], 1):
+            if not ln.startswith("- "):
+                continue
+            fl = ln[2:].split(" | ")
+            if not (len(fl) >= 4 and ITEM_TOK.match(fl[0]) and fl[0][0] == pre and fl[1].strip() in ALL_STATES[pre] and DATE_RE.match(fl[2].strip()) and len(ln) <= LINE_MAX):
+                bad.append("%s:%d" % (name, i))
+            elif fl[0] in seen:
+                dup.append(fl[0])
+            else:
+                seen.add(fl[0])
+    for a in c["arch"]:
+        if a in seen:
+            dup.append(a)
+        seen.add(a)
+    why = (["does not parse: " + listed(bad)] if bad else []) + (["id twice: " + listed(sorted(set(dup)))] if dup else [])
+    return not why, "; ".join(why) or "%d lines, %d ids" % (len(c["items"]), len(seen))
+
+
+def ck_messages(c):
+    nums = row_numbers(c["rows"])
+    if not nums:
+        return True, "the inbox is empty: nothing to compare (a reset inbox is a note)"
+    ids = set(r["id"] for r in c["rows"] if isinstance(r.get("id"), str))
+    miss, old = [], 0
+    for x in c["items"]:
+        n = id_num(x["id"])[0]
+        if n < nums[0]:
+            old += 1
+        elif "M-%04d" % n not in ids:
+            miss.append(x["id"])
+    if miss:
+        return False, "no message in the inbox for " + listed(miss)
+    return True, "every item's message is in the inbox" + ("; note: %d items are older than the inbox (it was reset)" % old if old else "")
+
+
+def ck_inbox(c):
+    known = set(x["id"] for x in c["items"]) | set(c["arch"])
+    bad, gone, unfiled = [], [], 0
+    for r in c["rows"]:
+        st = r.get("state")
+        if st == "unfiled":
+            unfiled += 1
+        elif st not in ("ack", "filed", "none"):
+            bad.append(str(r.get("id")))
+        elif st == "filed":
+            gone += [i for i in (r.get("items") or []) if i not in known]
+    why = (["a message has no state of ours: " + listed(bad)] if bad else []) + (["a filed message names an item the record lacks: " + listed(gone)] if gone else [])
+    return not why, "; ".join(why) or "%d unfiled" % unfiled
+
+
+def ck_links(c):
+    known, bad, plans = set(x["id"] for x in c["items"]) | set(c["arch"]), [], 0
+    for x in c["items"]:
+        for t in re.findall(r"\b[IDT]-\d{1,9}(?:\.\d{1,3})?\b", " ".join(e for e in x["extra"] if e.startswith("links ") or e.startswith("note superseded by "))):
+            if t not in known:
+                bad.append("%s links %s, which is not in the record" % (x["id"], t))
+        pl = xget(x["extra"], "plan")
+        m = PATHLINE.match((pl or "").strip())
+        if m and valid_rel(m.group(1)) and x["state"] in ("todo", "doing", "open", "planned") and plans < 10:
+            plans += 1
+            why = path_line(c["base"], m.group(1), int(m.group(2)))
+            if why:
+                bad.append("%s plan: %s" % (x["id"], why))
+    return not bad, listed(bad, 2) if bad else "every link resolves"
+
+
+def ck_evidence(c):
+    by_id = dict((r["id"], r) for r in c["rows"] if isinstance(r.get("id"), str))
+    nums, bad = row_numbers(c["rows"]), []
+    for x in c["items"]:
+        if (x["kind"] == "T" and x["state"] == "done") or (x["kind"] == "I" and x["state"] == "built"):
+            if not (xget(x["extra"], "evidence") or "").strip():
+                bad.append("%s %s has no evidence (a commit id or path:line)" % (x["id"], x["state"]))
+        elif x["kind"] == "D" and x["state"] in ("accepted", "rejected"):
+            m = M_ID.search(xget(x["extra"], "answer") or "")
+            if not m:
+                bad.append("%s %s has no owner answer" % (x["id"], x["state"]))
+            elif nums and int(m.group(1)) >= nums[0] and (("M-%04d" % int(m.group(1))) not in by_id or by_id["M-%04d" % int(m.group(1))].get("state") == "ack"):
+                bad.append("%s answer %s is not a message of the owner" % (x["id"], m.group(0)))
+    return not bad, listed(bad, 2) if bad else "evidence and owner answers are there"
+
+
+def ck_view(c):
+    folder = c["folder"]
+    if folder is None:
+        return True, "no record folder yet: no view needed"
+    md, js = read_bytes(folder / VIEW_MD, VIEW_READ), read_bytes(folder / VIEW_JSON, VIEW_READ)
+    if md is None and js is None:
+        return (not c["items"]), "no view yet: it is rendered at the next Stop" if c["items"] else "no items: no view needed"
+    text, why = (md or b"").decode("utf-8", "replace"), ""
+    m = FOOTER.search(text)
+    if not m:
+        why = "PROGRESS.md does not end with its hash footer (edited by hand, or not made yet)"
+    elif m.group(1) != c["rh"]:
+        why = "the record moved since the view was made"
+    elif sha16(text[:m.start()].encode("utf-8")) != m.group(2):
+        why = "PROGRESS.md was edited by hand"
+    else:
+        try:
+            j = json.loads((js or b"").decode("utf-8", "replace"))
+        except ValueError:
+            j = None
+        if not (isinstance(j, dict) and j.get("record_hash") == c["rh"] and j.get("view_hash") == m.group(2)):
+            why = "progress.json does not match PROGRESS.md"
+    return not why, (why + ": it is rendered again at the next Stop") if why else "the footer hash equals the record's"
+
+
+def ck_caps(c):
+    n = collections.Counter(x["file"] for x in c["items"])
+    over = ["%s has %d lines (the cap is %d)" % (f, n[f], CAP_LINES) for f in RECORD_FILES if n[f] > CAP_LINES]
+    for name in (VIEW_MD, VIEW_JSON):
+        raw = read_bytes(c["folder"] / name, VIEW_READ) if c["folder"] is not None else None
+        if raw is not None and raw.count(b"\n") > VIEW_CAP:
+            over.append("%s has %d lines (the cap is %d)" % (name, raw.count(b"\n"), VIEW_CAP))
+    return not over, listed(over, 2) if over else "within the caps"
+
+
+def ck_handoff(c):
+    rel = adapter_value(c["base"], "handoff")
+    if not rel:
+        return True, "no handoff card named"
+    p, _why = handoff_target(c["base"], rel)
+    if p is None:
+        return True, "the handoff card is not read (missing, or not a plain file inside the project)"
+    nums = row_numbers(c["rows"])
+    known = set(x["id"] for x in c["items"]) | set(c["arch"]) | set(r["id"] for r in c["rows"] if isinstance(r.get("id"), str))
+    top = max([int(m[2:]) for m in known if M_TOK.match(m)] + [id_num(i)[0] for i in known] + [0])
+    cited = sorted(set("%s-%s" % m for m in CITED.findall(read_small(p, HANDOFF_READ))))
+    gone = [i for i in cited if i not in known and id_num(i)[0] <= top and not (i[0] == "M" and nums and id_num(i)[0] < nums[0])]
+    return not gone, ("the handoff card cites " + listed(gone) + ", not in the record") if gone else "the handoff card cites live ids only"
+
+
+def ck_hand(c):
+    hand = c["hand"] if c["hand"] is not None else hand_edits(c["tj"], c["per"], c["head"])
+    if hand:
+        return False, "%s was changed outside the hook while HEAD stood still (edited by hand; a commit accepts it)" % listed(hand)
+    return True, "no hand edit seen" if c["head"] else "no git HEAD to compare: not checked"
+
+
+CHECK_FNS = ((1, ck_parse), (2, ck_messages), (3, ck_inbox), (4, ck_links), (5, ck_evidence), (6, ck_view), (7, ck_caps), (8, ck_handoff), (9, ck_hand))
+
+
+def run_checks(c, skip=()):
+    """[{n, name, ok, detail, fixable}] for the checks not in `skip`. A check that raises passes with a note: a fault of this hook is never a fault of the record."""
+    out = []
+    for n, fn in CHECK_FNS:
+        if n in skip:
+            continue
+        try:
+            ok, detail = fn(c)
+        except Exception:
+            ok, detail = True, "could not be checked"
+        out.append({"n": n, "name": CHECK_NAMES[n], "ok": bool(ok), "detail": detail, "fixable": n in FIXABLE})
+    return out
+
+
+def check_results(project, window=8 * 1024 * 1024):
+    """The nine checks for `project`, read only ([] when tracking is off)."""
+    on, folder, base, rel = switched_full(project)
+    if not on:
+        return []
+    return run_checks(gather(base, rel, folder, state_dir(project), window))
+
+
+def check_text(project):
+    """What `--check` prints (/smartuse:track, doctor): `track check: N of 9 PASS`, one line per check (PASS or FAIL, its number and name, the detail, who fixes a fail), and the last Stop's own duration."""
+    on = switched_full(project)[0]
+    if not on:
+        return "track: off (no track: line in .claude/smartuse.local.md, or its value is not a plain folder inside the project)"
+    res = check_results(project)
+    lines = ["track check: %d of %d PASS" % (sum(1 for r in res if r["ok"]), len(res))]
+    for r in res:
+        who = "" if r["ok"] else (" (the session can fix it: an Update: line or an edit of the card)" if r["fixable"] else " (only the owner can fix it)" if r["n"] != 6 else "")
+        lines.append("%s %d %s%s%s" % ("PASS" if r["ok"] else "FAIL", r["n"], r["name"], (": " + r["detail"]) if r["detail"] else "", who))
+    ms = (read_dict(state_dir(project) / "track.json") or {}).get("stop_ms")
+    lines.append("last Stop: %d ms (this hook's own time; read it against the slowest other smartuse Stop hook, it should not be the longer by over 150 ms)" % ms
+                 if isinstance(ms, int) and not isinstance(ms, bool) else "last Stop: not recorded yet (no Stop has run here)")
+    return fit(lines)
+
+
+def count_unfiled(path, limit=33554432):
+    """The unfiled rows of the inbox, counted in the raw bytes (a quote inside a text is escaped, so no text can fake the field)."""
+    raw = read_bytes(path, limit)
+    return len(UNFILED_RE.findall(raw)) if raw else 0
+
+
+def view_stats(c):
+    raw = read_bytes(c["sdir"] / "inbox.jsonl", 33554432) or b""
+    st = collections.Counter(m.decode("ascii") for m in STATE_RE.findall(raw))
+    longs = sum(1 for r in c["rows"] if len(str(r.get("text", ""))) > LONG_MSG and (r.get("state") == "none" or (r.get("state") == "filed" and len(r.get("items") or []) <= 1)))
+    return {"captured": len(ID_ROW.findall(raw)), "filed": st["filed"], "none": st["none"], "ack": st["ack"], "unfiled": st["unfiled"], "long": longs}
+
+
+def touch_status(sdir):
+    """After a prompt was captured: the unfiled count in track.json, which the status line reads. A short lock wait: the prompt hook must not wait."""
+    if state_linked(sdir):
+        return
+    fd = lock(sdir, 0.5)
+    if fd is None:
+        return
+    try:
+        t = read_dict(sdir / "track.json") or {}
+        t["v"], t["at"], t["unfiled"] = 1, now_iso(), count_unfiled(sdir / "inbox.jsonl")
+        write_json(sdir / "track.json", t)
+    except Exception:
+        pass
+    finally:
+        unlock(fd)
+
+
+def render_view(c, tj, new, head):
+    """Write PROGRESS.md and progress.json when the record or HEAD moved since the last render, or when either file is not what the last render wrote (a hand edit, a deletion): the
+    same bytes are never written again. Same refusal rules as the record files (write_new: a plain file or nothing, a temp file made with O_EXCL). Sets new["view"] when both are as they should be."""
+    folder = c["folder"]
+    md_raw, js_raw = read_bytes(folder / VIEW_MD, VIEW_READ), read_bytes(folder / VIEW_JSON, VIEW_READ)
+    if not (c["items"] or md_raw is not None or js_raw is not None):
+        return
+    vs = tj.get("view") if isinstance(tj.get("view"), dict) else {}
+    moved = vs.get("record") != c["rh"] or vs.get("head") != head or vs.get("v") != VIEW_VERSION
+    edited = md_raw is None or js_raw is None or sha16(md_raw) != vs.get("md") or sha16(js_raw) != vs.get("json")
+    if not (moved or edited):
+        return
+    pre = [r for r in run_checks(c, skip=(6,)) if not r["ok"]]
+    md, js = view_texts(build_view(c["items"], view_stats(c), c["rh"], pre))
+    mb, jb = md.encode("utf-8"), js.encode("utf-8")
+    ok = True
+    if md_raw != mb:
+        ok = write_new(folder / VIEW_MD, mb) and ok
+    if js_raw != jb:
+        ok = write_new(folder / VIEW_JSON, jb) and ok
+    if ok:
+        new["view"] = {"v": VIEW_VERSION, "record": c["rh"], "head": head, "md": sha16(mb), "json": sha16(jb)}
+
+
+def fixable_reason(sdir, sid, fixable):
+    """The reason text for the fails a session can fix, once per scope (the session and its last prompt, kept in track-block.json beside the gate's own counters); "" when this scope was told."""
+    mine = [r for r in inbox_rows(sdir / "inbox.jsonl", 65536) if str(r.get("session_id") or "") == sid]
+    scope = "%s:%s#check" % (sid, (mine[-1].get("prompt_id") or mine[-1].get("id")) if mine else "start")
+    scopes = (read_dict(sdir / "track-block.json") or {}).get("scopes")
+    scopes = scopes if isinstance(scopes, dict) else {}
+    if scope in scopes:
+        return ""
+    scopes[scope] = {"n": 1, "at": now_iso()}
+    while len(scopes) > SCOPES_KEPT:
+        scopes.pop(next(iter(scopes)))
+    if not write_json(sdir / "track-block.json", {"v": 1, "scopes": scopes}):
+        return ""   # a gate that cannot count must not block
+    lines = ["track: %d problem%s in the record the session can fix:" % (len(fixable), "" if len(fixable) == 1 else "s")]
+    lines += ["check %d (%s): %s" % (r["n"], r["name"], r["detail"][:200]) for r in fixable[:3]]
+    lines.append("Fix it with an Update: line (a task done needs a commit id or path:line; an idea planned needs its T- id; a decision accepted needs the M- id of the owner's answer) or by correcting the handoff card. Told once; it stays in the view's trust line.")
+    return "\n".join(lines)[:REASON_MAX]
+
+
+def stop_tail(project, sid, sdir, t0):
+    """P4, at every Stop after the gate, in one locked step: the archive move, the owner view, the nine checks, track.json (the unfiled count, the check summary, this Stop's own duration).
+    Main checkout only: a linked worktree's session writes nothing into the repo, it only keeps the count. -> the reason text of the fails a session can fix (once per scope) or "".
+    Nothing here ever raises into the hook; a lock that cannot be had, a state folder that is a link or little time left means nothing is done."""
+    if state_linked(sdir) or time.monotonic() - t0 > BUDGET_S - 0.9 or path_kind(str(sdir)) != "dir":
+        return ""   # no state folder: no message was ever captured here, so there is nothing to show (and a Stop that has nothing to do makes no file, as in P1)
+    fd = lock(sdir, 0.5)
+    if fd is None:
+        return ""
+    try:
+        on, folder, base, rel = switched_full(project)
+        if not on:
+            return ""
+        linked = main_checkout(project) != pathlib.Path(project).resolve()
+        reason = ""
+        if not linked and folder is not None:
+            archive_move(Record(folder), folder, base, rel, sdir, datetime.date.today())
+        tj = read_dict(sdir / "track.json") or {}
+        new = dict(tj, v=1, at=now_iso(), unfiled=count_unfiled(sdir / "inbox.jsonl"), on=True)
+        if not linked:
+            c = gather(base, rel, folder, sdir, INBOX_WINDOW)
+            c["hand"] = hand_edits(tj, c["per"], c["head"])
+            if c["hand"]:
+                new["hand_edited"] = {"head": c["head"], "files": c["hand"]}
+            else:
+                new.pop("hand_edited", None)
+            new["files"], new["head"] = c["per"], c["head"]
+            if folder is not None:
+                render_view(c, tj, new, c["head"])
+            res = run_checks(c)
+            fails = [r for r in res if not r["ok"]]
+            new["checks"] = {"of": CHECKS_OF, "fails": [{"n": r["n"], "name": r["name"], "detail": r["detail"][:160], "fixable": r["fixable"]} for r in fails]}
+            fixable = [r for r in fails if r["fixable"]]
+            if fixable:
+                reason = fixable_reason(sdir, sid, fixable)
+        new["stop_ms"], new["stop_at"] = int((time.monotonic() - PROC_T0) * 1000), now_iso()
+        write_json(sdir / "track.json", new)
+        return reason
     finally:
         unlock(fd)
 
@@ -1654,15 +2327,25 @@ def handle_event(data):
             # hooks.json runs this event "async": true (plan section 5a, E3: live it waited 357 to 640 ms, over the 0.5 s limit): no per-prompt line (it would arrive a turn late);
             # the Stop gate names the unfiled messages instead
             text = data.get("prompt")
-            if isinstance(text, str):
-                capture(sdir, folder, [{"session_id": sid, "prompt_id": data.get("prompt_id"), "text": text}])
+            if isinstance(text, str) and capture(sdir, folder, [{"session_id": sid, "prompt_id": data.get("prompt_id"), "text": text}]):
+                touch_status(sdir)   # P4: the unfiled count the status line shows
             return None
         tp = native_path(data.get("transcript_path") or "")
         try:
             second_net(sdir, folder, sid, tp, t0)
         except Exception:
             pass
-        return stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0)
+        out = stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0)
+        try:
+            extra = stop_tail(project, sid, sdir, t0)   # P4: the archive, the owner view, the nine checks; the fails a session can fix join the block
+        except Exception:
+            extra = ""
+        if extra:
+            try:
+                out = json.dumps({"decision": "block", "reason": (json.loads(out)["reason"] + "\n" + extra) if out else extra})
+            except Exception:
+                out = json.dumps({"decision": "block", "reason": extra})
+        return out
     except Exception:
         return None
 
@@ -1890,6 +2573,8 @@ def main():
     if argv:
         if argv == ["--list"]:
             emit(list_text(project_dir(None)) + "\n")
+        elif argv == ["--check"]:
+            emit(check_text(project_dir(None)) + "\n")
         return
     try:
         if sys.stdin is None or sys.stdin.isatty():

@@ -21,6 +21,10 @@
 # record prints one line · scrub on unfiled text · off without `track:` and for an agent_id · all sources · the handoff's first 15 lines at compact only, its path checked as recall.py
 # checks it · PreCompact lists the same open ids · nothing is written. Integration (the real launcher): SessionStart (4 sources) and PreCompact in a repo with a full record; recall.py
 # and track.py both print at compact, neither cut, the total reported.
+# P4 (the view and doctor), unit: a golden render (tests/golden-progress.md and .json) · the hash footer · five blocks, one Details fold, nothing from the left-out list, never raw message text · the archive at 151 lines
+# (not at 150) and ids that stay unique and resolve across the files and the archive · each of the nine checks red on a planted fault · the fails a session can fix join the Stop reason once per scope · track.json (the unfiled
+# count, the check summary, the Stop's own duration) · --check. Integration (the real launcher): the Stop that files an idea renders the page, a hand edit of the page is rendered back at the next Stop, --check, track.json.
+# The doctor line and the status line's `N unfiled` are pinned in heartbeat-test.sh.
 # Pins: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
@@ -131,6 +135,22 @@ fire stop-g2.json
 silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-0001 | open | [0-9-]* | Email the weekly report$')" = 1 ] && [ "$(inbox "$SD4" | head -1 | cut -d'|' -f1,2)" = "M-0001|filed" ] && [ ! -e "$D/proj4/docs/track/TASKS.md" ] && ok "the reply that ends with its Filed line passes, IDEAS.md holds the I- line (once), and the inbox row is filed" || ko "acceptance, second Stop: rc $RC out '$OUT' err '$ERR'; ideas '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'; inbox '$(inbox "$SD4")'"
 fire stop-g2.json
 silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-')" = 1 ] && ok "the same reply at a later Stop writes nothing more" || ko "a repeated reply wrote again: '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'"
+# P4: the owner view, through the real launcher. The Stop that wrote I-0001 also rendered PROGRESS.md and progress.json; a hand edit of the page is rendered back at the next Stop; --check through the launcher
+V4="$D/proj4/docs/track"
+[ -f "$V4/PROGRESS.md" ] && [ -f "$V4/progress.json" ] && grep -q 'I-0001.*open.*Email the weekly report' "$V4/PROGRESS.md" && grep -q '^\*\*Nothing needed from you\*\*$' "$V4/PROGRESS.md" && [ "$(ls -A "$V4" | tr '\n' ' ')" = "IDEAS.md PROGRESS.md progress.json " ] \
+  && ok "P4: the Stop that filed the idea rendered the owner's page (the idea, its state, nothing needed from the owner) and its data, and left no temp file in the track folder" || ko "P4: the view after the acceptance flow: $(ls -A "$V4" | tr '\n' ' ') / $(head -c 400 "$V4/PROGRESS.md" 2>/dev/null)"
+cp "$V4/PROGRESS.md" "$D/view.good"; cp "$V4/progress.json" "$D/json.good"
+printf '%s\n' "a hand-written line" >> "$V4/PROGRESS.md"; printf '%s\n' "{}" > "$V4/progress.json"
+fire stop-g2.json
+silent && cmp -s "$V4/PROGRESS.md" "$D/view.good" && cmp -s "$V4/progress.json" "$D/json.good" && ok "P4: a hand edit of the page and of its data is rendered back at the next Stop (real launcher), silently" || ko "P4: hand edit not rendered back: rc $RC out '$OUT' err '$ERR'; $(tail -c 200 "$V4/PROGRESS.md")"
+rm -f "$V4/PROGRESS.md"; fire stop-g2.json
+silent && cmp -s "$V4/PROGRESS.md" "$D/view.good" && ok "P4: a deleted page is made again at the next Stop" || ko "P4: deleted page: rc $RC out '$OUT' err '$ERR'"
+CK=$(CLAUDE_PROJECT_DIR="$PW4" bash -p "$H/py.sh" "$HOOK" --check </dev/null 2>"$D/err"; echo "rc=$?"); CRC=${CK##*rc=}; CK=$(printf '%s' "${CK%rc=*}" | tr -d '\r')
+case "$CK" in "track check: 9 of 9 PASS"*"PASS 9 no record file was edited by hand"*"last Stop: "[0-9]*" ms "*) CKOK=1;; *) CKOK=0;; esac
+[ "$CRC" = 0 ] && [ "$CKOK" = 1 ] && [ "$(printf '%s\n' "$CK" | wc -l | tr -d ' ')" = 11 ] && [ ! -s "$D/err" ] && ok "P4: --check through the launcher: the head line, nine PASS lines and the last Stop's own duration in ms (11 lines)" || ko "P4: --check: rc $CRC err '$(cat "$D/err")' out: $CK"
+CK0=$(CLAUDE_PROJECT_DIR="$PW0" bash -p "$H/py.sh" "$HOOK" --check </dev/null 2>/dev/null | tr -d '\r')
+case "$CK0" in "track: off"*) [ "$(printf '%s\n' "$CK0" | wc -l | tr -d ' ')" = 1 ] && [ ! -e "$SD0" ] && ok "P4: --check in a repo with no track: line says it is off in one line and makes nothing" || ko "P4: --check off: '$CK0'";; *) ko "P4: --check off: '$CK0'";; esac
+[ "$(pyjson "$SD/track.json" unfiled)" = 3 ] && [ "$(pyjson "$SD4/track.json" unfiled)" = 0 ] && ok "P4: track.json holds the unfiled count the status line reads (3 in the first repo, 0 after the acceptance flow)" || ko "P4: track.json unfiled: $(pyjson "$SD/track.json" unfiled) / $(pyjson "$SD4/track.json" unfiled)"
 # two Stops at once through the launcher: a small smoke test (the lock itself is proved in-process by track-drive.py with a Barrier and a forced order)
 for e in ups-f1 ups-f2; do fire "$e.json"; done
 bash -p "$H/py.sh" "$HOOK" < "$D/ev/stop-fa.json" > "$D/o-fa" 2>"$D/e-fa" & PA=$!

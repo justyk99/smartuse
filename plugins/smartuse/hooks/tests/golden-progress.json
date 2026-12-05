@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "record_hash": "761d2de4ea155caa",
+  "view_hash": "15df336a53619c23",
+  "verdict": {"state": "decision", "text": "Your decision needed", "reason": "", "decision": {"id": "D-0006", "question": "Ship the chart in this release?", "recommendation": "no", "others": ["after the tests", "yes"]}},
+  "since": [{"id": "T-0009", "text": "Fix the totals row"}, {"id": "I-0001", "text": "Let customers export the report as a PDF"}, {"id": "T-0001", "text": "Build the PDF export"}],
+  "not_checked": [{"id": "T-0009", "text": "Fix the totals row"}],
+  "stands": [{"id": "I-0004", "text": "Print the report from the browser", "stage": "stuck", "symbol": "✖", "word": "Stuck"}, {"id": "I-0002", "text": "Send the weekly report by e-mail", "stage": "building", "symbol": "▶", "word": "Building it"}, {"id": "I-0007", "text": "Remind me of unpaid invoices", "stage": "not_started", "symbol": "○", "word": "Not started"}, {"id": "I-0006", "text": "Show the totals in a chart", "stage": "not_started", "symbol": "○", "word": "Not started"}, {"id": "I-0003", "text": "Add a dark mode", "stage": "not_started", "symbol": "○", "word": "Not started"}],
+  "now": [{"id": "T-0002", "text": "Build the e-mail sender"}],
+  "next": [{"id": "T-0003", "text": "Schedule the weekly send"}, {"id": "T-0004", "text": "Add the unsubscribe link"}, {"id": "T-0005", "text": "Write the sender's tests"}],
+  "later": 1,
+  "ideas": [{"id": "I-0007", "text": "Remind me of unpaid invoices", "state": "open", "date": "2 Dec", "where": "", "note": ""}, {"id": "I-0006", "text": "Show the totals in a chart", "state": "open", "date": "2 Dec", "where": "", "note": ""}, {"id": "I-0005", "text": "Sell the report as a poster", "state": "dropped", "date": "1 Dec", "where": "", "note": "not for this product"}, {"id": "I-0004", "text": "Print the report from the browser", "state": "parked", "date": "1 Dec", "where": "", "note": "needs the print library first"}],
+  "ideas_more": 3,
+  "decided": [{"id": "D-0002", "text": "Which e-mail service?", "outcome": "the built-in one"}],
+  "waiting": ["D-0008"],
+  "trust": {"captured": 14, "filed": 9, "none": 2, "ack": 2, "unfiled": 1, "claims": null, "long_one_or_none": 0},
+  "checks": {"of": 9, "ok": 9, "open": []}
+}
