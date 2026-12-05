@@ -309,4 +309,5 @@ Tap: 1 yes · 2 send a reference · 3 no
   - The second run filed it (`I-0037 | open`), PROGRESS.md rendered it with a new footer, git status showed only `docs/`, and doctor read `tracking: PASS · 9 of 9 checks`.
   - Stop: track 692 and 313 ms against the slowest other hook's 590 and 266 ms (+102 and +47, under 0.15 s).
 - The page's look: the owner was sent the real render on 2026-12-05. My proposal is to show "Where it stands" only for work in progress, because today it repeats the ideas. Waiting for the owner's word, and not built.
+- P4 CI: `claude/fix-0.8.0` at 4a98b07, run 47472989115, 5 of 5 on the first try. P4 is done, apart from the owner's word on the page's look.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
