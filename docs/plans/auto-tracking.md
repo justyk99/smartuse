@@ -289,4 +289,24 @@ Tap: 1 yes · 2 send a reference · 3 no
 - Live after the fixes (Claude Code 2.1.336, haiku): a fresh-session "what is open?" named every open item correctly, but read IDEAS.md and DECISIONS.md first (Glob plus 2 Reads), with two wordings of the closing line.
   - Decision: keep the safety framing. Two small reads to check quoted lines are the right behaviour once a line can be hand-edited. P3's "no file opened first" acceptance is met only after `/compact` (earlier run).
 - P3 CI: `claude/fix-0.8.0` at 51f4406, run 47467394893, 5 of 5 on the first try. P3 is done.
+- P4 merged (60e278a; the track-drive conflict with P3's fixes was resolved by keeping both sides, track-test 163 PASS).
+  - Built: PROGRESS.md and progress.json, the archive at 151 lines, `--check` with the 9 checks, and doctor's `tracking:` line. The status line gains `· N unfiled` with track on.
+  - Before any code, 23 of 24 unit FAIL. Nine mutations each turned a named case red.
+- P4 review (a fresh Opus review): 3 major, 6 minor, nits.
+  - Major:
+    - The view was written over an owner's own PROGRESS.md, with no copy kept.
+    - One non-UTF-8 byte stopped the page and the checks.
+    - A dead plan link was "session-fixable", but no line could fix it, so it blocked every prompt.
+  - Fixes (merge cb434ba):
+    - The view is written only over a file with the track-view footer, and a last good copy stays in the state folder.
+    - The page text is escaped, scrubbed and term-masked.
+    - heartbeat reads track.json by the main checkout's key.
+    - The render is linear: about 180 ms in-process on a full record, 338 ms before.
+    - CRLF archives dedupe, and a parked idea does not flip the verdict.
+  - track-test 173 PASS, heartbeat-test 422.
+- P4 live on cb434ba (2.1.336, haiku):
+  - The first run hit `--max-turns 4` while the model looked around: the hook was fine, and the message stayed unfiled.
+  - The second run filed it (`I-0037 | open`), PROGRESS.md rendered it with a new footer, git status showed only `docs/`, and doctor read `tracking: PASS · 9 of 9 checks`.
+  - Stop: track 692 and 313 ms against the slowest other hook's 590 and 266 ms (+102 and +47, under 0.15 s).
+- The page's look: the owner was sent the real render on 2026-12-05. My proposal is to show "Where it stands" only for work in progress, because today it repeats the ideas. Waiting for the owner's word, and not built.
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
