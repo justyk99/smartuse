@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-contained test for hooks/track.py: automated progress tracking, phases P1 "capture" and P2 "filing" (docs/plans/auto-tracking.md). Opt-in per repo (a `track:` line in
+# Self-contained test for hooks/track.py: automated progress tracking, phases P1 "capture", P2 "filing" and P3 "recall" (docs/plans/auto-tracking.md). Opt-in per repo (a `track:` line in
 # the adapter .claude/smartuse.local.md); UserPromptSubmit appends the owner's message word for word to inbox.jsonl in the state folder, Stop is the second
 # net (one pass over the transcript, including a message typed mid-turn), `--list` prints the unfiled rows for /smartuse:track. Prompt capture prints nothing and writes nothing inside the repo; at Stop the reply's Filed: / Update: lines are written to the record files in the repo and a message left
 # unfiled is blocked (twice per prompt). Every transcript, event and text is SYNTHETIC ("yk" dummy text); no real path, name or message.
@@ -17,7 +17,11 @@
 # characters · state moves that need evidence (done, built, accepted, parked) · the record's 300-character line and 200-line cap · links never written through · a worktree
 # session's proposals · ids cited and unknown (check B). Integration (the real launcher): the acceptance flow (a reply with no line is continued once, the reply with it passes
 # and IDEAS.md holds the I- line) · two Stops at once write each idea once (smoke; the lock is proved in-process) · until-done, wait-gate and track all block on one Stop and the first two give the reasons they give alone.
-# Pins: hooks.json (22 commands, track on UserPromptSubmit and Stop), the skill, all.sh.
+# P3 (recall), unit: the caps (10 asked decisions, 10 unfiled messages of every session of the project, 5 doing tasks, newest first, the count of the rest; 9,000 characters) · an empty
+# record prints one line · scrub on unfiled text · off without `track:` and for an agent_id · all sources · the handoff's first 15 lines at compact only, its path checked as recall.py
+# checks it · PreCompact lists the same open ids · nothing is written. Integration (the real launcher): SessionStart (4 sources) and PreCompact in a repo with a full record; recall.py
+# and track.py both print at compact, neither cut, the total reported.
+# Pins: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
 H="$(cd "$(dirname "$0")/.." && pwd)"; HOOK="$H/track.py"; T="$H/tests"; ROOT="$(cd "$H/.." && pwd)"
@@ -101,7 +105,7 @@ case "$LIST" in "track: off"*) [ "$(printf '%s\n' "$LIST" | wc -l | tr -d ' ')" 
 
 # stdin that is not an event, and a non-event: silent, exit 0
 bad=""
-for raw in "" "not json {" "[]" "null" '{"hook_event_name":"SessionStart","cwd":"x"}' '{"hook_event_name":"Stop"}'; do
+for raw in "" "not json {" "[]" "null" '{"hook_event_name":"SessionEnd","cwd":"x"}' '{"hook_event_name":"Stop"}'; do
   OUT=$(printf '%s' "$raw" | CLAUDE_PROJECT_DIR="$PW" bash -p "$H/py.sh" "$HOOK" 2>"$D/err"; echo "rc=$?"); RC=${OUT##*rc=}; OUT=${OUT%rc=*}; ERR=$(cat "$D/err")
   silent || bad="$bad [$raw](rc $RC out '$OUT' err '$ERR')"
 done
@@ -153,6 +157,46 @@ case "$T5" in '{"decision": "block", "reason": "track: '*M-0001*) T5ok=1;; *) T5
 [ "$T5ok" = 1 ] && [ ! -s "$D/g5-track.err" ] && [ "$(printf '%s' "$T5" | grep -c -e 'until-done' -e 'wait gate')" = 0 ] && grep -q 'run-plan --until-done: keep going' "$D/g5-until" && grep -q 'wait gate: you handed off' "$D/g5-wait" && ok "track's block is its own line (the unfiled message M-0001, the Filed grammar) and shares no text with the other two" || ko "track's block: '$T5' err '$(cat "$D/g5-track.err")'"
 BL5=$(pyjson "$SD5/routing.json" blocks); BL6=$(pyjson "$SD6/routing.json" blocks)
 [ "$BL5" = 1 ] && [ "$BL6" = 1 ] && [ -f "$SD5/wait-block.json" ] && [ -f "$SD6/wait-block.json" ] && [ -f "$SD5/track-block.json" ] && [ ! -e "$SD6/track-block.json" ] && ok "track touched neither routing.json nor wait-block.json: the until-done block counter is 1 beside track as it is alone, and each gate keeps its own marker file" || ko "state after the three gates: blocks $BL5 / $BL6; $(ls "$SD5" | tr '\n' ' ') vs $(ls "$SD6" | tr '\n' ' ')"
+
+# ===== 2c. P3 recall through the real launcher: SessionStart (all sources) and PreCompact print the open items; recall.py and track.py both print at compact, neither cut
+PW7=$(wp "$D/proj7"); SD7="$HOME/.claude/smartuse/projects/$(key "$PW7")"
+chars() { printf '%s' "$1" | py -c "import sys; print(len(sys.stdin.buffer.read().decode('utf-8')))" | tr -d '\r'; }   # characters, not bytes: the cut is in characters
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do fire "ups-r$i.json"; silent || ko "recall setup: prompt $i printed something: out '$OUT' err '$ERR'"; done
+[ "$(inbox "$SD7" | wc -l | tr -d ' ')" = 12 ] && ok "recall setup: 12 unfiled messages captured in the repo with the record (12 asked decisions, 6 doing tasks, a 20-line handoff)" || ko "recall setup: inbox '$(inbox "$SD7" | cut -c1-60)'"
+PB7=$(listing "$D/proj7"); SB7=$(listing "$SD7")
+NEWM=$(inbox "$SD7" | tail -1 | cut -d'|' -f1)   # the newest message's id: ids start above the highest id the record holds (T-0106), so the 12 messages are M-0107 to M-0118
+fire ss-compact.json; TC=$OUT; TCL=$(chars "$TC")
+LN16=0; case "$TC" in *"yk status line 16 "*) LN16=1;; esac
+[ "$RC" = 0 ] && [ -z "$ERR" ] && [ "$TCL" -le 9000 ] && [ "$LN16" = 0 ] \
+  && case "$TC" in "smartuse track (compact)"*) true;; *) false;; esac \
+  && [ "$(printf '%s\n' "$TC" | grep -c '^  D-00')" = 10 ] && [ "$(printf '%s\n' "$TC" | grep -c '^  M-0')" = 10 ] && [ "$(printf '%s\n' "$TC" | grep -c '^  T-01')" = 5 ] \
+  && printf '%s' "$TC" | grep -q '  D-0012 ' && printf '%s' "$TC" | grep -q "  $NEWM " && printf '%s' "$TC" | grep -q '  T-0106 ' \
+  && printf '%s' "$TC" | grep -q 'yk status line 15 ' && printf '%s' "$TC" | grep -qi 'the summary is not a source: read the record' \
+  && ok "SessionStart compact through the launcher: 10 asked decisions, 10 unfiled messages, 5 doing tasks (newest first), the handoff's first 15 lines, the grammar and the closing line; $TCL characters, at most 9,000" \
+  || ko "SessionStart compact: rc $RC err '$ERR' chars $TCL out: $(printf '%s' "$TC" | head -c 600)"
+[ "$(listing "$D/proj7")" = "$PB7" ] && [ "$(listing "$SD7")" = "$SB7" ] && ok "a SessionStart wrote nothing: the repo and the state folder are the same" || ko "SessionStart changed a folder: repo '$PB7' -> '$(listing "$D/proj7")'; state '$SB7' -> '$(listing "$SD7")'"
+bad=""
+for s in startup clear resume; do
+  fire "ss-$s.json"; case "$OUT" in "smartuse track ($s)"*) ;; *) bad="$bad $s(no digest: '$(printf '%s' "$OUT" | head -c 60)')";; esac
+  [ "$RC" = 0 ] && [ -z "$ERR" ] || bad="$bad $s(rc $RC err '$ERR')"
+  case "$OUT" in *"yk status line"*) bad="$bad $s(handoff printed: recall prints it at this source)";; esac
+  case "$OUT" in *"  D-0012 "*"  $NEWM "*"  T-0106 "*) ;; *) bad="$bad $s(an open id missing)";; esac
+done
+[ -z "$bad" ] && ok "startup, clear and resume print the same open items and no handoff text (recall.py prints that there)" || ko "other sources:$bad"
+fire pc-manual.json; PCL=$(chars "$OUT")
+case "$OUT" in *verbatim*"  D-0012 "*"  $NEWM "*"  T-0106 "*) PCOK=1;; *) PCOK=0;; esac
+case "$OUT" in *"yk focus"*) PCOK=0;; esac
+[ "$RC" = 0 ] && [ -z "$ERR" ] && [ "$PCOK" = 1 ] && [ "$PCL" -le 9000 ] && [ "$(printf '%s\n' "$OUT" | grep -c '^  [DMT]-')" = 25 ] && ok "PreCompact through the launcher: keep the ids and lines verbatim, the same 10 + 10 + 5 open ids, $PCL characters" || ko "PreCompact: rc $RC err '$ERR' chars $PCL ok $PCOK out: $(printf '%s' "$OUT" | head -c 400)"
+fire ss-agent.json; A1=$OUT; fire ss-off.json; A2=$OUT; R2=$RC; fire pc-off.json
+silent && [ -z "$A1" ] && [ -z "$A2" ] && [ "$R2" = 0 ] && [ ! -e "$SD0" ] && ok "a SessionStart with agent_id, a SessionStart and a PreCompact in a repo with no track: line: nothing printed, no state folder made" || ko "silent cases: agent '$A1' off '$A2' pc-off '$OUT' $ERR"
+# recall.py and track.py both at compact, in one repo, through the real launcher: neither is cut; the total is reported
+RO=$(bash -p "$H/py.sh" "$H/recall.py" < "$D/ev/ss-compact.json" 2>"$D/err"; echo "rc=$?"); RRC=${RO##*rc=}; RO=${RO%rc=*}
+RL=$(chars "$RO")
+case "$RO" in *"smartuse recall: squeezed"*"yk owner prompt 8 "*) R8=1;; *) R8=0;; esac
+case "$TC" in *"he summary is not a source: read the record"*) T9=1;; *) T9=0;; esac
+[ "$RRC" = 0 ] && [ ! -s "$D/err" ] && [ "$R8" = 1 ] && [ "$T9" = 1 ] && [ "$RL" -lt 9000 ] && [ "$TCL" -lt 9000 ] \
+  && ok "recall.py and track.py both print at compact in one repo, neither cut: recall $RL + track $TCL = $((RL + TCL)) characters (each its own hook output, each under the 10,000 a hook may print)" \
+  || ko "both at compact: recall rc $RRC err '$(cat "$D/err")' chars $RL has prompt 8: $R8; track chars $TCL has closing line: $T9"
 
 # the eval scaffold stages an empty folder only: it refuses one that already holds files, and makes nothing there
 mkdir -p "$D/sc1" "$D/sc2"; echo x > "$D/sc2/other.txt"

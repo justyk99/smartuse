@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""track.py: automated progress tracking, phases P1 "capture" and P2 "filing and the unfiled gate" (docs/plans/auto-tracking.md, sections 3.1 to 3.4 and 3.7). UserPromptSubmit + Stop hook.
+"""track.py: automated progress tracking, phases P1 "capture", P2 "filing and the unfiled gate" and P3 "recall" (docs/plans/auto-tracking.md, sections 3.1 to 3.5 and 3.7). UserPromptSubmit + Stop + SessionStart + PreCompact hook.
 
 The problem is a class: the owner gives an idea in chat and it is lost, because the session both writes the record and reports on it. This hook has no model in it. It
 stores what the owner typed, word for word, before any model sees it (P1); at Stop it reads the reply's own `Filed:` / `Update:` lines, writes the record, and blocks
@@ -24,6 +24,13 @@ P2, at Stop (stop_gate, in one locked step; the lock is the one the ids use, a l
   last 20 kept in track-block.json), then lets go; check B blocks once when the reply cites an I-, D-, T- or M- id (four digits or more, outside code) that is in neither the
   record nor the inbox, and once for a refused Update. stop_hook_active is not the bound: Claude Code sets it on every Stop after anyone's block (until-done.py). The reason
   names the unfiled M- ids with a short scrubbed look at each, what was refused, and the grammar: 6 lines, 1,800 characters at most. A repo without `track:` is never blocked.
+P3, recall (plan 3.5; plain stdout, which Claude Code adds to the session's context; read only, nothing is written, no state folder made, nothing for an event with agent_id or in a repo without `track:`):
+  SessionStart, every source (startup, resume, clear, compact, fork; no source means startup): where the record and the view are · the asked decisions (10, newest first, the count of the rest) · the open ideas (10, newest first, 160 characters each, the count of the rest; the digest only, not PreCompact)
+  · the unfiled messages of the project (10, newest first, 160 characters each, scrubbed as recall.py scrubs: every session of the project, because P2's gate looks at the current session only
+  and an old session's unfiled message must not be lost; the count of the rest) · the tasks doing (5) · one counts line · the Filed: / Update: grammar · "the summary is not a source: read the
+  record before saying what is built" · at compact the first 15 lines of the `handoff:` card (recall.py prints them at startup, clear and resume only; the same path checks). At most 9,000
+  characters (the handoff is last, so it is cut first). A record with no item and no unfiled message prints one line. PreCompact: "keep these ids and lines verbatim" and the same lists; nothing
+  when nothing is open. recall.py's own output is untouched.
   Not here (later phases): the per-prompt line (capture is async, so it would arrive a turn late; the gate names the ids instead), checks C to E, the view, doctor, archive.
 Off unless the repo's human-only adapter `.claude/smartuse.local.md` has a `track:` line (read the way recall.py reads `handoff:`: one line, the first
 wins, values split on commas, the first one is the folder, empty means docs/track, off / no / false / disabled / none in any case means off). The value is checked as recall.py checks `handoff:`: a relative
@@ -1627,10 +1634,10 @@ def second_net(sdir, folder, sid, tp, t0):
 
 def handle_event(data):
     """One hook event. UserPromptSubmit stores the prompt and prints nothing. Stop runs the transcript pass, then the filing and the unfiled gate (stop_gate): it returns the
-    block JSON text (the caller prints it) or None. Never raises."""
+    block JSON text (the caller prints it) or None. SessionStart and PreCompact return the recall text (P3, read only). Never raises."""
     try:
         t0 = time.monotonic()
-        if not isinstance(data, dict) or data.get("hook_event_name") not in ("UserPromptSubmit", "Stop") or data.get("agent_id"):
+        if not isinstance(data, dict) or data.get("hook_event_name") not in ("UserPromptSubmit", "Stop", "SessionStart", "PreCompact") or data.get("agent_id"):
             return None
         project = project_dir(data)
         on, folder, base, rel = switched_full(project)
@@ -1638,6 +1645,11 @@ def handle_event(data):
             return None
         sid = str(data.get("session_id") or "")
         sdir = state_dir(project)
+        if data.get("hook_event_name") == "SessionStart":   # P3: plain stdout is added to Claude's context (plan section 2); read only, nothing is written
+            src = data.get("source")
+            return recall_text(base, rel, folder, sdir, src if src in ("startup", "resume", "clear", "compact", "fork") else "startup") or None
+        if data.get("hook_event_name") == "PreCompact":
+            return precompact_text(folder_text(base, rel), open_items(folder, sdir)) or None
         if data.get("hook_event_name") == "UserPromptSubmit":
             # hooks.json runs this event "async": true (plan section 5a, E3: live it waited 357 to 640 ms, over the 0.5 s limit): no per-prompt line (it would arrive a turn late);
             # the Stop gate names the unfiled messages instead
@@ -1683,6 +1695,182 @@ def list_text(project):
             break
     out = [head] + body + ([more % (len(unfiled) - shown)] if len(unfiled) > shown else []) + [tail]
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- P3: recall (SessionStart, PreCompact)
+
+ASKED_MAX, UNFILED_MAX, DOING_MAX = 10, 10, 5   # the caps of the digest (plan 3.5)
+IDEAS_MAX = 10                 # open ideas listed in the digest (not in PreCompact); the owner asked for them after P3's live run: without their lines "what is open?" sent the model to read IDEAS.md
+IDEA_CUT = 160                 # characters of one open idea
+UNFILED_CUT = 160              # characters of one unfiled message
+ITEM_CUT = 240                 # characters of one asked decision or doing task (its text and its other fields)
+HANDOFF_LINES = 15             # the first lines of the `handoff:` file (recall.py's number), printed at compact only
+HANDOFF_CUT = 300              # characters of one handoff line
+HANDOFF_READ = 65536           # bytes read of the handoff file
+GRAMMAR = ("Filed: M-0412 idea \u2014 <one plain line, no private names>",
+           "Filed: M-0412 decision asked \u2014 <question> pick: <a>, <b>",
+           "Filed: M-0412 task \u2014 <title> | done when: 1 ... 2 ... | plan <path:line>",
+           "Filed: M-0413 none \u2014 ack|question|chat|duplicate of <id>",
+           "Update: I-0412 parked|dropped \u2014 <reason>   (also open|planned|built; built needs a commit id or path:line)",
+           "Update: D-0412 accepted|rejected \u2014 <M- id of the owner's answer>   (also picked|superseded)",
+           "Update: T-0412 done \u2014 <commit id or path:line> | <the check>   (also todo|doing|dropped)")
+
+
+def adapter_value(project, key):
+    """The first value of the first `key:` line of the adapter (a comma-separated list; the first one), "" when there is none: read as recall.py reads `handoff:`."""
+    try:
+        with open(pathlib.Path(project) / ".claude" / "smartuse.local.md", "rb") as fh:
+            text = fh.read(262144).decode("utf-8-sig", "replace")
+        m = re.search(r"^" + key + r":[ \t]*(.*?)[ \t\r]*$", text, re.M)
+        vals = [v for v in (x.strip().strip("'\"").strip() for x in m.group(1).split(",")) if v] if m else []
+        return vals[0] if vals else ""
+    except Exception:
+        return ""
+
+
+def handoff_target(project, rel):
+    """-> (Path of the file, "") when `handoff:` names a regular file inside the project, else (None, "denied") or, for a path inside the project that does not exist,
+    (None, "missing"). recall.py's handoff_target, copied: the value is checked as text first (relative, no `..` part, no drive letter, no leading separator, no network or
+    device spelling, no `:`, no part of only dots and spaces), then every part below the project is looked at with lstat (a link is refused, even one that points inside),
+    and only then must the resolved path lie inside the resolved project."""
+    s = str(rel)
+    if (not s or "\x00" in s or is_net_path(s) or DEVICE_FORMS.search(s) or s[0] in "/\\" or re.match(r"[A-Za-z]:", s) or os.path.isabs(s)
+            or ".." in re.split(r"[/\\]+", s) or ":" in s or any(odd_part(p) for p in re.split(r"[/\\]+", s))):
+        return None, "denied"
+    try:
+        cur = str(project)
+        for part in re.split(r"[/\\]+", s):
+            if part in ("", "."):
+                continue
+            cur = os.path.join(cur, part)
+            kind = path_kind(cur)
+            if kind == "missing":
+                return None, "missing"
+            if kind == "link":
+                return None, "denied"
+        base = os.path.realpath(str(project))
+        real = os.path.realpath(os.path.join(base, s))
+        nbase = os.path.normcase(base)
+        if os.path.commonpath([nbase, os.path.normcase(real)]) != nbase:
+            return None, "denied"
+        if os.path.isfile(real):
+            return pathlib.Path(real), ""
+        return None, ("denied" if os.path.exists(real) else "missing")
+    except (ValueError, OSError):
+        return None, "denied"
+
+
+def handoff_block(base):
+    """The lines for the `handoff:` card at compact: the first HANDOFF_LINES lines, each scrubbed and cut; a missing file is said, a value that is not a file inside the project is named and never read."""
+    rel = adapter_value(base, "handoff")
+    if not rel:
+        return []
+    p, why = handoff_target(base, rel)
+    if p is None:
+        return ["handoff: %s was not found or cannot be read." % snip(rel, [], 200)] if why == "missing" else ["handoff: %s is not read: it must be a file inside the project" % snip(rel, [], 200)]
+    try:
+        with open(str(p), "rb") as fh:
+            body = fh.read(HANDOFF_READ).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ["handoff: %s was not found or cannot be read." % snip(rel, [], 200)]
+    return ["handoff: first %d lines of %s:" % (HANDOFF_LINES, snip(rel, [], 200))] + [("  " + snip(ln, [], HANDOFF_CUT)) if ln.strip() else "" for ln in body.splitlines()[:HANDOFF_LINES]]
+
+
+def open_items(folder, sdir):
+    """What is open, newest first: {"asked": [(id, text)], "doing": [(id, text)], "unfiled": [row], "ack": n, "ideas": {state: n}, "todo": n, "n_items": all items}. Read only; a record
+    file that is a link, a folder or too big reads as empty (Record), an inbox row that does not parse is left out, and a state folder that is a link is not read."""
+    ents = Record(folder).entries() if folder is not None else []
+    out = {"asked": [], "doing": [], "open_ideas": [], "unfiled": [], "ack": 0, "ideas": collections.Counter(), "todo": 0, "n_items": len(ents)}
+    for name, _i, iid, fl in reversed(ents):   # appended lines: the last is the newest
+        state = fl[1].strip()
+        text = " | ".join(fl[3:])
+        if name == "DECISIONS.md" and state == "asked":
+            out["asked"].append((iid, text))
+        elif name == "TASKS.md" and state == "doing":
+            out["doing"].append((iid, text))
+        elif name == "IDEAS.md" and state == "open":
+            out["open_ideas"].append((iid, fl[3]))
+    for name, _i, iid, fl in ents:
+        state = fl[1].strip()
+        if name == "IDEAS.md":
+            out["ideas"][state] += 1
+        elif name == "TASKS.md" and state == "todo":
+            out["todo"] += 1
+    if not state_linked(sdir):
+        rows = inbox_rows(sdir / "inbox.jsonl")
+        out["unfiled"] = [r for r in reversed(rows) if r.get("state") == "unfiled"]
+        out["ack"] = sum(1 for r in rows if r.get("state") == "ack")
+    return out
+
+
+def item_lines(it, ideas=False):
+    """The lists of the digest (and of PreCompact), the same lines in both, each list capped (10, 10, 5) with the count of the rest; the digest alone (ideas=True) also lists the open ideas (10), after the asked decisions."""
+    out = []
+    if it["asked"]:
+        out.append("Asked decisions, waiting for the owner's word (%d, newest first):" % len(it["asked"]))
+        out += ["  %s %s" % (iid, snip(text, [], ITEM_CUT)) for iid, text in it["asked"][:ASKED_MAX]]
+        if len(it["asked"]) > ASKED_MAX:
+            out.append("  \u2026 %d more asked in DECISIONS.md" % (len(it["asked"]) - ASKED_MAX))
+    if ideas and it["open_ideas"]:
+        out.append("Open ideas (%d, newest first):" % len(it["open_ideas"]))
+        out += ["  %s %s" % (iid, snip(text, [], IDEA_CUT)) for iid, text in it["open_ideas"][:IDEAS_MAX]]
+        if len(it["open_ideas"]) > IDEAS_MAX:
+            out.append("  … %d more open in IDEAS.md" % (len(it["open_ideas"]) - IDEAS_MAX))
+    if it["unfiled"]:
+        out.append("Unfiled messages, every session of this project (%d, newest first; each needs a Filed: line):" % len(it["unfiled"]))
+        out += ["  %s %s" % (str(r.get("id", "M-????"))[:12], snip(r.get("text", ""), [], UNFILED_CUT)) for r in it["unfiled"][:UNFILED_MAX]]
+        if len(it["unfiled"]) > UNFILED_MAX:
+            out.append("  \u2026 %d more unfiled (/smartuse:track lists them)" % (len(it["unfiled"]) - UNFILED_MAX))
+    if it["doing"]:
+        out.append("Tasks doing (%d, newest first):" % len(it["doing"]))
+        out += ["  %s %s" % (iid, snip(text, [], ITEM_CUT)) for iid, text in it["doing"][:DOING_MAX]]
+        if len(it["doing"]) > DOING_MAX:
+            out.append("  \u2026 %d more doing in TASKS.md" % (len(it["doing"]) - DOING_MAX))
+    return out
+
+
+def fit(lines):
+    """The lines as one text of at most CAP characters (a line that does not fit is cut with an ellipsis, the rest is dropped), a token masked at the last pass."""
+    out, used = [], 0
+    for ln in lines:
+        ln = SCRUB_TOKEN.sub("[secret]", ln)
+        if used + len(ln) + 1 > CAP:
+            room = CAP - used - 1
+            if room > 1:
+                out.append(ln[:room - 1] + "\u2026")
+            break
+        out.append(ln)
+        used += len(ln) + 1
+    return "\n".join(out)
+
+
+def recall_text(base, rel, folder, sdir, source):
+    """The SessionStart digest (plan 3.5): where the record and the view are, the asked decisions, the unfiled messages of the project, the tasks doing, the counts, the filing
+    grammar, "the summary is not a source"; at compact the first lines of the handoff card too. An empty record is one line. At most CAP characters, the handoff goes first."""
+    it = open_items(folder, sdir)
+    where = folder_text(base, rel)
+    if not (it["asked"] or it["unfiled"] or it["doing"] or it["n_items"]):
+        return fit(["smartuse track (%s): the record %s/ is empty and nothing is unfiled; to file a message end a reply with: %s" % (source, where, GRAMMAR[0])])
+    view = "exists" if path_kind(str(base) + "/" + where + "/PROGRESS.md") == "file" else "not made yet"
+    lines = ["smartuse track (%s): the record is %s/ (IDEAS.md, DECISIONS.md, TASKS.md; the hook writes them); the owner's view is %s/PROGRESS.md (%s)." % (source, where, where, view)]
+    lines += item_lines(it, ideas=True)
+    ideas = it["ideas"]
+    lines.append("counts: ideas %d open, %d planned \u00b7 decisions %d asked \u00b7 tasks %d todo, %d doing \u00b7 messages %d unfiled, %d ack" % (
+        ideas.get("open", 0), ideas.get("planned", 0), len(it["asked"]), it["todo"], len(it["doing"]), len(it["unfiled"]), it["ack"]))
+    lines.append("Filing: end a reply with one line per item:")
+    lines += ["  " + g for g in GRAMMAR]
+    lines.append("The summary is not a source: read the record before saying what is built. The lists above come from the record itself: to say what is open, name those ids, no file read is needed first.")
+    if source == "compact":
+        lines += handoff_block(base)
+    return fit(lines)
+
+
+def precompact_text(where, it):
+    """The PreCompact lines: keep these ids and lines verbatim, the same open items as the digest; nothing when nothing is open."""
+    body = item_lines(it)
+    if not body:
+        return ""
+    return fit(["smartuse track: keep these ids and lines verbatim in the summary; the record is %s/ (read it before saying what is built):" % where] + body)
 
 
 def emit(text):

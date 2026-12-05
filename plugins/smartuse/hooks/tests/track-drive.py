@@ -198,6 +198,32 @@ def mode_mk(tmp):
         tpg = t.write(os.path.join(tmp, "t", name + ".jsonl"))
         dump(os.path.join(E, "stop-%s.json" % name), ev("Stop", "s-yk7", p, tpg, last_assistant_message=hand))
     dump(os.path.join(E, "ups-h1.json"), ev("UserPromptSubmit", "s-yk7", p5, "", IDEA, "p-h-1"))
+    # P3: recall. proj7 = a record with 12 asked decisions and 6 doing tasks (lines of about 80 characters), 12 unfiled messages (made by prompt events), a 20-line handoff, and
+    # a transcript of 8 long owner prompts, so recall.py and track.py both print a lot at compact; proj0 (no track: line) and an agent_id are silent
+    p7 = os.path.join(tmp, "proj7")
+    os.makedirs(os.path.join(p7, ".claude"), exist_ok=True)
+    os.makedirs(os.path.join(p7, "docs", "track"), exist_ok=True)
+    with open(os.path.join(p7, ".claude", "smartuse.local.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# yk adapter\ntrack: docs/track\nhandoff: STATUS.md\nsources: docs/yk-a.md, docs/yk-b.md\n")
+    with open(os.path.join(p7, "docs", "track", "DECISIONS.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# yk\n" + "".join("- D-%04d | asked | 2026-12-02 | %s | pick a, b\n" % (i, ("yk question %d " % i) + "q" * 60) for i in range(1, 13)))
+    with open(os.path.join(p7, "docs", "track", "TASKS.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# yk\n" + "".join("- T-%04d | doing | 2026-12-02 | %s | done when: 1 a\n" % (100 + i, ("yk doing task %d " % i) + "t" * 60) for i in range(1, 7)))
+    with open(os.path.join(p7, "STATUS.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join("yk status line %d %s\n" % (i, "h" * 100) for i in range(1, 21)))
+    t = T("s-yk9")
+    for i in range(1, 9):
+        t.prompt("yk owner prompt %d %s" % (i, "p" * 290), "p-r-%d" % i)
+        t.assistant("yk reply %d" % i)
+    tp7 = t.write(os.path.join(tmp, "t", "recall.jsonl"))
+    for i in range(1, 13):
+        dump(os.path.join(E, "ups-r%d.json" % i), ev("UserPromptSubmit", "s-yk8", p7, "", "yk unfiled message %d %s" % (i, "u" * 100), "p-q-%d" % i))
+    for src in ("compact", "startup", "clear", "resume"):
+        dump(os.path.join(E, "ss-%s.json" % src), {"hook_event_name": "SessionStart", "source": src, "session_id": "s-yk9", "transcript_path": tp7, "cwd": p7})
+    dump(os.path.join(E, "pc-manual.json"), {"hook_event_name": "PreCompact", "trigger": "manual", "custom_instructions": "yk focus on the export", "session_id": "s-yk9", "transcript_path": tp7, "cwd": p7})
+    dump(os.path.join(E, "ss-agent.json"), {"hook_event_name": "SessionStart", "source": "compact", "session_id": "s-yk9", "transcript_path": tp7, "cwd": p7, "agent_id": "a-yk-1", "agent_type": "Explore"})
+    dump(os.path.join(E, "ss-off.json"), {"hook_event_name": "SessionStart", "source": "compact", "session_id": "s-yk0", "transcript_path": tp0, "cwd": p0})
+    dump(os.path.join(E, "pc-off.json"), {"hook_event_name": "PreCompact", "trigger": "auto", "session_id": "s-yk0", "transcript_path": tp0, "cwd": p0})
     print("OK")
 
 
@@ -219,7 +245,7 @@ def mode_cursor(sdir):
 # ---------------------------------------------------------------- mode pins
 
 def mode_pins(root):
-    """The files around the hook: hooks.json (22 commands, track on UserPromptSubmit and Stop only), the skill, all.sh."""
+    """The files around the hook: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact only), the skill, all.sh."""
     fails = []
     nl = chr(10)
 
@@ -236,20 +262,23 @@ def mode_pins(root):
     def hooks():
         h = json.load(open(os.path.join(root, "hooks", "hooks.json"), encoding="utf-8"))["hooks"]
         n = sum(len(ent.get("hooks", [])) for ents in h.values() for ent in ents)
-        assert n == 22, "%d commands, wanted 22 (the 20 of 0.7.9 and the two of track)" % n
+        assert n == 24, "%d commands, wanted 24 (the 20 of 0.7.9 and the four of track)" % n
         found = {}
         for ev, ents in h.items():
             for ent in ents:
                 for hd in ent.get("hooks", []):
                     if "track.py" in hd.get("command", ""):
-                        assert hd["command"] == want and hd.get("type") == "command" and hd.get("timeout") == 5 and (hd.get("async") is True if ev == "UserPromptSubmit" else not hd.get("async")) and "matcher" not in ent, "%s: %r (UserPromptSubmit async, Stop blocking)" % (ev, hd)
+                        t_out = 10 if ev in ("SessionStart", "PreCompact") else 5   # P3: the recall hooks match recall.py's own timeout (10)
+                        assert hd["command"] == want and hd.get("type") == "command" and hd.get("timeout") == t_out and (hd.get("async") is True if ev == "UserPromptSubmit" else not hd.get("async")) and (ent.get("matcher") == "manual|auto" if ev == "PreCompact" else "matcher" not in ent), "%s: %r (UserPromptSubmit async, the rest blocking)" % (ev, hd)
                         found.setdefault(ev, []).append(ent["hooks"].index(hd))
-        assert sorted(found) == ["Stop", "UserPromptSubmit"] and all(len(v) == 1 for v in found.values()), found
+        assert sorted(found) == ["PreCompact", "SessionStart", "Stop", "UserPromptSubmit"] and all(len(v) == 1 for v in found.values()), found
         cmds = lambda ev: [re.search(r"hooks/([a-z-]+)[.]py", hd["command"]).group(1) for hd in h[ev][0]["hooks"]]
         assert cmds("UserPromptSubmit") == ["heartbeat", "track"], cmds("UserPromptSubmit")
         assert cmds("Stop") == ["ledger", "until-done", "wait-gate", "heartbeat", "track"], cmds("Stop")
-        assert len(h["Stop"]) == 1 and len(h["UserPromptSubmit"]) == 1
-    check("hooks.json: 22 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop, nowhere else", hooks)
+        assert cmds("SessionStart") == ["heartbeat", "recall", "track"], cmds("SessionStart")
+        assert cmds("PreCompact") == ["recall", "track"], cmds("PreCompact")
+        assert len(h["Stop"]) == 1 and len(h["UserPromptSubmit"]) == 1 and len(h["SessionStart"]) == 1 and len(h["PreCompact"]) == 1
+    check("hooks.json: 24 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop; and on SessionStart (after recall) and PreCompact (after recall, matcher manual|auto), blocking, timeout 10 as recall.py; nowhere else", hooks)
 
     def skill():
         t = open(os.path.join(root, "skills", "track", "SKILL.md"), encoding="utf-8", newline="").read().replace(chr(13) + nl, nl)
@@ -1798,6 +1827,279 @@ def mode_unit(hook, cases, tmp):
         M.handle_event(event(p, "g", pid="p-1"))
         M.handle_event(event(p, "g", pid="p-1"))
         assert [r["text"] for r in state_rows(p)] == ["yk first", "g", "g", "g"], [r["text"] for r in state_rows(p)]
+
+    # ---- P3: recall (SessionStart, PreCompact)
+    def ssev(p, source="startup", name="SessionStart", **kw):
+        d = {"hook_event_name": name, "session_id": "s-r", "cwd": str(p), "transcript_path": ""}
+        if source is not None:
+            d["source"] = source
+        d.update(kw)
+        return d
+
+    def seed_rec(p, asked=0, doing=0, todo=0, ideas=0, qlen=0, unfiled=0, ack=0, other=0):
+        """A record with `asked` asked decisions, `doing` / `todo` tasks, `ideas` open ideas (a question filled to qlen characters); `unfiled` unfiled inbox rows (the first
+        `other` of them from another session), `ack` acked ones."""
+        folder = p / "docs" / "track"
+        folder.mkdir(parents=True, exist_ok=True)
+        fill = lambda s: (s + " " + "w" * qlen)[:max(qlen, len(s))] if qlen else s
+        files = {"DECISIONS.md": ["- D-%04d | asked | 2026-12-02 | %s | pick a, b" % (i, fill("yk question %d" % i)) for i in range(1, asked + 1)],
+                 "TASKS.md": ["- T-%04d | doing | 2026-12-02 | %s | done when: 1 a" % (100 + i, fill("yk doing task %d" % i)) for i in range(1, doing + 1)]
+                 + ["- T-%04d | todo | 2026-12-02 | yk todo task %d" % (200 + i, i) for i in range(1, todo + 1)],
+                 "IDEAS.md": ["- I-%04d | open | 2026-12-02 | %s" % (300 + i, fill("yk idea %d" % i)) for i in range(1, ideas + 1)]}
+        for name, lines in files.items():
+            if lines:
+                with open(str(folder / name), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write("# yk\n" + "\n".join(lines) + "\n")
+        rows = [mkrow(400 + i, "unfiled", "yk message %d %s" % (i, "q" * 40 if qlen else ""), sid="s-old" if i <= other else "s-u") for i in range(1, unfiled + 1)]
+        rows += [mkrow(500 + i, "ack", "g") for i in range(ack)]
+        put_inbox(M.state_dir(p), rows)
+
+    def items(out, letter):
+        return [ln for ln in out.split("\n") if re.match(r"  %s-\d" % letter, ln)]
+
+    def make_handoff(p, n=20, width=0, value="STATUS.md"):
+        with open(str(p / value), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("".join("yk status line %d%s\n" % (i, " " + "h" * width if width else "") for i in range(1, n + 1)))
+
+    @case("recall: the caps: 14 asked decisions print 10 (newest first) and say 4 more; 14 unfiled messages print 10 and say 4 more; 7 doing tasks print 5 and say 2 more")
+    def _():
+        p = mkproj("rcaps", "track: docs/track\n")
+        seed_rec(p, asked=14, doing=7, unfiled=14)
+        out = M.handle_event(ssev(p, "startup"))
+        d, m, t = items(out, "D"), items(out, "M"), items(out, "T")
+        assert (len(d), len(m), len(t)) == (10, 10, 5), (len(d), len(m), len(t))
+        assert d[0].startswith("  D-0014") and d[-1].startswith("  D-0005") and "D-0004" not in out, d
+        assert m[0].startswith("  M-0414") and m[-1].startswith("  M-0405") and "M-0404" not in out, m
+        assert t[0].startswith("  T-0107") and t[-1].startswith("  T-0103") and "T-0102" not in out, t
+        assert "4 more asked" in out and "4 more unfiled" in out and "2 more doing" in out, out
+        q = mkproj("rcaps2", "track: docs/track\n")
+        seed_rec(q, asked=10, doing=5, unfiled=10)
+        o2 = M.handle_event(ssev(q, "startup"))
+        assert (len(items(o2, "D")), len(items(o2, "M")), len(items(o2, "T"))) == (10, 10, 5) and "more" not in o2, o2
+
+    @case("recall: every project row counts, whichever session typed it; the newest first, the count of the rest; an acked or filed row is not listed")
+    def _():
+        p = mkproj("rall", "track: docs/track\n")
+        seed_rec(p, unfiled=12, other=8, ack=3)
+        rows = [json.loads(x) for x in open(str(M.state_dir(p) / "inbox.jsonl"), encoding="utf-8")]
+        rows.append(mkrow(900, "filed", "yk already filed message"))
+        put_inbox(M.state_dir(p), rows)
+        out = M.handle_event(ssev(p, "resume"))
+        m = items(out, "M")
+        assert len(m) == 10 and m[0].startswith("  M-0412") and "yk message 12" in m[0] and "2 more unfiled" in out, (len(m), out)
+        assert "M-0900" not in out and "M-0501" not in out, out
+        assert "counts:" in out and "12 unfiled" in out and "3 ack" in out, out
+
+    @case("recall: one unfiled message is cut at 160 characters and an asked decision's line at 240, each on one line")
+    def _():
+        p = mkproj("rcut", "track: docs/track\n")
+        seed_rec(p, asked=1, unfiled=0, qlen=290)
+        put_inbox(M.state_dir(p), [mkrow(7, "unfiled", "yk long " + "z" * 400 + "\n second line")])
+        out = M.handle_event(ssev(p, "startup"))
+        m, d = items(out, "M")[0], items(out, "D")[0]
+        body = m[len("  M-0007 "):]
+        assert "second line" not in m and len(body) <= 160 and m.endswith("\u2026") and "z" * 100 in m and "z" * 200 not in m, (len(m), m)
+        assert len(d) <= 240 + 10 and "\n" not in d, len(d)
+
+    @case("recall: scrub: a token, an e-mail address and a 12-digit number in an unfiled message are masked, in the digest and in PreCompact")
+    def _():
+        p = mkproj("rscrub", "track: docs/track\n")
+        seed_rec(p)
+        put_inbox(M.state_dir(p), [mkrow(3, "unfiled", "yk key sk-abcdefghij0123456789 mail yk.tester@example.test phone 123456789012 end")])
+        for name in ("SessionStart", "PreCompact"):
+            out = M.handle_event(ssev(p, "manual" if name == "PreCompact" else "startup", name=name))
+            assert "M-0003" in out and "[secret]" in out and "[email]" in out and "[number]" in out, (name, out)
+            assert "sk-abcdefghij" not in out and "example.test" not in out and "123456789012" not in out, (name, out)
+
+    @case("recall: an empty record prints exactly one line; a record with only done items and acks counts as open nothing but prints the digest")
+    def _():
+        p = mkproj("rempty", "track: docs/track\n")
+        out = M.handle_event(ssev(p, "startup"))
+        assert out and "\n" not in out.strip() and len(out) < 400, repr(out)
+        q = mkproj("rempty2", "track: docs/track\n")
+        seed_rec(q, ack=2)
+        o2 = M.handle_event(ssev(q, "clear"))
+        assert o2 and "\n" not in o2.strip(), repr(o2)
+        r = mkproj("rdone", "track: docs/track\n")
+        seed_rec(r, ideas=2)
+        o3 = M.handle_event(ssev(r, "startup"))
+        assert o3.count("\n") > 5 and "counts:" in o3 and "2 open" in o3, o3
+
+    @case("recall: off: no track: line, track: off, a refused folder, no adapter, an agent_id: nothing printed, nothing made (no state folder)")
+    def _():
+        for label, ad in (("noline", "# yk\nhandoff: STATUS.md\n"), ("off", "track: off\n"), ("bad", "track: ../x\n"), ("none", None)):
+            p = mkproj("roff" + label, ad)
+            for name, src in (("SessionStart", "compact"), ("PreCompact", "manual")):
+                assert M.handle_event(ssev(p, src, name=name)) is None, (label, name)
+            assert not M.state_dir(p).exists(), label
+        p = mkproj("ragent", "track: docs/track\n")
+        seed_rec(p, asked=2, unfiled=2)
+        for name, src in (("SessionStart", "startup"), ("PreCompact", "auto")):
+            assert M.handle_event(ssev(p, src, name=name, agent_id="a-yk-1", agent_type="Explore")) is None, name
+        assert M.handle_event(ssev(p, "startup")) is not None
+
+    @case("recall: nothing is written: the repo and the state folder are byte for byte the same after a digest and a PreCompact")
+    def _():
+        p = mkproj("rro", "track: docs/track\n")
+        seed_rec(p, asked=3, doing=2, unfiled=3)
+        snap = lambda: sorted((str(x), x.stat().st_size, x.stat().st_mtime_ns) for base in (p, M.state_dir(p)) for x in base.rglob("*") if x.is_file())
+        before = snap()
+        for src in ("startup", "resume", "clear", "compact", "fork"):
+            assert M.handle_event(ssev(p, src)), src
+        assert M.handle_event(ssev(p, "manual", name="PreCompact"))
+        assert snap() == before
+
+    @case("recall: all sources print (startup, resume, clear, compact, fork); no source field means startup; each says its source")
+    def _():
+        p = mkproj("rsrc", "track: docs/track\n")
+        seed_rec(p, asked=1, unfiled=1)
+        for src in ("startup", "resume", "clear", "compact", "fork"):
+            out = M.handle_event(ssev(p, src))
+            assert out and out.startswith("smartuse track (%s)" % src) and "D-0001" in out and "M-0401" in out, (src, out[:80])
+        assert M.handle_event(ssev(p, None)).startswith("smartuse track (startup)")
+
+    @case("recall: the digest names where the record and the view are, the Filed: and Update: grammar lines, and that the summary is not a source; an owner view that exists is not called missing")
+    def _():
+        p = mkproj("rfix", "track: docs/mytrack\n")
+        (p / "docs" / "mytrack").mkdir(parents=True)
+        with open(str(p / "docs" / "mytrack" / "IDEAS.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("- I-0001 | open | 2026-12-02 | yk idea\n")
+        out = M.handle_event(ssev(p, "startup"))
+        assert "docs/mytrack/" in out and "PROGRESS.md" in out and "not made yet" in out, out
+        with open(str(p / "docs" / "mytrack" / "PROGRESS.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("yk view\n")
+        out = M.handle_event(ssev(p, "startup"))
+        assert "not made yet" not in out and "PROGRESS.md (exists)" in out, out
+        for want in ("Filed: M-0412 idea", "Filed: M-0412 decision asked", "Filed: M-0412 task", "Filed: M-0413 none", "Update: I-0412 parked", "Update: D-0412 accepted", "Update: T-0412 done"):
+            assert any(ln.strip().startswith(want) for ln in out.split("\n")), want
+        assert "the summary is not a source: read the record before saying what is built" in out.lower(), out
+
+    @case("recall: up to 10 open ideas print after the asked decisions and before the unfiled messages, newest first, 160 characters each, scrubbed, with the count of the rest; PreCompact does not list them")
+    def _():
+        p = mkproj("rideas", "track: docs/track\n")
+        seed_rec(p, asked=2, ideas=14, unfiled=2)
+        folder = p / "docs" / "track"
+        with open(str(folder / "IDEAS.md"), "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("- I-0999 | parked | 2026-12-02 | yk parked idea\n- I-0998 | planned | 2026-12-02 | yk planned idea\n")
+            fh.write("- I-0997 | open | 2026-12-02 | yk key sk-abcdefghij0123456789 mail yk.tester@example.test phone 123456789012 " + "z" * 300 + "\n")
+        out = M.handle_event(ssev(p, "startup"))
+        ideas = items(out, "I")
+        assert len(ideas) == 10 and ideas[0].startswith("  I-0997") and ideas[1].startswith("  I-0314") and ideas[-1].startswith("  I-0306"), ideas
+        assert "I-0305" not in out and "I-0999" not in out and "I-0998" not in out, "only open ideas, ten of them"
+        assert "5 more open in IDEAS.md" in out, out
+        assert "[secret]" in ideas[0] and "[email]" in ideas[0] and "[number]" in ideas[0] and "sk-abcdefghij" not in out and "example.test" not in out and "123456789012" not in out, ideas[0]
+        assert len(ideas[0]) <= len("  I-0997 ") + 160 and ideas[0].endswith("\u2026"), len(ideas[0])
+        i_head, i_ideas, i_unf = out.index("Asked decisions"), out.index("Open ideas"), out.index("Unfiled messages")
+        assert i_head < i_ideas < i_unf, (i_head, i_ideas, i_unf)
+        assert "counts: ideas 15 open" in out, out
+        pre = M.handle_event(ssev(p, "manual", name="PreCompact"))
+        assert pre and not items(pre, "I") and "Open ideas" not in pre, pre
+
+    @case("recall: the worst case fits: 10 asked decisions, 10 open ideas, 10 unfiled messages, 5 doing tasks, all at their longest, print under 9,000 characters without the handoff; with a 15-line handoff the handoff is cut first and the closing lines survive")
+    def _():
+        p = mkproj("rworst", "track: docs/track\nhandoff: STATUS.md\n")
+        seed_rec(p, asked=14, ideas=14, doing=7, unfiled=14, qlen=400)
+        make_handoff(p, 20, 400)
+        out = M.handle_event(ssev(p, "startup"))
+        assert len(out) <= 9000 and len(items(out, "D")) == 10 and len(items(out, "I")) == 10 and len(items(out, "M")) == 10 and len(items(out, "T")) == 5, len(out)
+        assert out.rstrip().endswith("no file read is needed first."), out[-120:]
+        full = M.handle_event(ssev(p, "compact"))
+        assert len(full) <= 9000 and len(items(full, "I")) == 10 and "no file read is needed first." in full, len(full)
+        assert "yk status line 1 " in full and "yk status line 15 " not in full, "the handoff is what the cut takes"
+
+    @case("recall: counts line: ideas open, decisions asked, tasks todo and doing, messages unfiled and ack")
+    def _():
+        p = mkproj("rcount", "track: docs/track\n")
+        seed_rec(p, asked=2, doing=3, todo=4, ideas=5, unfiled=6, ack=7)
+        out = M.handle_event(ssev(p, "startup"))
+        cl = [ln for ln in out.split("\n") if ln.startswith("counts:")]
+        assert len(cl) == 1 and all(x in cl[0] for x in ("5 open", "2 asked", "4 todo", "3 doing", "6 unfiled", "7 ack")), cl
+
+    @case("recall: the digest is cut at 9,000 characters (the handoff, the last part, goes first), and the closing lines survive")
+    def _():
+        p = mkproj("rcap9", "track: docs/track\nhandoff: STATUS.md\n")
+        seed_rec(p, asked=10, doing=5, unfiled=10, qlen=290)
+        make_handoff(p, 20, 400)
+        out = M.handle_event(ssev(p, "compact"))
+        assert len(out) <= 9000 and len(out) > 8000, len(out)
+        assert "the summary is not a source" in out.lower() and "Filed: M-0412 idea" in out and "yk status line 1 " in out and "yk status line 15 " not in out, out[-300:]
+        assert len(items(out, "D")) == 10 and len(items(out, "M")) == 10 and len(items(out, "T")) == 5
+        out2 = M.handle_event(ssev(p, "startup"))
+        assert len(out2) < 9000 and "yk status line" not in out2
+
+    @case("recall: the first 15 lines of the handoff: file print at compact only (recall prints them at startup, clear and resume)")
+    def _():
+        p = mkproj("rhand", "track: docs/track\nhandoff: STATUS.md\n")
+        seed_rec(p, asked=1)
+        make_handoff(p, 20)
+        out = M.handle_event(ssev(p, "compact"))
+        lines = [ln for ln in out.split("\n") if "yk status line" in ln]
+        assert len(lines) == 15 and "yk status line 15" in lines[-1] and "yk status line 16" not in out, lines
+        for src in ("startup", "resume", "clear", "fork"):
+            assert "yk status line" not in M.handle_event(ssev(p, src)), src
+        assert "yk status line" not in M.handle_event(ssev(p, "manual", name="PreCompact"))
+        q = mkproj("rhand0", "track: docs/track\n")
+        seed_rec(q, asked=1)
+        make_handoff(q, 5)
+        assert "yk status line" not in M.handle_event(ssev(q, "compact"))
+
+    @case("recall: the handoff path is checked as recall.py checks it: `..`, an absolute path, a drive, a network path, a link and a missing file print no file text")
+    def _():
+        p = mkproj("rhpath", "track: docs/track\nhandoff: STATUS.md\n")
+        out_file = pathlib.Path(work) / ("outside-%d.md" % counter[0])
+        out_file.write_text("yk OUTSIDE secret line\n", encoding="utf-8")
+        seed_rec(p, asked=1)
+        for v in ("../" + out_file.name, str(out_file), "C:/x/y.md", "//host/share/x.md", "docs/../../" + out_file.name, "a:b.md"):
+            q = mkproj("rhpath2", "track: docs/track\nhandoff: %s\n" % v)
+            seed_rec(q, asked=1)
+            out = M.handle_event(ssev(q, "compact"))
+            assert "OUTSIDE" not in out and "D-0001" in out, (v, out)
+        assert "not found" in M.handle_event(ssev(p, "compact")), "a missing file is said"
+        make_handoff(p, 3)
+        try:
+            lnk = p / "LINK.md"
+            os.symlink(str(out_file), str(lnk))
+        except (OSError, NotImplementedError, AttributeError):
+            raise Skip("a file symlink cannot be made here (the other spellings passed)")
+        q = mkproj("rhlink", "track: docs/track\nhandoff: LINK.md\n")
+        os.symlink(str(out_file), str(q / "LINK.md"))
+        seed_rec(q, asked=1)
+        assert "OUTSIDE" not in M.handle_event(ssev(q, "compact"))
+
+    @case("recall: PreCompact says to keep the ids and lines verbatim and lists the same open ids (10, 10, 5); nothing is printed when nothing is open; custom_instructions are not echoed")
+    def _():
+        p = mkproj("rpre", "track: docs/track\n")
+        seed_rec(p, asked=14, doing=7, unfiled=14)
+        out = M.handle_event(ssev(p, "manual", name="PreCompact", custom_instructions="yk focus on the export"))
+        assert "verbatim" in out and "yk focus" not in out and len(out) <= 9000, out[:200]
+        start = M.handle_event(ssev(p, "startup"))
+        for letter in "DMT":
+            assert items(out, letter) == items(start, letter), letter
+        assert (len(items(out, "D")), len(items(out, "M")), len(items(out, "T"))) == (10, 10, 5)
+        assert "Filed: M-0412 idea" not in out
+        q = mkproj("rpre0", "track: docs/track\n")
+        assert M.handle_event(ssev(q, "auto", name="PreCompact")) is None
+        seed_rec(q, ideas=2, ack=1)
+        assert M.handle_event(ssev(q, "auto", name="PreCompact")) is None
+
+    @case("recall: a record file that is a folder or a link, an inbox that is not JSON: still prints, never raises")
+    def _():
+        p = mkproj("rbad", "track: docs/track\n")
+        (p / "docs" / "track" / "DECISIONS.md").mkdir(parents=True)
+        with open(str(p / "docs" / "track" / "TASKS.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("- T-0001 | doing | 2026-12-02 | yk task\n\x00\xff garbage\n- notanid | doing | x | y\n")
+        sdir = M.state_dir(p)
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "inbox.jsonl").write_bytes(b"not json\n{\"id\":\"M-0001\",\"state\":\"unfiled\",\"text\":\"yk ok one\"}\n\xff\xfe\n[1]\n")
+        out = M.handle_event(ssev(p, "startup"))
+        assert out and "T-0001" in out and "M-0001" in out and "notanid" not in out, out
+
+    @case("recall: a linked worktree with no adapter reads the main checkout's record and the shared inbox")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "rwt")
+        seed_rec(main, asked=1, unfiled=1)
+        out = M.handle_event(ssev(wt, "startup"))
+        assert out and "D-0001" in out and "M-0401" in out, out
 
     # ---- run
     fails = 0
