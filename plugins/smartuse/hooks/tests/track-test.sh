@@ -137,8 +137,8 @@ fire stop-g2.json
 silent && [ "$(nlines "$D/proj4/docs/track/IDEAS.md" '^- I-')" = 1 ] && ok "the same reply at a later Stop writes nothing more" || ko "a repeated reply wrote again: '$(cat "$D/proj4/docs/track/IDEAS.md" 2>/dev/null)'"
 # P4: the owner view, through the real launcher. The Stop that wrote I-0001 also rendered PROGRESS.md and progress.json; a hand edit of the page is rendered back at the next Stop; --check through the launcher
 V4="$D/proj4/docs/track"
-[ -f "$V4/PROGRESS.md" ] && [ -f "$V4/progress.json" ] && grep -q 'I-0001.*open.*Email the weekly report' "$V4/PROGRESS.md" && grep -q '^\*\*Nothing needed from you\*\*$' "$V4/PROGRESS.md" && [ "$(ls -A "$V4" | tr '\n' ' ')" = "IDEAS.md PROGRESS.md progress.json " ] \
-  && ok "P4: the Stop that filed the idea rendered the owner's page (the idea, its state, nothing needed from the owner) and its data, and left no temp file in the track folder" || ko "P4: the view after the acceptance flow: $(ls -A "$V4" | tr '\n' ' ') / $(head -c 400 "$V4/PROGRESS.md" 2>/dev/null)"
+[ -f "$V4/PROGRESS.md" ] && [ -f "$V4/progress.json" ] && grep -q 'I-0001.*open.*Email the weekly report' "$V4/PROGRESS.md" && grep -q '^\*\*Nothing needed from you\*\*$' "$V4/PROGRESS.md" && [ "$(ls -A "$V4" | LC_ALL=C sort | tr '\n' ' ')" = "IDEAS.md PROGRESS.md progress.json " ] \
+  && ok "P4: the Stop that filed the idea rendered the owner's page (the idea, its state, nothing needed from the owner) and its data, and left no temp file in the track folder" || ko "P4: the view after the acceptance flow: $(ls -A "$V4" | LC_ALL=C sort | tr '\n' ' ') / $(head -c 400 "$V4/PROGRESS.md" 2>/dev/null)"
 cp "$V4/PROGRESS.md" "$D/view.good"; cp "$V4/progress.json" "$D/json.good"
 printf '%s\n' "a hand-written line" >> "$V4/PROGRESS.md"; printf '%s\n' "{}" > "$V4/progress.json"
 fire stop-g2.json

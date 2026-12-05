@@ -835,7 +835,8 @@ NOWZ=$(py -c "import datetime; print(datetime.datetime.now(datetime.timezone.utc
 lineof() { CLAUDE_PROJECT_DIR="$1" py "$H/heartbeat.py" --line; }
 mkdir -p "$D/projT" "$D/projU"; PT=$(wp "$D/projT"); PU=$(wp "$D/projU")
 PTD="$HOME/.claude/smartuse/projects/$(key "$PT")"; PUD="$HOME/.claude/smartuse/projects/$(key "$PU")"
-mkdir -p "$PTD" "$PUD"
+mkdir -p "$PTD" "$PUD" "$D/projT/.claude" "$D/projU/.claude" "$D/proj/.claude"
+for ad in "$D/projT" "$D/projU" "$D/proj"; do printf '%s\n' "track: docs/track" > "$ad/.claude/smartuse.local.md"; done   # the repos track: the adapter's `track:` line is what turns the line and doctor on (a track.json alone is not enough)
 printf '%s\n' '{"active":true,"needs_human":"yk pick the font"}' > "$PUD/routing.json"
 for PX in T U; do
   if [ "$PX" = T ]; then PXW=$PT; PXD=$PTD; else PXW=$PU; PXD=$PUD; fi
@@ -853,6 +854,22 @@ for PX in T U; do
   [ "$BR" = "$B0" ] && echo "PASS P4 --line ($PX): without track.json the line is byte for byte as before" || { echo "FAIL P4 --line ($PX) after removing track.json: '$BR' vs '$B0'"; fail=1; }
 done
 case "$B0" in *unfiled*) echo "FAIL P4 --line: the line of a repo without track.json mentions unfiled: $B0"; fail=1;; esac
+# the review round: track.json counts only while the adapter has a valid `track:` line; a worktree's session reads the main checkout's track.json
+BT0=$(lineof "$PT"); printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":2}" > "$PTD/track.json"
+for adv in "track: off" "handoff: x.md" "track: ../out" ""; do
+  printf '%s\n' "$adv" > "$D/projT/.claude/smartuse.local.md"; BO=$(lineof "$PT")
+  [ "$BO" = "$BT0" ] && echo "PASS P4 --line: adapter '$adv' (off, no track: line, a bad folder): a track.json is ignored, the line is as without it" || { echo "FAIL P4 --line adapter '$adv': '$BO' vs '$BT0'"; fail=1; }
+done
+rm -f "$D/projT/.claude/smartuse.local.md"
+mkdir -p "$D/projM/.claude" "$D/projM/.git/worktrees/wt" "$D/projW"; PM=$(wp "$D/projM"); PWT=$(wp "$D/projW")
+printf '%s\n' "track: docs/track" > "$D/projM/.claude/smartuse.local.md"
+printf '%s\n' "gitdir: $PM/.git/worktrees/wt" > "$D/projW/.git"; printf '%s\n' "$PWT/.git" > "$D/projM/.git/worktrees/wt/gitdir"
+PMD="$HOME/.claude/smartuse/projects/$(key "$PM")"; mkdir -p "$PMD"
+WB=$(lineof "$PWT"); printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":4}" > "$PMD/track.json"; WA=$(lineof "$PWT")
+[ "$WA" = "$WB · 4 unfiled" ] && echo "PASS P4 --line: a linked worktree's session reads the main checkout's track.json (and its adapter's track: line): ' · 4 unfiled'" || { echo "FAIL P4 --line worktree: '$WB' then '$WA'"; fail=1; }
+mkdir -p "$D/projW/.claude"; printf '%s\n' "track: off" > "$D/projW/.claude/smartuse.local.md"
+[ "$(lineof "$PWT")" = "$WB" ] && echo "PASS P4 --line: a worktree's own 'track: off' beats the main checkout's line: no count" || { echo "FAIL P4 --line worktree off: $(lineof "$PWT")"; fail=1; }
+rm -f "$D/projW/.claude/smartuse.local.md"
 D0=$(doc "$PW"); N0=$(printf '%s\n' "$D0" | wc -l)
 case "$D0" in *$'\n'"tracking: off") echo "PASS P4 --doctor, no track.json: the last line is 'tracking: off' ($N0 lines)";; *) echo "FAIL P4 --doctor, no track.json: $D0"; fail=1;; esac
 printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":2,\"stop_ms\":640,\"checks\":{\"of\":9,\"fails\":[]}}" > "$P/track.json"
@@ -864,6 +881,10 @@ D2=$(doc "$PW")
 case "$D2" in *$'\n'"tracking: FAIL · check 4 (links resolve): I-0412 links T-0999 · 1 of 9 failed · ask the session to fix it"*"last Stop 700 ms") echo "PASS P4 --doctor, a failed check: 'tracking: FAIL' names the check, the detail, who fixes it and the Stop time";; *) echo "FAIL P4 --doctor FAIL: $D2"; fail=1;; esac
 printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":1}" > "$P/track.json"
 D3=$(doc "$PW"); case "$D3" in *$'\n'"tracking: on · messages are captured; the first Stop makes the checks") echo "PASS P4 --doctor, a prompt came but no Stop has checked yet: says so, not PASS";; *) echo "FAIL P4 --doctor on: $D3"; fail=1;; esac
+printf '%s\n' "{\"v\":1,\"at\":\"$NOWZ\",\"unfiled\":1,\"stop_ms\":9,\"checks\":{\"of\":9,\"fails\":[]}}" > "$P/track.json"
+printf '%s\n' "track: off" > "$D/proj/.claude/smartuse.local.md"
+case "$(doc "$PW")" in *$'\n'"tracking: off") echo "PASS P4 --doctor: 'track: off' in the adapter: a track.json is ignored, 'tracking: off'";; *) echo "FAIL P4 --doctor adapter off: $(doc "$PW" | tail -1)"; fail=1;; esac
+printf '%s\n' "track: docs/track" > "$D/proj/.claude/smartuse.local.md"
 rm -f "$P/track.json"
 case "$(doc "$PW")" in *$'\n'"tracking: off") echo "PASS P4 --doctor: track.json removed, back to 'tracking: off'";; *) echo "FAIL P4 --doctor after removing track.json"; fail=1;; esac
 SK="$H/../skills/doctor/SKILL.md"

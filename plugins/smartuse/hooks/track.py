@@ -39,6 +39,8 @@ P4, the view and doctor (plan 3.3, 3.6, 3.8; after the gate, in stop_tail: one l
   View: PROGRESS.md and progress.json in the track folder, rendered when the record or HEAD moved since the last render, or when either file is not what the last render wrote (a hand edit, a deletion);
   the same bytes are never written again; written like the record files (plain file or nothing, a temp file made with O_EXCL). Built from the record's items and from counts, never from message text:
   build_view() makes the data (progress.json), render_md() is the look (five blocks in a fixed order, one Details fold), the page ends with a footer that holds the record's hash and the hash of the page above it.
+  A PROGRESS.md or progress.json that has no track-view footer is the owner's: never overwritten, no page made in its place, check 6 says "not ours" (a page of the hook's that was edited is rendered back and the edited
+  copy kept in the state folder as PROGRESS.md.bak). Every free text on the page goes through view_scrub (< > escaped, javascript: neutralised, tokens, e-mail addresses, long numbers and private terms masked).
   Checks (--check, and at every Stop): 1 lines parse, ids unique across files and archive · 2 every item's M- id is in the inbox (an item older than the inbox is a note) · 3 every inbox row has a state of ours, a filed row's
   items exist · 4 links resolve · 5 done / built have evidence, accepted / rejected an owner answer · 6 the view matches the record · 7 caps · 8 the handoff card cites live ids · 9 no record file was changed outside the hook while HEAD
   stood still (the hash of what the hook last wrote is kept in track.json; a moved HEAD accepts what is there; with no readable HEAD it cannot say). The fails a session can fix (4, 5, 8) join the Stop's block
@@ -439,8 +441,13 @@ def record_max_id(folder, cap=None):
             names = sorted(e for e in os.listdir(str(adir)) if e.endswith(".md"))[-36:]
         except OSError:
             names = []
-        for e in names:
-            for m in ANY_ID.finditer(read_small(adir / e, RECORD_READ)):
+        used = 0
+        for e in reversed(names):
+            if used >= ARCHIVE_SCAN_MAX:
+                break
+            text = read_small(adir / e, RECORD_READ)
+            used += len(text)
+            for m in ANY_ID.finditer(text):
                 n = int(m.group(1))
                 if cap is None or n <= cap:
                     best = max(best, n)
@@ -1664,8 +1671,10 @@ ARCHIVE_DAYS = 14              # closed lines at least this old move; the line's
 ARCHIVE_READ = 4194304         # bytes read of one archive file; a bigger one is left as it is
 CLOSED = {"I": ("built", "dropped"), "D": ("picked", "accepted", "rejected", "superseded"), "T": ("done", "dropped")}
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}$")
-ARCH_ID = re.compile(r"^- ([IDT]-\d{1,9}(?:\.\d{1,3})?) \|", re.M)
-FOOTER = re.compile(r"<!-- track-view v1 record:([0-9a-f]{16}) body:([0-9a-f]{16}) -->\s*$")
+ARCH_ID = re.compile(r"^- ([IDT]-\d{1,9}(?:\.\d{1,3})?) \|[ \t]*([a-z]*)", re.M)   # an archive line: its id and its state
+ARCHIVE_SCAN_MAX = 8388608     # bytes of archive files read in all by one scan (the newest files first): the Stop must not read a whole history
+FOOTER = re.compile(r"<!-- track-view v\d+ record:([0-9a-f]{16}) body:([0-9a-f]{16}) -->\s*$")
+FOOTER_ANY = re.compile(r"<!-- track-view v\d+ record:[0-9a-f]{16} body:[0-9a-f]{16} -->")   # the mark of a page the hook made, wherever a hand edit left it
 FILE_PREFIX = {"IDEAS.md": "I", "DECISIONS.md": "D", "TASKS.md": "T"}
 CHECKS_OF = 9
 CHECK_NAMES = {1: "every line parses, ids are unique", 2: "every item has its message", 3: "every message is filed, none, ack or counted", 4: "links resolve",
@@ -1719,7 +1728,7 @@ def head_id(base):
         if not m:
             return txt if re.match(r"[0-9a-f]{40}$", txt) else ""
         ref = m.group(1)
-        if ref.startswith("/") or ".." in ref.split("/") or ":" in ref:
+        if ref.startswith("/") or ref.startswith(chr(92)) or chr(92) in ref or ".." in ref.split("/") or ":" in ref or is_net_path(ref):
             return ""
         v = read_small(g.joinpath(*ref.split("/")), 128).strip()
         if re.match(r"[0-9a-f]{40}$", v):
@@ -1732,8 +1741,13 @@ def head_id(base):
     return ""
 
 
-def archive_ids(folder):
-    """The item ids named by the lines of archive/*.md (the last 36 files by name), as a list (a repeat shows)."""
+ARCH_MEMO = {}
+
+
+def archive_scan(folder, deadline=None):
+    """[(id, state)] of the lines of archive/*.md: the last 36 files by name, the newest first, at most ARCHIVE_SCAN_MAX bytes in all, and nothing more once `deadline` (time.monotonic)
+    has passed (an archive read in part leaves its oldest ids unresolved: a cost the Stop does not pay in full). A scan that ran to its end is kept for this process by the files' sizes
+    and times, so the several looks of one Stop read the files once."""
     out = []
     if folder is None:
         return out
@@ -1742,11 +1756,27 @@ def archive_ids(folder):
         return out
     try:
         names = sorted(e for e in os.listdir(str(adir)) if e.endswith(".md"))[-36:]
+        sig = tuple((e, os.stat(str(adir / e)).st_size, os.stat(str(adir / e)).st_mtime_ns) for e in names)
     except OSError:
         return out
-    for e in names:
-        out += ARCH_ID.findall(read_small(adir / e, ARCHIVE_READ))
+    if ARCH_MEMO.get(str(adir), (None, None))[0] == sig:
+        return list(ARCH_MEMO[str(adir)][1])
+    used, whole = 0, True
+    for e in reversed(names):
+        if (deadline is not None and time.monotonic() > deadline) or used >= ARCHIVE_SCAN_MAX:
+            whole = False
+            break
+        text = read_small(adir / e, ARCHIVE_READ)
+        used += len(text)
+        out += ARCH_ID.findall(text)
+    if whole:
+        ARCH_MEMO[str(adir)] = (sig, list(out))
     return out
+
+
+def archive_ids(folder, deadline=None):
+    """The item ids named by the lines of archive/*.md (see archive_scan), as a list (a repeat shows)."""
+    return [i for i, _s in archive_scan(folder, deadline)]
 
 
 def remember_hashes(sdir, folder, base, names):
@@ -1785,8 +1815,25 @@ def xget(extra, key):
 
 def parse_items(rec):
     """The item lines of a Record as dicts: id, file, line (1-based), kind (I, D or T), state, date, text, extra (the fields after the text)."""
-    return [{"id": iid, "file": name, "line": i + 1, "kind": iid[0], "state": fl[1].strip(), "date": fl[2].strip(), "text": fl[3], "extra": [x.strip() for x in fl[4:]]}
-            for name, i, iid, fl in rec.entries()]
+    return [{"id": iid, "file": name, "line": i + 1, "kind": iid[0], "state": fl[1].strip(), "date": fl[2].strip(), "text": clean_u(fl[3]), "extra": [clean_u(x).strip() for x in fl[4:]],
+             "key": id_num(iid)} for name, i, iid, fl in rec.entries()]
+
+
+def clean_u(s):
+    """A record text for the page: a byte that is not UTF-8 (the record is read with surrogateescape, so it is kept as it is) becomes U+FFFD, never an error."""
+    return str(s).encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def view_scrub(s, terms):
+    """A text of the record as the page and its data show it: nothing that is a private term (the whole text is then "[private]"), a token, an e-mail address or a long number; < and > as
+    &lt; and &gt; (a decision question that starts a line with <!-- must not hide the page), javascript: written javascript%3A."""
+    s = clean_u(s)
+    if terms and terms_hit(terms, s):
+        return "[private]"
+    s = LONG_DIGITS.sub("[number]", SCRUB_TOKEN.sub("[secret]", s))
+    if "@" in s:
+        s = re.sub(r"[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+", "[email]", s)
+    return re.sub(r"(?i)javascript:", "javascript%3A", s.replace("<", "&lt;").replace(">", "&gt;"))
 
 
 def short_date(s):
@@ -1794,45 +1841,69 @@ def short_date(s):
     return "%d %s" % (int(m.group(2)), MONTHS[int(m.group(1)) - 1]) if m and 1 <= int(m.group(1)) <= 12 else str(s)
 
 
-def stage_of(idea, tasks):
-    """The part's stage (plan 3.6): done (built) · stuck (parked) · building (a linked task is doing or done) · not started (open, or only todo tasks) · still working out the approach (planned, no task yet)."""
+def task_index(tasks, arch_states):
+    """({task id: state}, {message number: [states]}) of the tasks in the record and in the archive, built once: a closed task that moved to the archive still counts for its idea."""
+    by_id, by_num = {}, {}
+    for t in tasks:
+        by_id[t["id"]] = t["state"]
+        by_num.setdefault(t["key"][0], []).append(t["state"])
+    for iid, st in arch_states.items():
+        if iid[:1] == "T" and iid not in by_id:
+            by_id[iid] = st
+            by_num.setdefault(int(iid[2:].split(".")[0]), []).append(st)
+    return by_id, by_num
+
+
+def stage_of(idea, idx):
+    """The part's stage (plan 3.6): done (built) · stuck (parked) · building (a linked task is doing or done, in the record or the archive) · not started (open, or only todo tasks) · still
+    working out the approach (planned, no task yet). `idx` = task_index()."""
     if idea["state"] == "built":
         return "done"
     if idea["state"] == "parked":
         return "stuck"
-    links = set(re.findall(r"\bT-\d{1,9}(?:\.\d{1,3})?\b", xget(idea["extra"], "links") or ""))
-    num = id_num(idea["id"])[0]
-    mine = [t for t in tasks if t["state"] != "dropped" and (t["id"] in links or id_num(t["id"])[0] == num)]
-    if any(t["state"] in ("doing", "done") for t in mine):
+    links = re.findall(r"\bT-\d{1,9}(?:\.\d{1,3})?\b", xget(idea["extra"], "links") or "")
+    mine = [idx[0][t] for t in links if t in idx[0]] + idx[1].get(idea["key"][0], [])
+    mine = [s for s in mine if s != "dropped"]
+    if any(s in ("doing", "done") for s in mine):
         return "building"
     if mine:
         return "not_started"
     return "approach" if idea["state"] == "planned" else "not_started"
 
 
-def build_view(items, stats, rec_hash, fails):
+def build_view(items, stats, rec_hash, fails, terms=(), arch_states=None):
     """The data of the owner view (progress.json), from the record's items and counts only, never from message text: `stats` = {captured, filed, none, ack, unfiled, long},
-    `fails` = the failed checks [{name, detail}]. Deterministic: no clock, no counter."""
-    newest = lambda xs: sorted(xs, key=lambda x: id_num(x["id"]), reverse=True)
+    `fails` = the failed checks [{name, detail}], `terms` = the private terms (a text that holds one is "[private]"), `arch_states` = {id: state} of the archive. Every free text goes through
+    view_scrub. Deterministic: no clock, no counter."""
+    sv = lambda s: view_scrub(s, terms)
+    items = [dict(x, text=sv(x["text"]), extra=[sv(e) for e in x["extra"]]) for x in items]
+    fails = [dict(f, detail=sv(f.get("detail", ""))) for f in fails]
+    newest = lambda xs: sorted(xs, key=lambda x: x["key"], reverse=True)
     ideas = newest(x for x in items if x["kind"] == "I")
     decs = [x for x in items if x["kind"] == "D"]
     tasks = [x for x in items if x["kind"] == "T"]
-    asked = sorted((x for x in decs if x["state"] == "asked"), key=lambda x: id_num(x["id"]))
-    stuck = sorted((x for x in ideas if x["state"] == "parked"), key=lambda x: id_num(x["id"]))
+    idx = task_index(tasks, arch_states or {})
+    asked = sorted((x for x in decs if x["state"] == "asked"), key=lambda x: x["key"])
+    blocked = sorted((x for x in tasks if x["state"] in ("blocked", "stuck")), key=lambda x: x["key"])   # the record has no such task state today (a parked idea is shown as Stuck in its part, it does not stop the project)
     verdict = {"state": "nothing", "text": "Nothing needed from you", "decision": None, "reason": ""}
     if asked:
         opts = [o.strip() for o in (xget(asked[0]["extra"], "pick") or "").split(",") if o.strip()]
         verdict = {"state": "decision", "text": "Your decision needed", "reason": "",
                    "decision": {"id": asked[0]["id"], "question": asked[0]["text"], "recommendation": opts[0] if opts else "", "others": opts[1:3]}}
-    elif stuck:
-        verdict = {"state": "blocked", "text": "Blocked or slipping", "decision": None, "reason": "%s: %s" % (stuck[0]["id"], xget(stuck[0]["extra"], "note") or stuck[0]["text"])}
-    shipped = newest(x for x in items if (x["kind"] == "T" and x["state"] == "done") or (x["kind"] == "I" and x["state"] == "built"))
+    elif blocked:
+        verdict = {"state": "blocked", "text": "Blocked or slipping", "decision": None, "reason": "%s: %s" % (blocked[0]["id"], xget(blocked[0]["extra"], "note") or blocked[0]["text"])}
+
+    def finished(x):   # the day a line says it was finished (an extra `closed YYYY-MM-DD`), else "" and the id order decides: the record does not date a closing yet
+        c = xget(x["extra"], "closed") or ""
+        return c if DATE_RE.match(c) else ""
+    shipped = sorted((x for x in items if (x["kind"] == "T" and x["state"] == "done") or (x["kind"] == "I" and x["state"] == "built")), key=lambda x: (finished(x), x["key"]), reverse=True)
     since = [{"id": x["id"], "text": x["text"]} for x in shipped[:3]]
     unchecked = [{"id": x["id"], "text": x["text"]} for x in shipped if "unverified" in (xget(x["extra"], "evidence") or "").split()]
-    parts = sorted((x for x in ideas if x["state"] != "dropped"), key=lambda x: STAGE_ORDER.index(stage_of(x, tasks)))
-    stands = [{"id": x["id"], "text": x["text"], "stage": stage_of(x, tasks), "symbol": SYMBOL[stage_of(x, tasks)][0], "word": SYMBOL[stage_of(x, tasks)][1]} for x in parts[:5]]
+    stage = dict((x["id"], stage_of(x, idx)) for x in ideas if x["state"] != "dropped")
+    parts = sorted((x for x in ideas if x["state"] != "dropped"), key=lambda x: STAGE_ORDER.index(stage[x["id"]]))
+    stands = [{"id": x["id"], "text": x["text"], "stage": stage[x["id"]], "symbol": SYMBOL[stage[x["id"]]][0], "word": SYMBOL[stage[x["id"]]][1]} for x in parts[:5]]
     doing = newest(x for x in tasks if x["state"] == "doing")
-    todo = sorted((x for x in tasks if x["state"] == "todo"), key=lambda x: id_num(x["id"]))
+    todo = sorted((x for x in tasks if x["state"] == "todo"), key=lambda x: x["key"])
     shown = []
     for x in ideas[:IDEAS_SHOWN]:
         where, note = "", ""
@@ -1858,7 +1929,10 @@ def render_md(d):
     L = ["# Progress", "", "**%s**" % v["text"]]
     if v.get("decision"):
         dec = v["decision"]
-        L.append("%s (%s)" % (dec["question"], dec["id"]))
+        q = dec["question"]
+        if q and (q[:1] in "#>-*+|`~=![" or re.match(r"[0-9]+[.)] ", q)):
+            q = chr(92) + q   # a text at the start of a line is never a heading, a list or a quote
+        L.append("%s (%s)" % (q, dec["id"]))
         if dec["recommendation"]:
             L.append("Recommended: %s" % dec["recommendation"])
         if dec["others"]:
@@ -1897,8 +1971,8 @@ def render_md(d):
 def view_texts(data):
     """-> (PROGRESS.md text, progress.json text). The page ends with a footer that holds the record's hash and the hash of everything above it; the data repeats both."""
     body = render_md(data)
-    bh = sha16(body.encode("utf-8"))
-    md = body + "<!-- track-view v1 record:%s body:%s -->\n" % (data["record_hash"], bh)
+    bh = sha16(body.encode("utf-8", "replace"))
+    md = body + "<!-- track-view v%d record:%s body:%s -->\n" % (VIEW_VERSION, data["record_hash"], bh)
     out = {"v": data["v"], "record_hash": data["record_hash"], "view_hash": bh}
     out.update((k, x) for k, x in data.items() if k not in out)
     js = "{\n" + ",\n".join("  %s: %s" % (json.dumps(k), json.dumps(x, ensure_ascii=False, separators=(", ", ": "))) for k, x in out.items()) + "\n}\n"
@@ -1915,10 +1989,12 @@ def old_enough(s, today):
         return False
 
 
-def archive_move(rec, folder, base, rel, sdir, today):
+def archive_move(rec, folder, base, rel, sdir, today, deadline=None):
     """Plan 3.3: a record file with more than ARCHIVE_OVER item lines gives its closed lines (built, dropped, picked, accepted, rejected, superseded, done) that are ARCHIVE_DAYS old or more,
     by the line's own date, to archive/<year>-<month>.md (the month of that date), after the archive file is safely written; the record file is then rewritten without them (atomic, the last
     good copy kept). Nothing moves when no line is old enough: the file then keeps growing to its cap of 200 and refuses new lines there. -> the number of lines moved."""
+    if deadline is not None and time.monotonic() > deadline:
+        return 0
     ents, plan = rec.entries(), {}
     counts = collections.Counter(e[0] for e in ents)
     for name, i, iid, fl in ents:
@@ -1948,10 +2024,11 @@ def archive_move(rec, folder, base, rel, sdir, today):
         old = read_bytes(path, ARCHIVE_READ + 1) if kk == "file" else None
         if old is not None and len(old) > ARCHIVE_READ:
             return 0
-        text = old.decode("utf-8", "replace") if old else "# ARCHIVE %s: closed lines moved here by the smartuse track hook (the ids still resolve)\n" % month
+        # bytes that are not UTF-8 are kept as they are (surrogateescape, as the record files are read); a file made with CRLF lines (core.autocrlf) compares as the same lines and is written back with LF
+        text = old.decode("utf-8", "surrogateescape").replace("\r\n", "\n") if old else "# ARCHIVE %s: closed lines moved here by the smartuse track hook (the ids still resolve)\n" % month
         have = set(text.split("\n"))
         add = [ln for ln in lines if ln not in have]
-        if add and not write_new(path, (text + ("" if text.endswith("\n") else "\n") + "".join(x + "\n" for x in add)).encode("utf-8")):
+        if add and not write_new(path, (text + ("" if text.endswith("\n") else "\n") + "".join(x + "\n" for x in add)).encode("utf-8", "surrogateescape")):
             return 0
     moved = 0
     for name, idxs in plan.items():
@@ -1964,10 +2041,11 @@ def archive_move(rec, folder, base, rel, sdir, today):
 
 # ---- the nine checks (plan 3.8). c = gather(); each check returns (ok, detail)
 
-def gather(base, rel, folder, sdir, window):
+def gather(base, rel, folder, sdir, window, deadline=None):
     rec = Record(folder)
     rh, per = record_hashes(folder)
-    return {"base": base, "rel": rel, "folder": folder, "sdir": sdir, "rec": rec, "items": parse_items(rec), "arch": archive_ids(folder), "rh": rh, "per": per, "head": head_id(base),
+    arch = archive_scan(folder, deadline)
+    return {"base": base, "rel": rel, "folder": folder, "sdir": sdir, "rec": rec, "items": parse_items(rec), "arch": [i for i, _s in arch], "arch_states": dict(arch), "rh": rh, "per": per, "head": head_id(base),
             "rows": [] if state_linked(sdir) else inbox_rows(sdir / "inbox.jsonl", window), "tj": read_dict(sdir / "track.json") or {}, "hand": None}
 
 
@@ -2047,7 +2125,9 @@ def ck_inbox(c):
 
 
 def ck_links(c):
-    known, bad, plans = set(x["id"] for x in c["items"]) | set(c["arch"]), [], 0
+    """-> (ok, detail, fixable): a link to an id the record lacks can be put right by a session (an Update: line); a plan path that is gone cannot (no Update line sets a plan), so that
+    alone is only for the owner: the trust line and doctor, never a block."""
+    known, bad, dead, plans = set(x["id"] for x in c["items"]) | set(c["arch"]), [], [], 0
     for x in c["items"]:
         for t in re.findall(r"\b[IDT]-\d{1,9}(?:\.\d{1,3})?\b", " ".join(e for e in x["extra"] if e.startswith("links ") or e.startswith("note superseded by "))):
             if t not in known:
@@ -2058,8 +2138,8 @@ def ck_links(c):
             plans += 1
             why = path_line(c["base"], m.group(1), int(m.group(2)))
             if why:
-                bad.append("%s plan: %s" % (x["id"], why))
-    return not bad, listed(bad, 2) if bad else "every link resolves"
+                dead.append("%s plan: %s" % (x["id"], why))
+    return not (bad or dead), listed(bad + dead, 2) if (bad or dead) else "every link resolves", bool(bad)
 
 
 def ck_evidence(c):
@@ -2086,12 +2166,15 @@ def ck_view(c):
     if md is None and js is None:
         return (not c["items"]), "no view yet: it is rendered at the next Stop" if c["items"] else "no items: no view needed"
     text, why = (md or b"").decode("utf-8", "replace"), ""
+    for name, raw in ((VIEW_MD, md), (VIEW_JSON, js)):
+        if raw is not None and raw.strip() and (not FOOTER_ANY.search(text) if name == VIEW_MD else not js_is_ours(raw, (c["tj"].get("view") if isinstance(c["tj"].get("view"), dict) else {}))):
+            return False, "%s is not ours (it has no track-view footer): the hook leaves it as it is and makes no page beside it" % name
     m = FOOTER.search(text)
     if not m:
         why = "PROGRESS.md does not end with its hash footer (edited by hand, or not made yet)"
     elif m.group(1) != c["rh"]:
         why = "the record moved since the view was made"
-    elif sha16(text[:m.start()].encode("utf-8")) != m.group(2):
+    elif sha16(text[:m.start()].encode("utf-8", "replace")) != m.group(2):
         why = "PROGRESS.md was edited by hand"
     else:
         try:
@@ -2138,17 +2221,22 @@ def ck_hand(c):
 CHECK_FNS = ((1, ck_parse), (2, ck_messages), (3, ck_inbox), (4, ck_links), (5, ck_evidence), (6, ck_view), (7, ck_caps), (8, ck_handoff), (9, ck_hand))
 
 
-def run_checks(c, skip=()):
-    """[{n, name, ok, detail, fixable}] for the checks not in `skip`. A check that raises passes with a note: a fault of this hook is never a fault of the record."""
+def run_checks(c, skip=(), cache=None):
+    """[{n, name, ok, detail, fixable}] for the checks not in `skip`; a check of `cache` ({n: result}, made earlier in the same Stop from the same record) is not run again, except 6 and 7, which
+    look at the view. A check that raises passes with a note: a fault of this hook is never a fault of the record. A check may return a third value: whether a session can fix its fail."""
     out = []
     for n, fn in CHECK_FNS:
         if n in skip:
             continue
+        if cache and n in cache and n not in (6, 7):
+            out.append(cache[n])
+            continue
         try:
-            ok, detail = fn(c)
+            res = fn(c)
+            ok, detail, fixable = res[0], res[1], (res[2] if len(res) > 2 else n in FIXABLE)
         except Exception:
-            ok, detail = True, "could not be checked"
-        out.append({"n": n, "name": CHECK_NAMES[n], "ok": bool(ok), "detail": detail, "fixable": n in FIXABLE})
+            ok, detail, fixable = True, "could not be checked", False
+        out.append({"n": n, "name": CHECK_NAMES[n], "ok": bool(ok), "detail": detail, "fixable": bool(fixable) and not ok})
     return out
 
 
@@ -2206,28 +2294,51 @@ def touch_status(sdir):
         unlock(fd)
 
 
-def render_view(c, tj, new, head):
+def js_is_ours(raw, vs):
+    """progress.json is the hook's when it names its own hashes, or when the hook has made one here before (a hand edit of it is rendered back); an empty file is nobody's."""
+    if not raw.strip() or vs.get("json"):
+        return True
+    try:
+        j = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return False
+    return isinstance(j, dict) and "record_hash" in j and "view_hash" in j
+
+
+def render_view(c, tj, new, head, terms=(), terms_ok=True):
     """Write PROGRESS.md and progress.json when the record or HEAD moved since the last render, or when either file is not what the last render wrote (a hand edit, a deletion): the
-    same bytes are never written again. Same refusal rules as the record files (write_new: a plain file or nothing, a temp file made with O_EXCL). Sets new["view"] when both are as they should be."""
+    same bytes are never written again. Same refusal rules as the record files (write_new: a plain file or nothing, a temp file made with O_EXCL). A page that is not the hook's (no
+    track-view footer anywhere in it: the owner's own notes) is never overwritten and no page is made in its place; check 6 and the trust line say so. A page of the hook's that was edited
+    is rendered back, the edited copy kept in the state folder (PROGRESS.md.bak). Sets new["view"] when what is there is what the hook means to leave."""
     folder = c["folder"]
     md_raw, js_raw = read_bytes(folder / VIEW_MD, VIEW_READ), read_bytes(folder / VIEW_JSON, VIEW_READ)
     if not (c["items"] or md_raw is not None or js_raw is not None):
         return
     vs = tj.get("view") if isinstance(tj.get("view"), dict) else {}
+    md_foreign = md_raw is not None and bool(md_raw.strip()) and not FOOTER_ANY.search(md_raw.decode("utf-8", "replace"))
+    js_foreign = js_raw is not None and not js_is_ours(js_raw, vs)
     moved = vs.get("record") != c["rh"] or vs.get("head") != head or vs.get("v") != VIEW_VERSION
-    edited = md_raw is None or js_raw is None or sha16(md_raw) != vs.get("md") or sha16(js_raw) != vs.get("json")
+    edited = (md_raw is None or js_raw is None or (not md_foreign and sha16(md_raw) != vs.get("md")) or (not js_foreign and sha16(js_raw) != vs.get("json")))
     if not (moved or edited):
         return
-    pre = [r for r in run_checks(c, skip=(6,)) if not r["ok"]]
-    md, js = view_texts(build_view(c["items"], view_stats(c), c["rh"], pre))
-    mb, jb = md.encode("utf-8"), js.encode("utf-8")
+    if not terms_ok:
+        raise RuntimeError("the private terms list cannot be read")
+    allpre = run_checks(c, skip=(6,))
+    pre = [r for r in allpre if not r["ok"]]
+    c["pre"] = dict((r["n"], r) for r in allpre)
+    if md_foreign or js_foreign:
+        pre.append({"name": CHECK_NAMES[6], "detail": "%s is not ours: left as it is" % (VIEW_MD if md_foreign else VIEW_JSON)})
+    md, js = view_texts(build_view(c["items"], view_stats(c), c["rh"], pre, terms, c.get("arch_states")))
+    mb, jb = md.encode("utf-8", "replace"), js.encode("utf-8", "replace")
     ok = True
-    if md_raw != mb:
-        ok = write_new(folder / VIEW_MD, mb) and ok
-    if js_raw != jb:
-        ok = write_new(folder / VIEW_JSON, jb) and ok
+    for name, raw, new_bytes, foreign in ((VIEW_MD, md_raw, mb, md_foreign), (VIEW_JSON, js_raw, jb, js_foreign)):
+        if foreign or raw == new_bytes:
+            continue
+        if raw is not None and raw.strip():
+            write_bytes(c["sdir"] / (name + ".bak"), raw)   # the last copy that was there, for a hand edit that was worth keeping
+        ok = write_new(folder / name, new_bytes) and ok
     if ok:
-        new["view"] = {"v": VIEW_VERSION, "record": c["rh"], "head": head, "md": sha16(mb), "json": sha16(jb)}
+        new["view"] = {"v": VIEW_VERSION, "record": c["rh"], "head": head, "md": sha16(md_raw if md_foreign else mb), "json": sha16(js_raw if js_foreign else jb)}
 
 
 def fixable_reason(sdir, sid, fixable):
@@ -2252,7 +2363,8 @@ def fixable_reason(sdir, sid, fixable):
 def stop_tail(project, sid, sdir, t0):
     """P4, at every Stop after the gate, in one locked step: the archive move, the owner view, the nine checks, track.json (the unfiled count, the check summary, this Stop's own duration).
     Main checkout only: a linked worktree's session writes nothing into the repo, it only keeps the count. -> the reason text of the fails a session can fix (once per scope) or "".
-    Nothing here ever raises into the hook; a lock that cannot be had, a state folder that is a link or little time left means nothing is done."""
+    Each step stands alone: one that raises (a view that cannot be made) is a failed check in track.json, named, and the rest still runs; a step that needs time is not started when the
+    Stop is nearly out of it (the next Stop does it). Nothing here ever raises into the hook; a lock that cannot be had, a state folder that is a link or little time left means nothing is done."""
     if state_linked(sdir) or time.monotonic() - t0 > BUDGET_S - 0.9 or path_kind(str(sdir)) != "dir":
         return ""   # no state folder: no message was ever captured here, so there is nothing to show (and a Stop that has nothing to do makes no file, as in P1)
     fd = lock(sdir, 0.5)
@@ -2263,25 +2375,40 @@ def stop_tail(project, sid, sdir, t0):
         if not on:
             return ""
         linked = main_checkout(project) != pathlib.Path(project).resolve()
-        reason = ""
-        if not linked and folder is not None:
-            archive_move(Record(folder), folder, base, rel, sdir, datetime.date.today())
+        reason, own = "", []   # own = the steps of this hook that failed: [(check number, what)]
+        late = lambda room: time.monotonic() - t0 > BUDGET_S - room
+        if not linked and folder is not None and not late(1.2):
+            try:
+                archive_move(Record(folder), folder, base, rel, sdir, datetime.date.today(), t0 + BUDGET_S - 1.2)
+            except Exception as e:
+                own.append((7, "the archive move failed (%s)" % type(e).__name__))
         tj = read_dict(sdir / "track.json") or {}
         new = dict(tj, v=1, at=now_iso(), unfiled=count_unfiled(sdir / "inbox.jsonl"), on=True)
-        if not linked:
-            c = gather(base, rel, folder, sdir, INBOX_WINDOW)
-            c["hand"] = hand_edits(tj, c["per"], c["head"])
-            if c["hand"]:
-                new["hand_edited"] = {"head": c["head"], "files": c["hand"]}
-            else:
-                new.pop("hand_edited", None)
-            new["files"], new["head"] = c["per"], c["head"]
-            if folder is not None:
-                render_view(c, tj, new, c["head"])
-            res = run_checks(c)
-            fails = [r for r in res if not r["ok"]]
-            new["checks"] = {"of": CHECKS_OF, "fails": [{"n": r["n"], "name": r["name"], "detail": r["detail"][:160], "fixable": r["fixable"]} for r in fails]}
-            fixable = [r for r in fails if r["fixable"]]
+        if not linked and not late(1.2):
+            c = None
+            try:
+                c = gather(base, rel, folder, sdir, INBOX_WINDOW, t0 + BUDGET_S - 1.0)
+                c["hand"] = hand_edits(tj, c["per"], c["head"])
+                if c["hand"]:
+                    new["hand_edited"] = {"head": c["head"], "files": c["hand"]}
+                else:
+                    new.pop("hand_edited", None)
+                new["files"], new["head"] = c["per"], c["head"]
+            except Exception as e:
+                own.append((1, "the record could not be read (%s)" % type(e).__name__))
+            if c is not None and folder is not None and not late(1.0):
+                try:
+                    terms, terms_ok = load_terms(project)
+                    render_view(c, tj, new, c["head"], terms, terms_ok)
+                except Exception as e:
+                    own.append((6, "%s could not be made (%s)" % (VIEW_MD, type(e).__name__)))
+            ran = c is not None and not late(0.8)
+            old = (tj.get("checks") or {}).get("fails") if isinstance(tj.get("checks"), dict) else None
+            fails = [r for r in run_checks(c, cache=c.get("pre")) if not r["ok"]] if ran else [f for f in (old if isinstance(old, list) else []) if isinstance(f, dict)]   # no time for the checks: the last result stands
+            fails += [{"n": n, "name": CHECK_NAMES[n], "detail": w, "fixable": False} for n, w in own]
+            if ran or own or isinstance(tj.get("checks"), dict):
+                new["checks"] = {"of": CHECKS_OF, "fails": [{"n": r["n"], "name": r["name"], "detail": r["detail"][:160], "fixable": r["fixable"]} for r in fails]}
+            fixable = [r for r in fails if r["fixable"]] if ran else []
             if fixable:
                 reason = fixable_reason(sdir, sid, fixable)
         new["stop_ms"], new["stop_at"] = int((time.monotonic() - PROC_T0) * 1000), now_iso()
