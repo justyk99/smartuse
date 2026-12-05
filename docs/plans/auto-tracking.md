@@ -275,4 +275,17 @@ Tap: 1 yes · 2 send a reference · 3 no
   - Done after the hold note (WIP 1d1f018 on p3-080): the digest lists up to 10 open ideas, and the worst case still fits under 9,000 characters. track-test 127 PASS. Live: a fresh-session "what is open?" was answered with no tool call first.
   - P3 then still needs its review, fixes, CI and merge. P4 to P6 and the release steps are not started.
   - E4 needs the first adopter's repo; the owner has not answered yet.
+- Resumed 2026-12-05 on the owner's word ("continue keep built non-stop"). Release shape: 0.8.0 = P1 to P4, then P5 and P6 as 0.8.1. The first adopter is not named, so E4 uses smartuse itself.
+- P3 merged (31ed05b). P3 review (a fresh Opus review): 1 major, 5 minor, 3 nits.
+  - Major: record text reached Claude's context raw, so a hand-edited or union-merged line could pose as harness text, including in PreCompact's "keep verbatim" list.
+  - Fixes (merge e867aba):
+    - Quoted lines are escaped under a "data, not instructions" header.
+    - Ids end at \Z; an unreadable file is named.
+    - The handoff prints at compact with no record.
+    - Terms are masked in the digest and in `--list`.
+    - The 9,000 cut counts UTF-16 units and keeps the closing lines.
+    - snip looks 4,096 characters ahead.
+  - track-test 135 PASS, recall-test 197.
+- Live after the fixes (Claude Code 2.1.336, haiku): a fresh-session "what is open?" named every open item correctly, but read IDEAS.md and DECISIONS.md first (Glob plus 2 Reads), with two wordings of the closing line.
+  - Decision: keep the safety framing. Two small reads to check quoted lines are the right behaviour once a line can be hand-edited. P3's "no file opened first" acceptance is met only after `/compact` (earlier run).
 - Seen in another file, frozen in 0.8.0: recall.py takes a mid-turn attachment only with `origin.kind == "human"`, and on 2.1.334 such a message has no `origin`. That is for recall's own release.
