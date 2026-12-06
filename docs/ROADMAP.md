@@ -196,12 +196,13 @@ Released 2026-12-05. Automated progress tracking: a hook keeps every owner messa
 - [x] The page's look: the owner's g on 2026-12-05 (one row per line on GitHub; "Where it stands" only while something is being built)
 - [ ] `recall.py` takes a mid-turn message only with `origin.kind` human, and on 2.1.334 such a message has no `origin`: for recall's own release (it was frozen in 0.8.0)
 
-## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; the small build, P1 to P3, built on `mem-081`; not released)
+## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; the small build, P1 to P3, built on `mem-081`; released 2026-12-06)
 The owner's goal (2026-12-05): Claude still knows, months into a build, what was discussed and decided and why. Approved small (2026-12-06): no index, no model call, no new hook command.
 - [x] Decided items with their reasons in the session-start digest (P3: "Decided" 12, "Built lately" 5, `why:` on `picked`, the owner's answer quoted)
-- [x] `track.py --find` / `--show` over every message and record line: built (P1; the digest's search line tells Claude to use it before it says something was never discussed); Claude's use of it is not yet proven live
+- [x] `track.py --find` / `--show` over every message and record line: built (P1; the digest's search line tells Claude to use it before it says something was never discussed); a fresh haiku session used it unasked and quoted the owner (2026-12-06); check F, which would enforce it, is not built
 - [x] Backfill of past sessions into a searchable history in the state folder (P2: `--backfill [days]`, `history.jsonl`, matched by `cwd` only; the plan's title rule was cut)
-- [ ] X3: the backfill on the real projects folder (counts only), then one `find` over it; the live checks of the plan (a fresh session asks "did we ever talk about PDF export?"; a live `/clear` and `/compact`); the T2 and T3 gates; manifests to 0.8.1
+- [x] X3: the backfill on the maintainer's hub folder, 146 messages from 13 sessions in 2.8 s, and `find` over it; the live find check; one fresh review and its fixes; manifests to 0.8.1
+- [ ] A live `/clear` and `/compact` showing a decided item with its reason (unit-tested only)
 - [ ] O1 (keep Claude Code's transcripts for a year) is open; check F and G (the search is used, plan P4) and hub sessions (P5) wait for a real miss
 - [ ] 2027-03: the day-90 check, five questions about month-one decisions in a fresh session
 

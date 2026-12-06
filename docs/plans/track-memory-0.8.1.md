@@ -203,3 +203,11 @@ Tap: 1 yes · 2 send a reference · 3 no
 - **Nits.** (10) `Update: D-0001 accepted — why: said in M-0008` is accepted as in 0.8.0 (the M- id is looked for in the whole detail; two filing-table rows). (11) The highest `H-` id is read again under the lock (case: a row appended by another writer after the lock is taken).
 - **Mutations (copies of `track.py`, each caught):** the nested-repo stop off · the text guard off · the whole-message term check off (hit and reply) · the re-read under the lock off · the home mask off · the path as key · the M- id only before the markers.
 - **Not tested here.** Claude Code's own abort of `;`, `&&`, `$( )` and `>` in the skill line; file symlinks (SKIPs as before).
+
+**Release (2026-12-06, main session).**
+- X3: `--backfill` on the maintainer's hub folder found 146 messages from 13 sessions in 2.8 s. `find small token purpose` returned the owner's message of 2026-12-05 as the top hit.
+- Live run 1 (haiku, headless, scratch repo): Claude chose `/smartuse:track find` by itself, but headless `-p` denied the Skill tool (a harness setting, not the skill's own grant).
+- Live run 2, with `--allowedTools Skill`: `find weekly totals chart` was the first tool. The answer quoted M-0036 word for word, separated it from the filed I-0036 line, and raised no prompt.
+- Not run live: `/clear` and `/compact` showing a decided item (unit-tested only).
+- Cost (agent tokens): builder 331k, review 224k, fixes about 74k on the builder's own run (405k cumulative), so about 0.63M against the plan's 1.5–2.5M for small.
+- Release: manifests at 0.8.1, badge 6970 hook + 36 bench (track 214). CI is T2.
