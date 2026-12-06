@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 H="$(cd "$(dirname "$0")/.." && pwd)"; fail=0
+# 0.8.2: every launcher start in this file gets a temp HOME (and USERPROFILE, the same folder: Windows Python reads that, not HOME), so a full run never rewrites the real launcher hint under ~/.claude/smartuse. That folder exists in the temp HOME, because py.sh writes its hint only there.
+TH=$(mktemp -d "${TMPDIR:-/tmp}/smartuse-home.XXXXXX") && [ -d "$TH" ] || { echo "FAIL could not create a temp dir under ${TMPDIR:-/tmp}"; exit 1; }
+export HOME="$TH/home"; mkdir -p "$HOME/.claude/smartuse"; if command -v cygpath >/dev/null 2>&1; then USERPROFILE=$(cygpath -w "$HOME"); else USERPROFILE="$HOME"; fi; export USERPROFILE
+trap 'case "$TH" in */smartuse-home.*) rm -rf "$TH" 2>/dev/null;; esac' EXIT   # removes this run's own dir and nothing else
 py() { bash "$H/py.sh" "$@"; }   # the plugin's launcher: python3, else python, else py -3 (on stock Windows python3 is only the Store stub)
 REAL=$(py -c "import sys; sys.stdout.write(sys.executable)")   # the interpreter the launcher found: a case with a code page starts it directly, because the launcher's -I ignores PYTHONIOENCODING (0.7.5)
 chk() { # $1 = deny|allow, $2 = event JSON, $3 = label, $4 = code page the guard's stdin is decoded in (optional; cp1252 = Windows ANSI): then the interpreter is started directly, with the environment hooks had before 0.7.5
@@ -510,4 +514,7 @@ case "$OSTYPE" in   # a link that resolves to a transcript (the resolved path is
   *) T9=$(mktemp -d); mkdir -p "$T9/h/.claude/projects/p1" "$T9/docs"; : > "$T9/h/.claude/projects/p1/s1.jsonl"; ln -s "$T9/h/.claude/projects/p1/s1.jsonl" "$T9/docs/notes.md"
      chk deny "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$T9/docs/notes.md\",\"content\":\"x\"}}" "F9 Write through a link that resolves to a session transcript"; rm -rf "$T9";;
 esac
+# 0.8.2: the launcher's hint went into the temp HOME (the file a full run used to rewrite in the real one), and it holds one of the three exact words
+IH="$TH/home/.claude/smartuse/interpreter"; IW=$(head -c 16 "$IH" 2>/dev/null | tr -d '\r\n')
+case "$IW" in "python3 -I"|"python -I"|"py -3 -I") echo "PASS launcher hint written to the temp HOME, not the real one";; *) echo "FAIL launcher hint missing or odd in the temp HOME: '$IW'"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

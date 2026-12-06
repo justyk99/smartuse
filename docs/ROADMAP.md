@@ -247,7 +247,7 @@ Rule 1's open-before-done gate ships in 0.6.0 as the fresh-source gate (opened =
 ## 1.0 — public
 - [ ] "30 days of receipts": the measured post with the A/B table and the ledger medians
 - [ ] README rewrite for a first-time reader
-- [ ] The owner's personal rules out of the make-prompt template
+- [x] The owner's personal rules out of the make-prompt template (0.8.2: section 6 is a slot filled from the user's own CLAUDE.md and repo rules)
 - [x] Uninstall and privacy sections in the README: what the hooks read, what they write, how to remove the state under `~/.claude/smartuse/` (0.7.1, F5)
 - [x] Merge the ledger and the receipts into one view (0.7.7: `/smartuse:ledger` prints the table and each run-plan run's steps; `/smartuse:receipts` stays for one run alone)
 - [x] The skills' broad `Bash(bash *)` grants narrowed to the commands each skill runs (0.7.6; make-prompt's `git *` narrowed to three read forms in the R1 fix)

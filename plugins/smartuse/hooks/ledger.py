@@ -476,12 +476,26 @@ def report(n=10):
     if not LEDGER.exists():
         print("ledger: empty (no task recorded yet)")
         return
-    rows = [json.loads(l) for l in LEDGER.read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows, bad = [], 0   # a line --view could not print is skipped and counted here too (0.8.2), in --view's words
+    for l in LEDGER.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not l.strip():
+            continue
+        try:
+            r = json.loads(l)
+            ok = view_row(r) is not None   # the test only: the row printed is the one read, as before
+        except Exception:
+            ok = False
+        if ok:
+            rows.append(r)
+        else:
+            bad += 1
     if not rows:
         print("ledger: empty")
-        return
-    for line in report_lines(rows, rows[-n:]):
-        print(line)
+    else:
+        for line in report_lines(rows, rows[-n:]):
+            print(line)
+    if bad:
+        print(f"{bad} line{'' if bad == 1 else 's'} unreadable")
 
 
 def report_lines(rows, shown):

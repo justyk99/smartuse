@@ -732,6 +732,9 @@ printf '%s\n' '{"ts":"2026-10-22T08:05:00Z","project":"sample-repo","skill":"liv
 vlines --view | grep -qx '4 lines unreadable' && echo "PASS w5b a line whose duration is a string and a line whose tokens cannot be added are counted as unreadable too (not a traceback)" || { echo "FAIL w5b:"; vlines --view; exit 1; }
 printf '%s\n' '{"ts":"2026-10-22T08:07:00Z","project":"sample-repo","skill":"living-docs","task":"t","duration_s":60,"total_input":10,"total_output":NaN}' >> "$VH/.claude/smartuse/ledger.jsonl"
 vlines --view | grep -qx '5 lines unreadable' && echo "PASS w5c a NaN count is unreadable (the median would raise), not a traceback" || { echo "FAIL w5c:"; vlines --view; exit 1; }
+# w5d (0.8.2): --report on the same ledger (five bad lines) skips and counts them in --view's words: no traceback, exit 0, the same table rows, `5 lines unreadable`
+rc=0; vled --report > "$D/ro.txt" 2> "$D/re.txt" || rc=$?; tr -d '' < "$D/ro.txt" > "$D/ro2.txt"
+[ "$rc" = 0 ] && [ ! -s "$D/re.txt" ] && grep -qx '5 lines unreadable' "$D/ro2.txt" && [ "$(grep -c '^| 2026' "$D/ro2.txt")" = "$(vlines --view | grep -c '^| 2026')" ] && ! grep -q Traceback "$D/ro2.txt" "$D/re.txt" && echo "PASS w5d --report skips and counts bad ledger lines like --view ('5 lines unreadable'), same table rows, no traceback, exit 0" || { echo "FAIL w5d (rc $rc):"; cat "$D/ro2.txt" "$D/re.txt"; exit 1; }
 # w6: a task name of 300 characters with an escape character and a newline: one row, the escape and the newline become spaces, the cap holds
 vuse vh4; vmk example
 py - "$VH/.claude/smartuse/ledger.jsonl" <<'PY'

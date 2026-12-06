@@ -30,7 +30,7 @@
 Acceptance (from "done"): <the check that proves it>.
 
 ## 6. Process
-Plan mode. Strongest model = design deliverables; "Plan is firm — switch to the execution model" at the boundary. Counter-proposals before locking. Every mid-task decision → one dated line in `decisions.md` / task.md `## Decisions` immediately. Coverage claims need traces; every name verified by grep/MCP. Shared servers → warn + wait "g". Reply contract: What → How → Impact, ≤ 3-line blocks. Close (not a deliverable): task folder updated · knowledge file · after the commit, living-docs DEV.md + USER.md.
+<the process rules from the user's own CLAUDE.md files and the repo's rules that apply to this task, one line each with its source (file:line); none found → "no house process found; ask before choosing one">
 
 ## 7. Open questions to settle FIRST (ask, don't guess)
 1. <question> → <who answers>

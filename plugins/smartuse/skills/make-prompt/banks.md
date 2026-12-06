@@ -31,7 +31,7 @@ Follow-ups (max 3): "done = no mistakes" → "what can we check to prove it?" ·
 | not | "What must not change while fixing it?" | shared SP callers (from grep) · other projects · nothing | blast radius + owners' sanction |
 Call 1: symptom · where · since · repro. Call 2: expected · reporter · not. Call 3: unknowns.
 
-## design / research (turns into an options table + one recommendation; strongest model first)
+## design / research (turns into an options table + one recommendation)
 | Key | Ask | Options | Turns into |
 |---|---|---|---|
 | decision | "What decision has to come out of this?" | the restated ask · Other | the question the doc answers |
