@@ -1,7 +1,6 @@
 ---
 name: make-prompt
-description: Turn a rough one-line ask into a top-tier kickoff prompt with the LEAST effort from the user — Claude greps the ground first (repo, memory, past tasks, owners, constraints), asks a few BASIC questions with clickable options (option 1 = Claude's best guess, "I don't know" always allowed), writes the prompt + task folder + a 5-line human summary, then WAITS for "go". Modes — `/make-prompt <ask>` (interview, ~3 min of the user's time) · `/make-prompt quick <ask>` (no questions, every slot assumed and marked) · add `dry` (scratch folder only). Not for one-file fixes, questions, or chat.
-when_to_use: the user types /make-prompt, says "make me a prompt", "write the prompt", "kickoff", "brief me", pastes a thin one-line ask for work that takes more than a day, or starts a feature / bug hunt / design question from one line — OFFER it in one line ("want /make-prompt?"), never force it.
+description: "Turn a rough one-line ask into a kickoff prompt: Claude checks the repo first, asks a few clickable questions, saves the prompt and waits for 'go'. Offer it for work over a day, never force it. Use for 'kickoff', 'brief me', 'write the prompt'."
 argument-hint: "[quick] [dry] <one-line ask>"
 allowed-tools:
   - 'Bash(bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/ledger.py" --state-dir --create)'
@@ -103,8 +102,8 @@ Fill `templates/kickoff.md` (sections: where things are · people / scope / date
 ## 4. Save where it survives /clear
 - Task folder per the adapter: `task_root/<task>/task.md` (+ `decisions.md`); if `task_template` is set, start from it and put the prompt under `## Task`, leaving `## Decisions` empty.
 - Docs root present → living-docs stubs `DEV.md` + `USER.md` from the `living-docs` skill templates (same plugin) with only the summary line filled.
-- Wrong repo per § 1 → save to `~/.claude/tmp/make-prompt/<task>/` and say "open Claude in <repo>, then `/make-prompt` again or paste <path>".
-- `dry` mode → `~/.claude/tmp/make-prompt/<task>/` only, nothing in the repo. If that path cannot be written (sandbox, permission denied), try `${TMPDIR:-/tmp}/smartuse/make-prompt/<task>/`; if that is refused too, **print the whole kickoff in the reply under `## Kickoff (unsaved)`** so nothing is lost — never answer with only the summary.
+- Wrong repo per § 1 → save to the **scratch folder** below and say "open Claude in <repo>, then `/smartuse:make-prompt` again or paste <path>".
+- `dry` mode → the **scratch folder** only, nothing else in the repo. Claude Code treats `~/.claude` as a sensitive folder and refuses a write there, so never save a kickoff under it. The scratch folder is `scratch/make-prompt/<task>/` in the repo when the repo's `.gitignore` lists `scratch/` (Read it to check; no repo, or no such line → the system temp folder: the session scratchpad directory that your environment info names, else `/tmp`, as `<that folder>/smartuse/make-prompt/<task>/`). If that write is refused too, **print the whole kickoff in the reply under `## Kickoff (unsaved)`** so nothing is lost — never answer with only the summary. Whatever happened, the report names the exact path the kickoff was saved at (or says `unsaved`).
 
 ## 5. Self-check — the quality gate, shown with the hand-off
 Score the saved prompt, ✓ / ✗ per line (14 lines — the receipt says `<n>/14`, an exact count, never "about"; the ✗ items you list are exactly the lines not counted); fix every ✗ with one more question (interview) or an explicit `unknown → who` (quick) before handing off:

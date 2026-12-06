@@ -1,6 +1,6 @@
 ---
 name: run-plan
-description: Execute a saved kickoff (the task.md that make-prompt wrote) with a tier plan and receipts. First checks that this machine has each unit's tools and input files (a unit that does not is `needs-machine`, and a plan whose work is elsewhere stops with "run this plan on <machine>"). The session model tags each deliverable judgment / build / mechanical / command / verify, shows a routing table as a DRY RUN (unit → tier → model → why → turn budget) and waits for "go"; then runs units in the FOREGROUND through the Agent tool with the model per tier (never above the session's model; a `command` unit is one shell command run as a background task, no model), writes a receipt per unit, verifies every delegated result with a fresh agent, and closes with a receipts summary. Dial: --routing off | safe (default) | aggressive. `--until-done` = the lazy-CEO loop: no "go" between batches, the Stop gate refuses to end the turn while units or the repo check are unfinished, stops only for a real human question, a double failure, a rule gate or the cap. Use when the user says "run the plan", "execute the kickoff", "start deliverable 1", or types the run-plan line that make-prompt's hand-off printed.
+description: "Run a saved kickoff (the task.md make-prompt wrote) as a tier plan: a dry-run routing table, then units by model, a receipt each, a fresh-agent check. Manual only: `/smartuse:run-plan <task>`."
 argument-hint: "<task folder or task.md> [--routing off|safe|aggressive] [--units N] [--yes] [--until-done]"
 allowed-tools:
   - Read
@@ -31,7 +31,7 @@ disable-model-invocation: true
 
 Why: the kickoff names the deliverables; this skill decides who does each one and proves what it cost. **One receipt per plan step**: tier · model · why · the user's override · outcome · escalation · verification · the agent's real tokens — the thing no router shows. The dial exists because lower models only pay off on small, checkable units.
 
-Manual-only on purpose (`disable-model-invocation: true`): it spends plan usage, so only the user starts it with `/run-plan`. Skills that finish a kickoff should SUGGEST it, never call it.
+Manual-only on purpose (`disable-model-invocation: true`): it spends plan usage, so only the user starts it with `/smartuse:run-plan`. Skills that finish a kickoff should SUGGEST it, never call it.
 
 ## Live context
 - Now: !`date -u +%FT%TZ || true` · session model: the model answering this turn (never spawn an agent on a stronger one)

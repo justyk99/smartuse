@@ -6,7 +6,7 @@
 
 <!-- AUTO-MANAGED: flow -->
 ## Flow (exact names)
-page → handler → BL → DAL → SP (one line per hop, exact names)
+page → handler → service → data layer → database script (one line per hop, exact names)
 <!-- /AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: objects -->

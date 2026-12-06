@@ -15,7 +15,7 @@
 | Trainer · consultant who explains to clients | **lcd** | `teacher` for lessons · `plain` for client-facing text |
 | Power user / vibe coder with nobody to relay to | **minimal** | `engineer` when something breaks · `memo` before a big change |
 
-One person, several hats: the table is per situation, not for life. `/reply-style try <name>` switches for one conversation.
+One person, several hats: the table is per situation, not for life. `/smartuse:reply-style try <name>` switches for one conversation.
 
 ## The styles
 
