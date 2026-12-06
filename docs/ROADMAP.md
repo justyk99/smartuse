@@ -245,13 +245,19 @@ Rule 1's open-before-done gate ships in 0.6.0 as the fresh-source gate (opened =
 - [ ] Rules 3 and 5: the review-file contract with a round-3 owner verdict; the planner's `deny_write:` and the empty `## Visual parameters` section
 
 ## 1.0 — public
+Scope set by the owner, 2026-12-06 ("ok all" to three recommendations):
+- 1.0 ships after the README rewrite (the owner's `g` on the draft first).
+- The 30-day receipts post, the demo gif and the marketplace listing follow 1.0.
+- The evals CI fix leaves the 1.0 list: evals stay run by hand, since every CI run is paid.
+
+0.9.0 is the 1.0 candidate: the README rewrite, released on the owner's `g`.
 - [ ] "30 days of receipts": the measured post with the A/B table and the ledger medians
 - [ ] README rewrite for a first-time reader
 - [x] The owner's personal rules out of the make-prompt template (0.8.2: section 6 is a slot filled from the user's own CLAUDE.md and repo rules)
 - [x] Uninstall and privacy sections in the README: what the hooks read, what they write, how to remove the state under `~/.claude/smartuse/` (0.7.1, F5)
 - [x] Merge the ledger and the receipts into one view (0.7.7: `/smartuse:ledger` prints the table and each run-plan run's steps; `/smartuse:receipts` stays for one run alone)
 - [x] The skills' broad `Bash(bash *)` grants narrowed to the commands each skill runs (0.7.6; make-prompt's `git *` narrowed to three read forms in the R1 fix)
-- [ ] The evals CI fix: slash-command cases score 0 in CI on Claude Code 2.1.322, so the evals workflow (`.github/workflows/evals.yml`) is run by hand until this is fixed
+- [-] Off the 1.0 list (owner, 2026-12-06): the evals CI fix. Slash-command cases score 0 in CI on Claude Code 2.1.322, so the evals workflow (`.github/workflows/evals.yml`) stays run by hand
 - [ ] Marketplace listing (community marketplace form), awesome-lists PRs (YK's clicks)
 - [ ] README demo gif re-recorded on the laptop with the status line visible
 - [ ] CHANGELOG squash into release notes; version 1.0.0; tag
