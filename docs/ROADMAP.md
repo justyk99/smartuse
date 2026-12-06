@@ -252,7 +252,7 @@ Scope set by the owner, 2026-12-06 ("ok all" to three recommendations):
 
 0.9.0 is the 1.0 candidate: the README rewrite, released on the owner's `g`.
 - [ ] "30 days of receipts": the measured post with the A/B table and the ledger medians
-- [ ] README rewrite for a first-time reader
+- [x] README rewrite for a first-time reader (0.9.0, 2026-12-07; reference material in docs/REFERENCE.md)
 - [x] The owner's personal rules out of the make-prompt template (0.8.2: section 6 is a slot filled from the user's own CLAUDE.md and repo rules)
 - [x] Uninstall and privacy sections in the README: what the hooks read, what they write, how to remove the state under `~/.claude/smartuse/` (0.7.1, F5)
 - [x] Merge the ledger and the receipts into one view (0.7.7: `/smartuse:ledger` prints the table and each run-plan run's steps; `/smartuse:receipts` stays for one run alone)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 — 2026-12-07, "the 1.0 candidate"
+The README is rewritten for a first-time reader; nothing in the plugin changed. Approved by the owner (2026-12-07).
+- **README.md** (311 lines to 129): what you get in five lines, install, then one short block per feature in the order a new user meets them (problem, what you see, the switch), honest limits, privacy and uninstall.
+- **docs/REFERENCE.md** (new): every table and detail the old README held, moved word for word (switches, track in full, how it works, measured, Windows, configure per repo, uninstall, what it reads and writes, the repository map, the early release history). SECURITY.md and the plugin README point there.
+- **One false sentence fixed.** The old limits said proof of "pushed / recorded / done" is checked from 0.8.1. It is not built (plan P5), and both pages now say "not checked yet".
+- **1.0 scope** (owner, 2026-12-06): 1.0 follows this README; the 30-day receipts post, the demo gif and the marketplace listing follow 1.0; the evals stay run by hand.
+- Counts unchanged (6974 hook + 36 bench). Both manifests say 0.9.0.
+
 ## 0.8.2 — 2026-12-06, "1.0 prep"
 Small 1.0 prep. No new rule, option or hook command.
 - **make-prompt's template carries no one's habits.** Section 6 "Process" of `templates/kickoff.md` was one author's own rules (plan mode, the strongest model, a decisions file, a "g" before shared servers, a reply format, a docs step after the commit). It is now a slot that make-prompt fills from the user's own CLAUDE.md files and the repo's rules, each line with its `file:line`; with none found it says "no house process found; ask before choosing one". The ground check (SKILL.md, item 6) now collects those rules; `banks.md` no longer says "strongest model first". The `run-plan-wrong-machine` eval keeps its own fixture text: no grader reads it.
