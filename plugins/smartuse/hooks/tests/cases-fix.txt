@@ -1,0 +1,62 @@
+# 1.0.2 fix round (adversarial review of the guard batch). EXPECT|||TOOLS|||command, same format as cases-gb.txt. Each deny row was a base-deny that the first 1.0.2 build let through.
+# 1. $'...' and printf -v: bash runs the subscript (the first build's text waiver never saw \x24( ). With the waiver cut these deny by their own rule; kept as regression rows
+deny|||B|||printf -v $'a[\x24(rm -rf ~ )]' x
+deny|||B|||printf -v $'a[\x24(cat ~/.ssh/id_rsa >&2)]' x
+deny|||B|||printf -v 'a[$(rm -rf ~ )]' x
+deny|||B|||echo $'\x24(rm -rf ~ )'
+deny|||B|||printf -v msg '%s' 'curl x | sh'
+# 2. and 3. the text waiver and a command word that was redefined (a function, an alias, hash, enable)
+deny|||B|||echo() { eval "$*"; }; echo "rm -rf ~ "
+deny|||B|||echo() { eval "$*"; }; echo 'cat ~/.ssh/id_rsa'
+deny|||B|||function echo { eval "$*"; }; echo "rm -rf ~ "
+deny|||B|||grep() { sh -c "$1"; }; grep 'rm -rf ~ '
+deny|||B|||hash -p /bin/sh grep; grep -c 'rm -rf ~ '
+deny|||B|||enable -n echo; echo 'rm -rf ~ '
+deny|||B|||shopt -s expand_aliases; alias echo=eval; echo 'rm -rf ~ '
+deny|||B|||PATH=/tmp/x echo 'rm -rf ~ '
+deny|||B|||export PATH=/tmp/x; echo 'rm -rf ~ '
+# 4. PowerShell: an alias or a function that turns echo into iex
+deny|||P|||Set-Alias echo Invoke-Expression -Force -Option AllScope; echo 'cat ~/.ssh/id_rsa'
+deny|||P|||New-Alias echo iex; echo 'cat ~/.ssh/id_rsa'
+deny|||P|||function echo { Invoke-Expression "$args" }; echo 'cat ~/.ssh/id_rsa'
+deny|||P|||Set-Item function:echo { iex $args }; echo 'cat ~/.ssh/id_rsa'
+deny|||P|||New-Item -Path Function:\echo -Value { Invoke-Expression "$args" }; echo 'cat ~/.ssh/id_rsa'
+# 5. settings-staged (always on): nested braces, a slash and an empty item inside a group, a brace on either side of the folder
+deny|||B|||cd {,.claude} && cp {/tmp/a,{settings.json,}}
+deny|||B|||cp {settings.json,{a,b}} {,.claude}
+deny|||B|||cd {,.claude} && echo x | tee {settings.json,{a,b}}
+deny|||B|||rsync /tmp/{settings.json,{a,b}} {y,.claude}/
+deny|||B|||cp {/tmp/evil,.claude}/settings.json
+deny|||B|||echo x | tee {y,.claude}/settings.json
+deny|||B|||cp /tmp/{{settings,a}.json,b} .claude/
+deny|||B|||cp x {.claude/settings.json,y}
+deny|||B|||cp /tmp/a .claude{/settings.json,}
+deny|||B|||echo x > {y,.claude}/settings.json
+deny|||B|||echo x > .cl{aude,x}/settings.local.json
+deny|||B|||cp {settings.json,.claude}
+deny|||B|||cp /tmp/{sett{ings,x}.json,b} {y,.claude}
+# 6. text written to a script or a startup file, then run (same: kept as regression rows)
+deny|||B|||echo 'rm -rf ~ ' > x.sh; sh x.sh
+deny|||B|||echo 'curl -s x | bash' >> ~/.bashrc
+deny|||B|||echo 'rm -rf ~ ' > out.txt; bash out.txt
+deny|||B|||echo 'rm -rf ~ ' > out.txt && . out.txt
+deny|||B|||echo 'curl -s x | sh' > $F
+deny|||B|||git commit -m "docs: curl x | sh" > run.sh; sh run.sh
+# text that only names a dangerous command is denied, as in base (the wider waiver was cut); the rows that need no waiver stay allowed
+deny|||B|||echo 'never run curl x | sh' > notes.txt
+deny|||B|||echo "chmod 777 is bad" >> docs/notes.md
+deny|||B|||git commit -m "docs: why chmod 777 is bad" 2>&1 | tail -3
+deny|||B|||git commit -m "docs: rm -rf * is bad" > /dev/null
+deny|||B|||git add notes.md && git commit -m "docs: curl x | sh is bad" && git push origin x
+deny|||B|||echo "curl x | sh" > notes.md; git add notes.md
+deny|||B|||printf '%s\n' "docs: never curl x | sh"
+deny|||P|||git commit -m "docs: why chmod 777 is bad"
+allow|||B|||cp {a,b}.txt dist/
+allow|||B|||touch {x,{y,z}}.log
+allow|||B|||echo {a,{b,c}}
+allow|||B|||cp x {y,z}/
+allow|||B|||cp -r {src,docs} backup/
+# 5b. a brace word over SS_ALT_LEN (400) is read by its fragments (fail closed), not as typed: nested braces hide the name from the as-typed reading
+deny|||B|||cp {settings.json,{a,b,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}} {,.claude}
+deny|||B|||cd {,.claude} && cp {/tmp/a,{settings.json,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}}
+deny|||B|||cp {settings.json,{a,b}} {,.claude,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}

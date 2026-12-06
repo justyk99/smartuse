@@ -532,9 +532,10 @@ make("a_tool_not_listed", ex(ALLOW), tool="mcp__demo__list_files", tr=lambda P: 
 make("a_tool_in_matcher_not_listed", ex(ALLOW), tool="mcp__demo__send_note", tr=lambda P: base(P))
 make("a_tool_all_opened", ex(ALLOW), tool="mcp__demo__file_upload", tr=lambda P: reads_all(base(P), P))
 make("a_other_tool", ex(ALLOW), tool="Read", tr=lambda P: base(P))
-make("a_bad_stdin", ex(ALLOW), raw="{not json")
-make("a_empty_stdin", ex(ALLOW), raw="")
-make("a_json_not_an_object", ex(ALLOW), raw="[1, 2]")
+# 1.0.2: at Strict an event that cannot be read is denied (light lets it through; run.sh gb item 10)
+make("d_bad_stdin_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="{not json")
+make("d_empty_stdin_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="")
+make("d_json_not_an_object_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="[1, 2]")
 make("a_corrupt_transcript_line", ex(ALLOW), cmd="python send.py",
      tr=lambda P: reads_all(base(P), P).raw('{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read" BROKEN').say("Fine."))
 make("a_first_sources_line_wins", ex(ALLOW), cmd="python send.py",
@@ -796,7 +797,8 @@ for nm, cm in (("uv_run_other", "uv run python other.py"), ("uv_pip", "uv pip li
 # M3: one PowerShell statement of 6,000 words that all match the pattern's first word, then a real publish: decided inside the hook's
 # 10 s timeout (the time went quadratic: the words after every head match were scanned again)
 make("d_m3_ps_many_heads", ex(DENY, has=["3 of 3 sources not opened"], max=9), tr=lambda P: base(P), **PS("Write-Output " + "git " * 6000 + "; git push"))
-make("a_m3_ps_many_heads_no_publish", ex(ALLOW, max=9), tr=lambda P: base(P), **PS("Write-Output " + "git " * 6000))
+# 1.0.2: a text over RULES_TEXT_MAX (8,192 characters) is denied as too long to check, not read by the old rules (the next four cases are of that size)
+make("d_m3_ps_many_heads_no_publish_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"], max=9), tr=lambda P: base(P), **PS("Write-Output " + "git " * 6000))
 make("d_m3_ps_start_process_many_heads", ex(DENY, has=["3 of 3 sources not opened"], max=9), tr=lambda P: base(P),
      **PS("Start-Process git -ArgumentList " + "git " * 6000 + " push"))
 # M2: a quoted word that spans lines must not hide the lines inside it. (a) the cap: 17 heredocs read as code, an apostrophe in one body
@@ -905,7 +907,7 @@ make("d_f8_quote_outside_a_comment_never_closes", ex(DENY, has=["3 of 3 sources 
 make("d_f8_case_pattern_is_not_a_comment_start", ex(DENY, has=["3 of 3 sources not opened"]), cmd='case $x in a) echo "# it\'s";; esac\ngit push', tr=lambda P: base(P))
 # F8: 31 KB of comment lines (an apostrophe in each) and a publish at the end: decided in under 9 s of the hook's 10
 make("d_f8_30kb_of_comment_lines", ex(DENY, has=["3 of 3 sources not opened"], max=9), cmd="# it's ready\n" * 2401 + "git push\n# it's", tr=lambda P: base(P))
-make("a_f8_30kb_of_comment_lines_no_publish", ex(ALLOW, max=9), cmd="# it's ready\n" * 2401 + "git status\n# it's", tr=lambda P: base(P))
+make("d_f8_30kb_of_comment_lines_no_publish_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"], max=9), cmd="# it's ready\n" * 2401 + "git status\n# it's", tr=lambda P: base(P))
 # M4 (a): one heredoc opener with a 12,000-character delimiter and 6,000 body lines before a publish (the opener scan backtracked once per
 # delimiter character); (b) a state write whose plain argument cannot be split in a hurry
 make("d_m4a_long_delimiter", ex(DENY, has=["3 of 3 sources not opened"], max=9), cmd="cat <<" + "a" * 12000 + "\n" + "x\n" * 6000 + "git push", tr=lambda P: base(P))
@@ -995,9 +997,10 @@ G_CASES = (
 )
 for nm, tag, kw, _ in G_CASES:
     make("d_g_" + nm, ex(DENY, has=cx(tag), maxlen=2000), tr=lambda P: base(P), **kw)
-    make("a_g_" + nm + "_opened", ex(ALLOW), tr=OPENED, **kw)   # the same command, sources opened: no deny from the gate (RULES as before)
+    # the same command, sources opened: no deny from the gate (RULES as before). 1.0.2: a size_ command is over RULES_TEXT_MAX, so RULES deny it as too long to check
+    make("a_g_" + nm + "_opened", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"]) if nm.startswith("size_") else ex(ALLOW), tr=OPENED, **kw)
 # the limits of each tag, and the first tag that applies is the one named
-make("a_g_size_exactly_32kb", ex(ALLOW), cmd=BIGCMD(32768), tr=lambda P: base(P))
+make("d_g_size_exactly_32kb_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"]), cmd=BIGCMD(32768), tr=lambda P: base(P))
 make("a_g_heredocs_16_is_under_the_cap", ex(ALLOW), cmd=HD(16, "data"), tr=lambda P: base(P))
 make("a_g_substitutions_2", ex(ALLOW), cmd="echo $(date) $(pwd)", tr=lambda P: base(P))
 make("a_g_backtick_pairs_2", ex(ALLOW), cmd="echo `date` `pwd`", tr=lambda P: base(P))
@@ -1060,7 +1063,7 @@ make("d_g_complex_opened_nested_goes_on_to_rules", ex(DENY, prefix="bash-guard: 
 for nm, kw in (("no_adapter", dict(noadp=True)), ("no_sources", dict(adp=adapter(sources=None))), ("no_publish_keys", dict(adp=adapter(publish=None, tools=None))),
                ("empty_sources_value", dict(adp=adapter(sources=" , ")))):
     make("a_g_" + nm + "_complex_command", ex(ALLOW), cmd='bash -c "echo hi"', tr=lambda P: base(P), **kw)
-    make("a_g_" + nm + "_huge_command", ex(ALLOW, max=9), cmd=BIGCMD(200000), tr=lambda P: base(P), **kw)
+    make("d_g_" + nm + "_huge_command_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"], max=9), cmd=BIGCMD(200000), tr=lambda P: base(P), **kw)
 # the gate's own failure modes still deny for a complex command: a transcript that cannot be read, a deadline already past, a source that matches nothing
 make("d_g_complex_transcript_missing", ex(DENY, has=["could not verify which sources were opened (", "Nothing was sent."]), cmd='bash -c "echo hi"', tr=lambda P: base(P), tpath="missing")
 make("d_g_complex_no_transcript_path", ex(DENY, has=["could not verify which sources were opened ("]), cmd='bash -c "echo hi"', tr=lambda P: base(P), tpath="none")

@@ -954,9 +954,11 @@ done
 case "$GOT" in *deny*) ;; *) echo "FAIL D15 R1 the guard events must include a deny: $GOT"; fail=1;; esac
 OUT=$(bash "$K/hooks/py.sh" -c "import sys; print('' in sys.path)" 2>&1) || true; [ "$OUT" = "False" ] && echo "PASS D15 -c is untouched: no loader, and no '' on sys.path" || { echo "FAIL D15 -c: $OUT"; fail=1; }
 OUT=$(printf 'print(40+2)\n' | bash "$K/hooks/py.sh" - 2>&1) || true; [ "$OUT" = 42 ] && echo "PASS D15 '-' (a script on stdin) is untouched" || { echo "FAIL D15 stdin script: $OUT"; fail=1; }
-RC=0; OUT=$(bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RC=$?; RC0=0; "$REAL" "$K/hooks/nope.py" >/dev/null 2>&1 || RC0=$?
+# 1.0.2 (audit finding 17): at Strict a missing hook file still fails as python does (exit 2, which blocks); in light the launcher exits 0 (a missing hook must not block a call)
+RC=0; OUT=$(CLAUDE_PLUGIN_OPTION_STRICT=true bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RC=$?; RC0=0; "$REAL" "$K/hooks/nope.py" >/dev/null 2>&1 || RC0=$?
+RCL=0; OUTL=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RCL=$?; [ "$RCL" = 0 ] && [ -z "$OUTL" ] && echo "PASS D15 R1 a script that does not exist exits 0 in light, silent" || { echo "FAIL D15 R1 missing script in light: rc $RCL '$OUTL'"; fail=1; }
 if [ "$RC" = "$RC0" ] && [ "$RC" != 0 ]; then
-  case "$OUT" in *"can't open file"*) echo "PASS D15 R1 a script that does not exist fails as python does (exit $RC, can't open file)";; *) echo "FAIL D15 R1 missing script message: $OUT"; fail=1;; esac
+  case "$OUT" in *"can't open file"*) echo "PASS D15 R1 a script that does not exist fails as python does at Strict (exit $RC, can't open file)";; *) echo "FAIL D15 R1 missing script message: $OUT"; fail=1;; esac
 else echo "FAIL D15 R1 missing script: rc $RC vs $RC0: $OUT"; fail=1; fi
 if command -v cygpath >/dev/null 2>&1; then
   OUT=$(printf 'z' | bash "$K/hooks/py.sh" "$(cygpath -w "$K/hooks/probe.py")" a 2>&1) || true; case "$OUT" in *"out:z|__main__|probe.py|True|probe.py|['a']|True|True"*) echo "PASS D15 R1 a Windows-style script path (C:\\...) runs through the loader";; *) echo "FAIL D15 Windows-style path: $OUT"; fail=1;; esac
