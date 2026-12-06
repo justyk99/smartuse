@@ -52,8 +52,11 @@ GUARD=""; [ -z "$SAY" ] && [ "${1:-}" = "--guard" ] && { GUARD=1; shift; }
 # anything beyond sys and os, both loaded at start-up.) Anything that is not an existing *.py file (-c "...", -, a missing path) is passed to the interpreter untouched.
 LDR='import sys,os; p=sys.argv[1]; sys.path[0]=sys.path[0] or os.path.dirname(os.path.realpath(p)); sys.argv=sys.argv[1:]; import types; from importlib.machinery import SourceFileLoader as L; a=os.path.abspath(p); l=L("__main__",a); m=types.ModuleType("__main__"); m.__file__=a; m.__loader__=l; sys.modules["__main__"]=m; exec(l.get_code("__main__"),m.__dict__)'
 case "$1" in -*) ;; *.py) if [ -f "$1" ]; then set -- -c "$LDR" "$@"; else   # 1.0.4 (audit finding 17): a hook file that is not there. Python would exit 2 on it and exit 2 blocks the call, so light (the default) lets the call through with exit 0; Strict still starts Python, and its 2 blocks, as before
-  S=${CLAUDE_PLUGIN_OPTION_STRICT:-}; S=${S#"${S%%[![:space:]]*}"}; S=${S%"${S##*[![:space:]]}"}
-  case "$S" in ""|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|0) exit 0;; esac
+  # held before release by a security review: only for a hook that is not a guard. A --guard hook (bash-guard, file-guard) with a missing file goes on to Python and exits 2 at every level, as in 1.0.0: a deleted guard must not turn the guard off
+  if [ -z "$GUARD" ]; then
+    S=${CLAUDE_PLUGIN_OPTION_STRICT:-}; S=${S#"${S%%[![:space:]]*}"}; S=${S%"${S##*[![:space:]]}"}
+    case "$S" in ""|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|0) exit 0;; esac
+  fi
 fi;; esac
 C="${HOME:+$HOME/.claude/smartuse/interpreter}"; P=""
 if [ -n "$C" ] && [ -f "$C" ] && { read -r -n 16 P || [ -n "$P" ]; } < "$C"; then   # a regular file, read capped at 16 characters: a name is at most 7

@@ -2261,9 +2261,33 @@ def _ss_name1(a):
     return bool(parts) and _ss_part(parts[-1])
 
 
-def _ss_name(w):
-    """Is word w a path whose last part could be a settings file name (on any of the words its braces make)?"""
-    return bool(_SS_QUICK.search(w)) and _ss_over(_ss_name1, w, "ettin")
+def _ss_group_alts(w):
+    """Held before release by a security review: the alternatives of w when it holds a real brace group (a `${X}` is a variable, not a group) and they could be listed; else None."""
+    if "{" not in w:
+        return None
+    if "$" in w and "{" not in _OF_VAR.sub("\x01", w):
+        return None
+    a = _ss_alts(w)
+    return a if isinstance(a, list) else None
+
+
+def _ss_unk1(a):
+    """An unknown value: the last part of the path is only variables and wildcards (`$X`, `*`, `?*`, a command substitution): it could be any name, and any folder."""
+    parts = _of_parts(a)
+    return bool(parts) and _of_weak(_of_info(parts[-1]))
+
+
+def _ss_name(w, strict=False):
+    """Is word w a path whose last part could be a settings file name (on any of the words its braces make)? Since the security review a brace group with an unknown
+    alternative (`{$D,b}`, `{*,b}`) or one that could be a .claude folder (`{.claude,y}`) is read as a name too, as 1.0.0 read every brace group: it may stand for the
+    settings file. `strict` leaves that out. A variable or a glob alone (no brace) is no name, as before."""
+    if not _SS_QUICK.search(w):
+        return False
+    if not strict:
+        alts = _ss_group_alts(w)
+        if alts is not None and any(_ss_name1(a) or _ss_unk1(a) or _ss_cd1(a) for a in alts):
+            return True
+    return _ss_over(_ss_name1, w, "ettin")
 
 
 def _ss_last1(w, lone=True):
@@ -2285,8 +2309,14 @@ def _ss_cd1(w, lone=True):
 
 
 def _ss_cdword(w):
-    """A word that ends at a .claude folder: a path, --dir=PATH, or an attached short option (-C.claude, -d.claude); on any of the words its braces make."""
-    return bool(_OF_QUICK.search(w)) and _ss_over(_ss_cd1, w, "laude")
+    """A word that ends at a .claude folder: a path, --dir=PATH, or an attached short option (-C.claude, -d.claude); on any of the words its braces make. A brace group with
+    an unknown alternative (`{$D,b}`) may be one."""
+    if not _OF_QUICK.search(w):
+        return False
+    alts = _ss_group_alts(w)
+    if alts is not None and any(_ss_unk1(a) for a in alts):
+        return True
+    return _ss_over(_ss_cd1, w, "laude")
 
 
 def _ss_joined1(joined):
@@ -2305,7 +2335,15 @@ def _ss_joined_hit(joined):
     if not isinstance(alts, list):
         lj = joined.lower()
         return _ss_joined1(joined) or ("ettin" in lj and "laude" in lj)
-    return any(_ss_joined1(a) for a in alts)
+    if any(_ss_joined1(a) for a in alts):
+        return True
+    if _ss_group_alts(joined) is not None:   # held before release by a security review: a brace group with an unknown alternative (`{$X,b}`) copied into .claude may be the settings file
+        for a in alts:
+            parts = _of_parts(a)
+            for ps_ in (parts, _of_collapse(parts)):
+                if len(ps_) >= 2 and _of_weak(_of_info(ps_[-1])) and _of_last("/".join(ps_[:-1]), ".claude"):
+                    return True
+    return False
 
 
 SS_RENAME = frozenset(("rename-item", "rni", "ren", "rename"))   # 0.7.8 R2: the new name is a bare name, in the folder of the old one
@@ -2325,6 +2363,9 @@ def _ss_in_claude1(w):
 
 def _ss_in_claude(w):
     """0.7.8 R2: does the folder word w have a .claude part anywhere (a folder inside .claude is in .claude), on either of its two readings (and on any of its brace words)?"""
+    alts = _ss_group_alts(w)
+    if alts is not None and any(_ss_unk1(a) and len(_of_parts(a)) == 1 for a in alts):
+        return True   # `cd {$D,b}`: the variable may be .claude
     return _ss_over(_ss_in_claude1, w, "laude")
 
 
@@ -2345,24 +2386,36 @@ def _ss_child1(w):
 
 def _ss_child(w):
     """0.7.8 R2: is the word w a path whose parent folder is a .claude folder (.claude/x.json), on either of its two readings (and on any of its brace words)?"""
+    alts = _ss_group_alts(w)
+    if alts is not None:
+        for a in alts:   # `${D}/{settings.json,y}`: the folder is a variable, it may be .claude
+            parts = _of_parts(a)
+            if len(parts) >= 2 and _of_weak(_of_info(parts[-2])):
+                return True
     return _ss_over(_ss_child1, w, "laude")
 
 
-def _ss_self(w):
+def _ss_self(w, strict=False):
     """May the settings word w stage itself: one word that is both the file and its folder? Without a brace, only as in 0.7.8 (the last part could be both the name and
-    `.claude`, and the parent is `.claude`). With a brace, w stands for several words: it pairs with itself when one of them is a name whose parent is `.claude`
-    (`.claude/{settings.json,y}`, `{y,.claude}/settings.json`), or when a name is one word of it and a `.claude` folder another (`{settings.json,.claude}`)."""
+    `.claude`, and the parent is `.claude`). With a brace, w stands for several words: it pairs with itself when one of them is a name whose parent is `.claude` or an
+    unknown folder (`.claude/{settings.json,y}`, `{y,.claude}/settings.json`, `${D}/{settings.json,y}`), or when a name is one word of it and a `.claude` folder another
+    (`{settings.json,.claude}`). Held before release by a security review: also (not `strict`) a group with an unknown alternative (`{$D,b}`, `{*,b}`) or one that could be
+    a .claude folder (`{.claude,y}`), as 1.0.0 read every brace group."""
     if "{" not in w:
         return _ss_child1(w) and _ss_last1(w, False)
     alts = _ss_alts(w)
     if not isinstance(alts, list):
         lw = w.lower()
         return "ettin" in lw and "laude" in lw
+    if not strict and any(_ss_unk1(a) or _ss_cd1(a) for a in alts) and _ss_group_alts(w) is not None:
+        return True
     names = {i for i, a in enumerate(alts) if _ss_name1(a)}
     if not names:
         return False
-    if any(_ss_child1(alts[i]) for i in names):
-        return True
+    for i in names:
+        parts = _of_parts(alts[i])
+        if _ss_child1(alts[i]) or (not strict and len(parts) >= 2 and _of_weak(_of_info(parts[-2]))):
+            return True
     cds = {i for i, a in enumerate(alts) if _ss_cd1(a)}
     return bool(cds) and not (len(names) == 1 and cds == names)
 
@@ -2377,7 +2430,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
     folder is .claude counts as the .claude word (the new name is bare: `Rename-Item .claude/x.json settings.json`); `raws` (the words as typed) is read too, so a
     backslash that bash would have eaten still counts. A folder change into a path with a .claude part anywhere puts the state at 1, and it stays there until a
     change into an absolute path with none (a `cd x/..`, `cd .`, `pushd .` keep it; `cd -`, popd and Pop-Location name no folder)."""
-    out, state, top = [], 0, 0
+    out, state, top, ustate = [], 0, 0, 0
     n = len(vals)
     gid, g = [], 0
     for si in range(n):
@@ -2387,6 +2440,12 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
     sns = [[k for k, w in enumerate(v) if _ss_name(w)] for v in vals]
     pair = {gid[si]: [0, False, False] for si in range(n) if sns[si]}   # per command line: [how many .claude words, a renamer, a child of .claude]
     cdset = set()   # 1.0.4: the (segment, word) of each .claude word: a settings word pairs with another word of the line, never with itself alone
+    unkw = {}       # held before release by a security review: per command line, the plain words that are an unknown value ($D, "$P", a command substitution, a bare glob)
+    for si, v in enumerate(vals):
+        if gid[si] in pair:
+            for k, w in enumerate(v):
+                if ("$" in w or "*" in w or "?" in w or "\x01" in w) and _ss_group_alts(w) is None and _ss_unk1(_OF_VAR.sub("\x01", w)):
+                    unkw.setdefault(gid[si], set()).add((si, k))
     for si, v in enumerate(vals):
         c = pair.get(gid[si])
         if c is None:
@@ -2406,10 +2465,15 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
             c = pair[gid[si]]
             # 1.0.4 (audit finding 1): one word was both the settings name and the .claude word (`{print}`, `touch {a,b}`): a brace, glob or variable "could be"
             # both. A word now pairs with itself only when its own parent is a .claude folder (`.claude/{settings.json,y}`); otherwise it needs another word.
-            ok = [k for k in sn if c[1] and c[2] or c[0] - ((si, k) in cdset) > 0 or _ss_self(v[k])]
+            uk = unkw.get(gid[si], ())
+            # a brace word that holds a settings name pairs with an unknown value on the line (`cp /tmp/{settings.json,y} "$D"`): $D may be .claude (a plain name and `$D` stay allowed, as before)
+            ok = [k for k in sn if c[1] and c[2] or c[0] - ((si, k) in cdset) > 0 or _ss_self(v[k])
+                  or (uk and any(x != (si, k) for x in uk) and _ss_group_alts(v[k]) is not None and any(_ss_name1(a) for a in _ss_group_alts(v[k])))]
             out.extend((si, k, False) for k in ok)
             if state:
                 out.extend((si, k, True) for k in sn)
+            elif ustate:   # after `cd $D` (an unknown folder, it may be .claude): a brace word that holds a settings name
+                out.extend((si, k, True) for k in sn if _ss_group_alts(v[k]) is not None and any(_ss_name1(a) for a in _ss_group_alts(v[k])))
             if stop and out:
                 return out
         if i < len(v):
@@ -2421,6 +2485,10 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
                         state = 1
                     elif state and _ss_abs(tgt):
                         state = 0
+                    if ("$" in tgt or "\x01" in tgt) and _ss_group_alts(tgt) is None and _ss_unk1(_OF_VAR.sub("\x01", tgt)):
+                        ustate = 1
+                    elif ustate and _ss_abs(tgt):
+                        ustate = 0
                     top = top or state
             if depth < 2:
                 try:
@@ -2432,7 +2500,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
                     if stop:
                         return out
     for k, r in enumerate(redirs):   # a redirect target: after a folder change into .claude any settings name; 1.0.4 fix round: a brace word that is itself the file in a .claude folder (`> {y,.claude}/settings.json`) at any time
-        if (top and _ss_name(r)) or ("{" in r and _ss_name(r) and _ss_self(r)):
+        if (top and _ss_name(r)) or ("{" in r and _ss_name(r, True) and _ss_self(r, True)):
             out.append((-1, k, True))
             if stop:
                 return out

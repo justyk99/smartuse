@@ -957,6 +957,7 @@ OUT=$(printf 'print(40+2)\n' | bash "$K/hooks/py.sh" - 2>&1) || true; [ "$OUT" =
 # 1.0.4 (audit finding 17): at Strict a missing hook file still fails as python does (exit 2, which blocks); in light the launcher exits 0 (a missing hook must not block a call)
 RC=0; OUT=$(CLAUDE_PLUGIN_OPTION_STRICT=true bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RC=$?; RC0=0; "$REAL" "$K/hooks/nope.py" >/dev/null 2>&1 || RC0=$?
 RCL=0; OUTL=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RCL=$?; [ "$RCL" = 0 ] && [ -z "$OUTL" ] && echo "PASS D15 R1 a script that does not exist exits 0 in light, silent" || { echo "FAIL D15 R1 missing script in light: rc $RCL '$OUTL'"; fail=1; }
+RCG=0; OUTG=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$K/hooks/py.sh" --guard "$K/hooks/nope.py" 2>&1) || RCG=$?; [ "$RCG" = 2 ] && echo "PASS D15 R1 a --guard hook that does not exist exits 2 in light too (a deleted guard must not turn the guard off)" || { echo "FAIL D15 R1 missing guard file in light: rc $RCG '$OUTG'"; fail=1; }
 if [ "$RC" = "$RC0" ] && [ "$RC" != 0 ]; then
   case "$OUT" in *"can't open file"*) echo "PASS D15 R1 a script that does not exist fails as python does at Strict (exit $RC, can't open file)";; *) echo "FAIL D15 R1 missing script message: $OUT"; fail=1;; esac
 else echo "FAIL D15 R1 missing script: rc $RC vs $RC0: $OUT"; fail=1; fi

@@ -1937,11 +1937,15 @@ PY
 )
   case "$r" in ok*) echo "PASS gb item 7 $shape: decided in ${r#ok } (seconds, then characters of the command), inside the process (limit 1 s)";; *) echo "FAIL gb item 7 $shape -> '${r:0:120}'"; fail=1;; esac
 done
-# item 9 (finding 17): py.sh with a hook file that is not there: light exits 0 (the call goes through), Strict still fails closed (Python's exit 2)
-for lv in "-" "" off false true banana; do
-  RC=0; if [ "$lv" = - ]; then OUT=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" "$H/no-such-hook.py" </dev/null 2>/dev/null) || RC=$?; else OUT=$(env CLAUDE_PLUGIN_OPTION_STRICT="$lv" bash "$H/py.sh" "$H/no-such-hook.py" </dev/null 2>/dev/null) || RC=$?; fi
-  case "$lv" in true|banana) want=2;; *) want=0;; esac
-  if [ "$RC" = "$want" ] && [ -z "$OUT" ]; then echo "PASS gb item 9: py.sh, a missing hook file, strict='$lv': exit $RC"; else echo "FAIL gb item 9: py.sh, a missing hook file, strict='$lv': exit $RC (want $want), stdout '${OUT:0:60}'"; fail=1; fi
+# item 9 (finding 17): py.sh with a hook file that is not there. A hook that is not a guard (a Stop hook): light exits 0 (the call goes through), Strict fails closed (Python's exit 2).
+#     A --guard hook (bash-guard, file-guard): exit 2 at every level, as in 1.0.0 (held before release by a security review: a deleted guard file must not turn the guard off, floor rules included)
+for gd in "" --guard; do
+  for lv in "-" "" off false true banana; do
+    RC=0; if [ "$lv" = - ]; then OUT=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" $gd "$H/no-such-hook.py" </dev/null 2>/dev/null) || RC=$?; else OUT=$(env CLAUDE_PLUGIN_OPTION_STRICT="$lv" bash "$H/py.sh" $gd "$H/no-such-hook.py" </dev/null 2>/dev/null) || RC=$?; fi
+    case "$lv" in true|banana) want=2;; *) want=0;; esac
+    [ -n "$gd" ] && want=2
+    if [ "$RC" = "$want" ] && [ -z "$OUT" ]; then echo "PASS gb item 9: py.sh $gd, a missing hook file, strict='$lv': exit $RC"; else echo "FAIL gb item 9: py.sh $gd, a missing hook file, strict='$lv': exit $RC (want $want), stdout '${OUT:0:60}'"; fail=1; fi
+  done
 done
 # item 10 (finding 18): an event the guard cannot read (a UTF-8 BOM before the JSON, invalid JSON, not an object) is denied at Strict and let through in light
 BOMEV=$'\xef\xbb\xbf''{"tool_name":"Bash","tool_input":{"command":"ls"}}'

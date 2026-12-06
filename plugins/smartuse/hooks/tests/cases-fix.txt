@@ -60,3 +60,25 @@ allow|||B|||cp -r {src,docs} backup/
 deny|||B|||cp {settings.json,{a,b,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}} {,.claude}
 deny|||B|||cd {,.claude} && cp {/tmp/a,{settings.json,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}}
 deny|||B|||cp {settings.json,{a,b}} {,.claude,qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq}
+# 1.0.4 security review: a brace word with an unknown value (a variable, a glob, a command substitution) pairs with itself again, as in 1.0.0; a bare variable (no brace) was never read as a name, and still is not
+deny|||B|||cp /tmp/{$X,b} .claude/
+deny|||B|||cp /tmp/{$X,b} .claude/.
+deny|||B|||cp {$X,b} .claude/./
+deny|||B|||cp /tmp/{*,b} .claude/
+deny|||B|||cp /tmp/{settings.json,y} "$D"
+deny|||B|||cd "$D" && cp /tmp/a {settings.json,y}
+deny|||B|||cp /tmp/{settings.json,y} "$(cat p)"
+deny|||B|||cp x {$D,b}
+deny|||B|||cp x {.claude,y}
+allow|||B|||cp /tmp/evil.json "$P"
+allow|||B|||cp x $D
+allow|||B|||mv a ${T}
+allow|||B|||cp a "$(cat p)"
+allow|||B|||tee "$F" < x
+allow|||B|||cp /tmp/evil.json $P/x
+allow|||B|||cp /tmp/evil.json *
+allow|||B|||mkdir -p $ROOT/{a,b}
+allow|||B|||echo ${HOME}/{a,b}
+allow|||B|||cp ${SRC}/{a,b}.txt ${DST}/
+allow|||B|||rm -f ${TMP}/{a,b}.log
+allow|||B|||cp /tmp/x.json $DEST
