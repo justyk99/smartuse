@@ -2265,7 +2265,8 @@ def _ss_group_alts(w):
     """Held before release by a security review: the alternatives of w when it holds a real brace group (a `${X}` is a variable, not a group) and they could be listed; else None."""
     if "{" not in w:
         return None
-    if "$" in w and "{" not in _OF_VAR.sub("\x01", w):
+    t = _OF_VAR.sub("\x01", w) if "$" in w else w
+    if _ss_group(t) is None:   # no matched pair: a lone `{` or `}` (a command group `{ make; }`, a function body) is shell syntax, not a brace group
         return None
     a = _ss_alts(w)
     return a if isinstance(a, list) else None

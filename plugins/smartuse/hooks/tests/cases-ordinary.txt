@@ -170,3 +170,12 @@ allow|||B|||cat script.sh
 allow|||P|||Get-ChildItem -Recurse -Filter *.py | Measure-Object
 allow|||P|||Get-Content notes.txt | Select-String "TODO"
 allow|||P|||Remove-Item -Recurse .\build
+# command groups and function bodies: a lone { or } is shell syntax, not a brace group (the 1.0.4 security fix denied these before release; CI caught coproc)
+allow|||B|||{ git status; }
+allow|||B|||{ echo a; echo b; } > out.txt
+allow|||B|||cd src && { make; }
+allow|||B|||f() { ls; }; f
+allow|||B|||coproc JOB { git status; }
+allow|||B|||x=$(ls); { echo "$x"; }
+allow|||B|||if [ -f a ]; then { cat a; }; fi
+allow|||B|||{ npm test || true; } 2>&1 | tail -5
