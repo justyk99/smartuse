@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (unreleased) — "first run and the skills that broke"
+## 1.0.1 — 2026-12-07, "first run and the skills that broke"
 Found by the 1.0.0 live smoke test (14 headless sessions) and a user-side audit. No hook changed; heartbeat-test (it pins the skill grants) passes.
 - **`/smartuse:reply-style show` ran 0 turns headless.** Its three `!` lines used pipes and `|| echo` on paths under `~/.claude`, and Claude Code refused them ("requires approval"). They are now one read-only helper, `hooks/reply-state.py --show`, under one grant. Rerun headless on haiku: 2 turns, the style table printed, 0 denials.
 - **`/smartuse:ledger` told the user "blocked, approve read access" instead of `ledger: empty`** (2 of 2 runs). The empty-state rule came last and the text pointed at `ledger.jsonl`, so haiku went to read files. The skill now says the command already ran, puts the empty case first and tells the model to read nothing. Rerun on an empty ledger, haiku, 2 of 2: `ledger: empty (no task recorded yet)` plus one sentence. `receipts` and `track` use the same `$ARGUMENTS` pattern and already passed live; unchanged.
