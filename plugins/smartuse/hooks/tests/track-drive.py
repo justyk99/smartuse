@@ -4341,6 +4341,10 @@ def mode_unit(hook, cases, tmp):
             month_file(sd, mo, [mrow_at(int(mo[-2:]) * 10, mo, "filed", "yk old month " + mo)])
         month_file(sd, "2026-10", [mrow_at(100, "2026-10", "unfiled", "yk old unfiled in october", sid="s-x")])
         M.capture(sd, None, [{"session_id": "s-u", "prompt_id": "q1", "text": "yk now"}])
+        M._SCAN_MEMO.clear()
+        M._ROWS_MEMO.clear()
+        for k in range(63):   # the memo as earlier cases leave it, one short of its 64-entry trim (CI failed here: a trim mid-scan made the next call read two months again)
+            M._SCAN_MEMO[("yk-filler-%d" % k, 0, 0)] = {}
         reads = collections.Counter()
         real = M.read_inbox_file
 

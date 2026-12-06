@@ -729,7 +729,10 @@ def inbox_index(sdir, save=False):
     cached = read_dict(sdir / INDEX_FILE) or {}
     cached = cached.get("files") if isinstance(cached.get("files"), dict) else {}
     out, dirty = {}, False
-    for p in inbox_paths(sdir):
+    ps = inbox_paths(sdir)
+    if len(_SCAN_MEMO) + len(ps) > 64:   # trim before the scan, never inside it: a clear mid-scan drops the months just read and the next call reads them again
+        _SCAN_MEMO.clear()
+    for p in ps:
         try:
             s = os.stat(str(p))
         except OSError:
@@ -743,7 +746,6 @@ def inbox_index(sdir, save=False):
         if e is None:
             raw = read_inbox_file(p) or b""
             e = {"n": len(ID_ROW.findall(raw)), "st": dict(collections.Counter(m.decode("ascii") for m in STATE_RE.findall(raw))), "size": s.st_size, "mt": s.st_mtime_ns}
-            _SCAN_MEMO.clear() if len(_SCAN_MEMO) > 64 else None
             _SCAN_MEMO[k] = e
         out[p.name] = e
         dirty = True
