@@ -1,4 +1,4 @@
-# <Task title> — kickoff (<YYYY-MM-DD>, written by /make-prompt, mode: interview | quick)
+# <Task title> — kickoff (<YYYY-MM-DD>, written by /smartuse:make-prompt, mode: interview | quick)
 
 ## 1. Where things are (verified <date>)
 - Work repo: <path> — open Claude THERE. Branch <branch>. Gates that apply: <the rules from CLAUDE.md that bite here>.

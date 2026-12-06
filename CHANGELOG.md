@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 (unreleased) — "first run and the skills that broke"
+Found by the 1.0.0 live smoke test (14 headless sessions) and a user-side audit. No hook changed; heartbeat-test (it pins the skill grants) passes.
+- **`/smartuse:reply-style show` ran 0 turns headless.** Its three `!` lines used pipes and `|| echo` on paths under `~/.claude`, and Claude Code refused them ("requires approval"). They are now one read-only helper, `hooks/reply-state.py --show`, under one grant. Rerun headless on haiku: 2 turns, the style table printed, 0 denials.
+- **`/smartuse:ledger` told the user "blocked, approve read access" instead of `ledger: empty`** (2 of 2 runs). The empty-state rule came last and the text pointed at `ledger.jsonl`, so haiku went to read files. The skill now says the command already ran, puts the empty case first and tells the model to read nothing. Rerun on an empty ledger, haiku, 2 of 2: `ledger: empty (no task recorded yet)` plus one sentence. `receipts` and `track` use the same `$ARGUMENTS` pattern and already passed live; unchanged.
+- **`make-prompt dry` wrote under `~/.claude/tmp`, a folder Claude Code refuses to write.** It now writes `scratch/make-prompt/<task>/` when the repo's `.gitignore` lists `scratch/`, else `<session scratchpad or /tmp>/smartuse/make-prompt/<task>/`, and the report names the path. Rerun: saved, path printed. (Its first draft probed the temp folder with a `${...}` in a `!` line; Claude Code refuses that, so the probe is gone.)
+- **`living-docs` forked a Sonnet run to say "no docs root, skipping"** ($0.088). Its description now says to invoke it only when the repo has a docs root, and its first step is a `!` probe that stops before any work. The fork itself still costs a run when someone invokes it (rerun $0.075); the saving is that Claude no longer invokes it in repos without a docs root. Author-stack words (stored-procedure, resx, layer names, the svn folder defaults) are gone from the skill and its template; svn now needs the adapter to name its folders.
+- **Skill descriptions: 6,035 to 1,992 characters** (nine skills, `description` plus `when_to_use`; the 4,839 to 1,798 that appear in every session, since `run-plan` is manual-only). The cut text moved into the bodies. `track`'s description no longer tells Claude to search in repos where track is off.
+- **`/smartuse:<name>`** everywhere the skills and the catalogue said `/make-prompt`, `/run-plan`, `/living-docs` or `/reply-style`.
+- **README first run.** A 4-step quick start (install, restart, `/smartuse:doctor`, `/smartuse:status install`) with make-prompt's measured cost and the update command; "0 model tokens" now says "to compute"; track's real cost (digest up to 9,000 characters, a gate block when a message is left unfiled) and a copy-paste block to switch it on; three lines for "a guard blocked something I wanted".
+- **Stale lines fixed:** `docs/REFERENCE.md` (old opening dropped, case count, the hooks list), `plugins/smartuse/README.md` (11 eval cases), `docs/STATUS.md`, README "road to 1.0".
+- Not done here (audit, for later): track's answered-twice block, monthly inbox files, the status line that survives updates, per-session status files.
+
 ## 1.0.0 — 2026-12-07, "1.0"
 smartuse 1.0: the releases from 0.2.0 (2026-10-15) to 0.9.0 in one place. Nothing in the plugin changed since 0.9.0; this entry is the release notes, and every release keeps its own entry below.
 

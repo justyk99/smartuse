@@ -19,12 +19,16 @@
 ![demo: one line in, kickoff out, the receipts table](docs/media/demo.gif)
 <p align="center"><sub>Replay of the real 2026-10-21 bench run (<code>bench/results-example/2026-10-21-csv-export/</code>); rendered from the captured output by <code>scripts/render-demo.py</code>, nothing mocked.</sub></p>
 
-## Install (30 seconds)
+## Quick start (4 steps)
 
-```text
-/plugin install smartuse --marketplace justyk99/smartuse
-```
-Or from your shell: `claude plugin marketplace add justyk99/smartuse && claude plugin install smartuse@smartuse`. Then type `/smartuse:make-prompt <one line about the work>`.
+1. Install, in Claude Code: `/plugin install smartuse --marketplace justyk99/smartuse`. From your shell instead: `claude plugin marketplace add justyk99/smartuse && claude plugin install smartuse@smartuse`.
+2. Restart Claude Code (the hooks load at start).
+3. `/smartuse:doctor` proves the hooks are live: every line should say PASS.
+4. `/smartuse:status install` puts the one-line heartbeat in your status line.
+
+Then try `/smartuse:make-prompt <one line about the work>`. It is the costliest skill: `quick` mode took 0.9 to 1.8 minutes and 3.1k to 3.9k output tokens on three real asks (see [Measured](docs/REFERENCE.md#measured)).
+
+Update later: `claude plugin marketplace update smartuse && claude plugin update smartuse@smartuse`, then restart.
 
 It needs Claude Code 2.1.332 or newer and Python 3.9 or newer. Without Python the hooks cannot run, the session starts anyway, and the session start says so. On Windows it also needs Git Bash (see [Windows](docs/REFERENCE.md#windows)).
 
@@ -38,15 +42,20 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 `file-guard` keeps the adapter (`.claude/smartuse.local.md`, the file that holds your per-repo settings), the pin file, the launcher's remembered interpreter, the paid-run counter and the session transcripts read-only for the model.
 **Switch.** On at the light level by default. `/plugin configure smartuse@smartuse` sets Strict guards, Rules off and Wait gate; Claude cannot change them for itself. See [Switches](docs/REFERENCE.md#switches).
 
+**A guard blocked something you wanted?** Three ways out:
+- Run the command yourself in the chat with `! <command>`, as the denial's own text says.
+- Switch the rule off: `/plugin configure smartuse@smartuse` → Rules off → the name in `[rule <name>]`. A few rules are always on and say so in the denial.
+- Claude cannot switch a guard off for itself.
+
 ### The heartbeat: `status`
 **Problem.** A long run goes quiet, and you cannot tell if Claude is working, waiting or stuck.
-**What you see.** `/smartuse:status` prints one line, for example `working · waiting on agent: general-purpose 4m12s · step 3/6 build·opus "tests"`, `waiting on you · 3m`, `NEEDS YOU: which rounding rule?`, `STOPPED · handed off 20:41 (builder) — nothing will wake this session` or `stalled? no activity 6m`. 0 model tokens.
+**What you see.** `/smartuse:status` prints one line, for example `working · waiting on agent: general-purpose 4m12s · step 3/6 build·opus "tests"`, `waiting on you · 3m`, `NEEDS YOU: which rounding rule?`, `STOPPED · handed off 20:41 (builder) — nothing will wake this session` or `stalled? no activity 6m`. 0 model tokens to compute; showing it in a chat costs a few tokens.
 **Switch.** Always on. `/smartuse:status install` puts it in the terminal status line. The wait gate (off by default; on in Strict, or with the Wait gate option) blocks, once, a hand-off with nothing armed to wake the session.
 
 ### Recall after a compaction: `recall`
 **Problem.** A compaction is when Claude Code shrinks a long chat into a summary. After it, Claude may send work from the summary alone, and the summary is not a source.
 **What you see.** A send command (`publish: python send.py`) or an upload tool is denied until every source file has been read again: `bash-guard: fresh-source — 2 of 3 sources not opened since the last compaction (14:02): photos/a.jpg, photos/b.jpg. Open each with Read, then retry. Nothing was sent.` At the squeeze the summarizer is told to keep the source paths and your last prompts verbatim. Right after it, Claude is told which files to reopen, and the status line counts squeezes (`· squeezed 2× (last 14:02)`). At session start Claude gets the first lines of your `handoff:` note, and a stale line when it is older than the last commit.
-**Switch.** Always on. The gate needs `sources:` plus `publish:` or `publish_tools:` in `.claude/smartuse.local.md`; the session-start note needs `handoff:`. See [Configure per repo](docs/REFERENCE.md#configure-per-repo-optional). 0 model tokens.
+**Switch.** Always on. The gate needs `sources:` plus `publish:` or `publish_tools:` in `.claude/smartuse.local.md`; the session-start note needs `handoff:`. See [Configure per repo](docs/REFERENCE.md#configure-per-repo-optional). 0 model tokens to compute.
 
 ### Memory that survives: `track` (opt-in)
 **Problem.** An idea you give in chat is lost when the session is compacted, cleared or resumed. A session can also say "recorded" and not have recorded it.
@@ -58,7 +67,15 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 - *Backfill.* `/smartuse:track backfill [days]` keeps your old messages from the transcripts Claude Code still holds for this repo, searchable only. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default), so run it before they go.
 - *Progress page.* `docs/track/PROGRESS.md` is one phone-sized page: what finished, now and next, and your ideas with their state.
 
-**Switch.** Off until you add one line to `.claude/smartuse.local.md` (only you can write that file; Claude cannot): `track: docs/track`. `track: off` or no line means off. No second AI and no second session; 0 model tokens. `/smartuse:track` lists the unfiled messages and runs nine checks. Full detail: [Track in full](docs/REFERENCE.md#track-in-full).
+**Switch.** Off until you add one line, `track: docs/track`, to the adapter `.claude/smartuse.local.md` (only you can write that file; Claude cannot). `track: off` or no line means off. No second AI and no second session; 0 model tokens to compute.
+**Cost.** At each session start the digest adds up to 9,000 characters to the context. A reply that leaves one of your messages unfiled is sent back to file it (a gate block, at most twice per turn), which costs one more model turn each time.
+To switch it on, type this in your own terminal in the repo (no restart: capture starts with your next message, the digest at the next session start):
+```bash
+mkdir -p .claude
+echo 'track: docs/track' >> .claude/smartuse.local.md
+echo '.claude/*.local.md' >> .gitignore
+```
+`/smartuse:track` lists the unfiled messages and runs nine checks. Full detail: [Track in full](docs/REFERENCE.md#track-in-full).
 
 ### One line in, a kickoff out: `make-prompt`
 **Problem.** A planner needs paths, owners, absolute dates, non-goals, gated deliverables and open questions with owners. Nobody types that by hand every time. Half of it is in your repo; the other half is in your head.
@@ -73,12 +90,12 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 ### Receipts and ledger: `receipts`, `ledger`
 **Problem.** You cannot tell what a run, or a single plan step, cost.
 **What you see.** `/smartuse:receipts [task]` prints one row per plan step: `# · step · tier · model · override · outcome · esc · verify · calls · in · out · check`, plus each model's share of agent output. Tokens come from a hook, never estimated. `/smartuse:ledger [N | task word | all]` shows every run's minutes, fresh and cached input, output tokens and self-check, with medians, and under it the steps of each run-plan run.
-**Switch.** Always on; a Stop hook writes the lines from the session transcript. 0 model tokens.
+**Switch.** Always on; a Stop hook writes the lines from the session transcript. 0 model tokens to compute; showing the table in a chat costs tokens.
 
 ### Docs that follow the code: `living-docs`
 **Problem.** Feature docs go stale after a commit.
-**What you see.** After a commit it makes, Claude calls `living-docs`. For your own commits run `/smartuse:living-docs <task-folder> <commit>`, or add that line to your commit procedure. It writes `DEV.md` (developers) and `USER.md` (operators) per feature, only the sections the diff touched, from the diff and the task notes. It runs forked on a cheaper model.
-**Switch.** Claude calls it after its own commits; you run it for yours.
+**What you see.** After a commit it makes, in a repo that has a docs root (a `docs/` folder or a `docs_root:` in the adapter), Claude calls `living-docs`; elsewhere it does not. For your own commits run `/smartuse:living-docs <task-folder> <commit>`, or add that line to your commit procedure. It writes `DEV.md` (developers) and `USER.md` (operators) per feature, only the sections the diff touched, from the diff and the task notes. It runs forked on Sonnet, so even a skip costs a model run: that is why Claude is told not to call it without a docs root.
+**Switch.** Claude calls it after its own commits when there is a docs root; you run it for yours.
 
 ### Reply styles: `reply-style`
 **Problem.** Claude's replies are too long, too technical or too thin for you.
@@ -87,7 +104,7 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 
 ### Proof it is on: `doctor`
 **Problem.** "Is smartuse working?"
-**What you see.** `/smartuse:doctor` checks Python, the registered hooks, the heartbeat, `bash-guard` and `file-guard`, each PASS or FAIL with the fix, plus the guard level and any rules switched off. Claude tries one harmless canary per guard; a live guard denies it. Since 0.7.9 a last line `!-line guard:` says whether a skill's `!` lines reach the guard (`live`, `not live` or `unclear`). Since 0.8.0 a `tracking:` line says `off`, `on`, `PASS` or `FAIL`. 0 model tokens.
+**What you see.** `/smartuse:doctor` checks Python, the registered hooks, the heartbeat, `bash-guard` and `file-guard`, each PASS or FAIL with the fix, plus the guard level and any rules switched off. Claude tries one harmless canary per guard; a live guard denies it. Since 0.7.9 a last line `!-line guard:` says whether a skill's `!` lines reach the guard (`live`, `not live` or `unclear`). Since 0.8.0 a `tracking:` line says `off`, `on`, `PASS` or `FAIL`. 0 model tokens to compute; it makes two harmless denied calls, which show as denials in logs.
 **Switch.** Run it whenever nothing seems to happen.
 
 ## Honest limits
@@ -119,7 +136,7 @@ They take out the plugin: its hooks, skills and styles. Restart Claude Code afte
 - [docs/REFERENCE.md](docs/REFERENCE.md): the full skill and hook tables, Switches, Track in full, Measured, Windows, Configure per repo, Uninstall, What it reads and writes, the repository map, the release history.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version.
 - [SECURITY.md](SECURITY.md): what the guards see and do not see; security reports go here.
-- [docs/ROADMAP.md](docs/ROADMAP.md): the road to 1.0.
+- [docs/ROADMAP.md](docs/ROADMAP.md): what shipped on the way to 1.0, and what comes next.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issues and PRs are welcome. Every change to a hook needs its test (`plugins/smartuse/hooks/tests/`); `bash plugins/smartuse/hooks/tests/all.sh` runs every suite.
 
 ## Credits and prior art

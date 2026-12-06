@@ -1326,7 +1326,7 @@ TABLE = {
     "living-docs": ["ledger.py --state-dir --create", "ledger.py --put pending.json *"],
     "make-prompt": ["ledger.py --state-dir --create", "ledger.py --put pending.json *", "watch.py --git origin *"],
     "run-plan": ["ledger.py --state-dir --create", "ledger.py --put routing.json *", "ledger.py --put pending.json *", "ledger.py --unit *", "ledger.py --run *", "ledger.py --get routing.json", "ledger.py --receipts *"],
-    "reply-style": [],
+    "reply-style": ["reply-state.py --show"],   # 1.0.1: the live context is one read-only helper, not three piped shell lines
     "track": ["track.py --skill *"],   # 0.8.1: one grant (find, show, backfill and the old list + check all go through --skill)
 }
 def frontmatter(text):
