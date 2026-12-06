@@ -3,15 +3,13 @@ name: status
 description: "Show whether Claude is working, waiting, stopped or stalled, in one line from the heartbeat hook; `install` adds it to the status line. Use for 'are you still working', 'is it stuck', 'status'."
 argument-hint: "[install]"
 allowed-tools:
-  - 'Bash(bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py" --line)'
+  - 'Bash(bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py" --line *)'
   - 'Bash(echo *)'
-  - Read
-  - Edit
 ---
 
 # status — the heartbeat (deterministic, 0 model tokens to compute)
 
-!`bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py" --line || true`
+!`bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/heartbeat.py" --line ${CLAUDE_SESSION_ID} || true`
 
 Plugin root (absolute): !`echo "${CLAUDE_PLUGIN_ROOT}"`
 
@@ -25,18 +23,20 @@ Print the heartbeat line above verbatim as your first line — that one line, un
 - `· 2 unfiled` = this repo tracks; 2 of your messages are kept and not filed yet; `/smartuse:track` lists them.
 - `· step 2/5 build·opus "…"` = the run-plan step running now; `· loop block 1/6` = the until-done gate's block count; `session ended` = the session closed; `no activity recorded` = the hooks have not fired for this repo yet (restart Claude Code after installing the plugin).
 
-Then say it plainly, in one or two lines: the live answer — while Claude works, or after it stopped — is the status line (`/smartuse:status install`), or this command run from a plain shell, not from Claude: `bash "<plugin root>/hooks/py.sh" "<plugin root>/hooks/heartbeat.py" --line` (write it out with the plugin root printed above). Never a second Claude session in the same repo: its own events overwrite this repo's status file.
+Then say it plainly, in one or two lines: the live answer — while Claude works, or after it stopped — is the status line (`/smartuse:status install`), or this command run from a plain shell, not from Claude: `bash "<plugin root>/hooks/py.sh" "<plugin root>/hooks/heartbeat.py" --line` (write it out with the plugin root printed above). The line above is this session's own (the command is given this session's id); a plain shell run has no id and shows the last session that wrote in the repo.
 
-Data: `~/.claude/smartuse/projects/<key>/status.json` (`<key>` is derived from the repo's full path), written by the heartbeat hook on every event (0 tokens, one Python start per event: ~55 ms on Linux, more on Windows, where a start can take seconds; `py.sh` probes for an interpreter once and remembers it; since 0.6.1 the tool-event handlers run in the background, so Claude never waits on them). `· N rules off` at the end means guard rules were switched off in `/plugin configure`; `/smartuse:doctor` prints the level. One status file per repo: the last session that writes it wins.
+Data: `~/.claude/smartuse/projects/<key>/status.json` (`<key>` is derived from the repo's full path), written by the heartbeat hook on every event (0 tokens, one Python start per event: ~55 ms on Linux, more on Windows, where a start can take seconds; `py.sh` probes for an interpreter once and remembers it; since 0.6.1 the tool-event handlers run in the background, so Claude never waits on them). `· N rules off` at the end means guard rules were switched off in `/plugin configure`; `/smartuse:doctor` prints the level. Since 1.0.5 each session also has its own file, `status-<first 12 characters of its id>.json`, beside `status.json` (which the last session to write still owns, for older readers); files not written for 7 days are removed at the next session start.
 
 ## install — only when `$ARGUMENTS` contains `install`
 
-Print exactly this snippet with `<abs path>` replaced by the plugin root printed above (an absolute path — never the plugin-root variable, which is not set for a status-line command; on Windows write it with forward slashes, `C:/Users/...`, so the JSON needs no escaping). `py.sh` runs the hook with `python3`, else `python`, else `py -3` — on a stock Windows install `python3` is only the Microsoft Store stub:
+Print exactly this snippet. It names no plugin folder: `~/.claude/smartuse/statusline.sh` is a small fixed launcher that the heartbeat hook writes at every session start and that finds the current plugin folder each time it runs (no folder found: an empty line, exit 0), so `claude plugin update` needs no change here. `py.sh` then runs the hook with `python3`, else `python`, else `py -3` — on a stock Windows install `python3` is only the Microsoft Store stub:
 
 ```json
-{"statusLine": {"type": "command", "command": "bash \"<abs path>/hooks/py.sh\" \"<abs path>/hooks/heartbeat.py\" --statusline", "padding": 2, "refreshInterval": 5}}
+{"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh", "padding": 2, "refreshInterval": 5}}
 ```
 
-Say what it shows (`[Opus] ctx 34% · $1.23 · working · last Bash 4s · 3 calls this turn`; `refreshInterval` re-renders every 5 s, so the counters move without new events) and then OFFER: "Add it to ~/.claude/settings.json now? (yes/no)". Only after the user says yes: Read `~/.claude/settings.json`, merge the `statusLine` key into the existing object with the Edit tool (keep every other key; create the file with that single key if it does not exist; if a `statusLine` already exists, show the old value first and ask again), then tell the user to restart Claude Code. Never edit the file silently. The subagent rows in the UI (`subagentStatusLine`: `step 2 build·opus · general-purpose · 1m15s · 12.3k tok`) ship with the plugin's own settings.json and need no install.
+The launcher exists once a session has started with plugin 1.0.5 or newer: if `~/.claude/smartuse/statusline.sh` is not there yet, say so and tell the user to restart Claude Code once first. A status line that still names a plugin folder (`.../smartuse/<version>/hooks/heartbeat.py`) is the old form: `/smartuse:doctor` warns about it, and the user replaces it with the line above. This skill only prints the line; it never edits the user's settings by itself.
+
+Say what it shows (`[Opus] ctx 34% · $1.23 · working · last Bash 4s · 3 calls this turn`; `refreshInterval` re-renders every 5 s, so the counters move without new events) and then tell the user to paste the `statusLine` key into their own Claude Code user settings file (`~/.claude/settings.json`, replacing an old `statusLine` there) and restart Claude Code. Never edit that file yourself. The subagent rows in the UI (`subagentStatusLine`: `step 2 build·opus · general-purpose · 1m15s · 12.3k tok`) ship with the plugin's own settings.json and need no install.
 
 Without `install` in `$ARGUMENTS`: add one line — "`/smartuse:status install` prints the status-line snippet."

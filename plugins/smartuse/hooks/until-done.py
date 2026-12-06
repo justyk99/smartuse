@@ -260,7 +260,9 @@ def run_check(check, argv, project, prior):
         return "", None
     argv0, argv = argv[0], [exe or argv[0]] + argv[1:]
     try:
-        cp = subprocess.run(argv, shell=False, cwd=str(project), capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+        # r105 f14: stdin on the null device (the hook's own pipe is not the check's) and CI=1 (a watch-mode runner such as `npm test` exits instead of waiting for 300 s); the rest of the environment is kept
+        cp = subprocess.run(argv, shell=False, cwd=str(project), capture_output=True, encoding="utf-8", errors="replace", timeout=300,
+                            stdin=subprocess.DEVNULL, env={**os.environ, "CI": "1"})
     except subprocess.TimeoutExpired:
         return f"check timed out: `{check}`", None
     except FileNotFoundError:

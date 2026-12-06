@@ -175,6 +175,8 @@ smartuse: Python 3 was not found (tried python3, python, py -3). Its guards, gat
 ```
 With Strict guards on, a guarded call is refused with a similar sentence instead of passing silently.
 
+**No bash.** Every hook command in `hooks.json` starts with `bash`, and so do the skills' `!` lines. On Linux or macOS with no `bash` on the PATH (and on Windows without Git for Windows) no hook runs, nothing blocks, and no sentence is printed: the guards, gates and status line are off, and `/smartuse:doctor` cannot run either. Install bash, restart Claude Code, then run `/smartuse:doctor`: no output at all from it means bash or Python is missing.
+
 ## Configure per repo (optional)
 `.claude/smartuse.local.md` with YAML frontmatter: `vcs`, `task_root`, `archive_root`, `docs_root`, `task_template`, `svn_flags`, `author`, `jira_cli`, `check` (the runnable check `run-plan --until-done` must pass), `wait_gate` (`off` switches the wait gate off for this repo, even in Strict or with the Wait gate option on). Without the file the skills detect git/svn and the usual folders.
 
@@ -223,7 +225,7 @@ What stays, because Claude Code does not know about it. Delete what you want gon
 |---|---|---|
 | **The state folder**: every file in the table below | `~/.claude/smartuse/` (under `HOME`; on Windows your user folder, or the `HOME` you set) | `rm -r ~/.claude/smartuse` in a Bash shell (Git Bash on Windows, macOS, Linux) · `Remove-Item -Recurse $HOME\.claude\smartuse` in PowerShell |
 | A reply style you installed with `/smartuse:reply-style` | `~/.claude/output-styles/<name>.md` (`.claude/output-styles/` in a repo, if you used `--project`); `<name>` is one of `lcd` · `bluf` · `engineer` · `teacher` · `minimal` · `plain` · `memo` | delete the file you chose, and delete the `"outputStyle"` key in `~/.claude/settings.json` (in `.claude/settings.local.json` for `--project`) or run `/output-style Default` |
-| The status line, if you ran `/smartuse:status install` and said yes | the `statusLine` key of `~/.claude/settings.json`, its command names `heartbeat.py --statusline` | delete that key |
+| The status line, if you pasted the line `/smartuse:status install` prints | the `statusLine` key of `~/.claude/settings.json`; since 1.0.5 its command is `bash ~/.claude/smartuse/statusline.sh` (before, it named one plugin folder's `heartbeat.py --statusline`, which `/smartuse:doctor` now warns about) | delete that key |
 | Each repo's track folder, only if you set `track:` | `docs/track/` (or the folder your `track:` line names): the record, the page and the archive | they are your files once written: delete the folder, or leave it. Take out the `track:` line to stop `track` from writing there. They are not in the state folder |
 | Each repo's adapter | `.claude/smartuse.local.md` | you wrote it (smartuse never creates it): delete it, or leave it, nothing reads it without the plugin |
 | The trust file, only if you pinned a `bash <script>` check (Linux and macOS; Windows has none) | `/etc/smartuse/trusted-checks.json` | `sudo rm /etc/smartuse/trusted-checks.json`, then `sudo rmdir /etc/smartuse` |
@@ -239,7 +241,7 @@ Since 0.7.5 the hooks start in Python's isolated mode wherever that Python accep
 
 | Hook | Reads |
 |---|---|
-| `heartbeat` | its own state folder: `status.json`, `routing.json`, `wait.json`, and with track on `track.json`; the adapter's `track:` line, and a worktree's `.git` file and `gitdir` to find the main checkout's state folder. Of an event it keeps the tool name, ids, agent type and times, never a tool's arguments, file contents or prompts. `--doctor` also reads the plugin's `plugin.json` and `hooks.json`, and looks for the name `paid-runs.json` in the project's two possible state folders (never its content) |
+| `heartbeat` | its own state folder: `status.json` and one `status-<sid>.json` per session, `routing.json`, `wait.json`, and with track on `track.json`; the adapter's `track:` line, and a worktree's `.git` file and `gitdir` to find the main checkout's state folder. Of an event it keeps the tool name, ids, agent type and times, never a tool's arguments, file contents or prompts. `--doctor` also reads the plugin's `plugin.json` and `hooks.json` and the `statusLine` key of `~/.claude/settings.json` (read only; it warns when that command names one plugin folder), and looks for the name `paid-runs.json` in the project's two possible state folders (never its content) |
 | `ledger` | the session transcript and the session's agent transcripts (to sum token usage since the skill's `started_at`), `pending.json`, `routing.json` |
 | `until-done` | `routing.json`; the `check:` line of the adapter; on Linux and macOS `/etc/smartuse/trusted-checks.json` and the pinned script |
 | `wait-gate` | the session transcript (one pass); `wait_gate:` in the adapter; `.git/HEAD` for the branch name |
@@ -257,7 +259,9 @@ On Windows, the seven hooks that name the state folder may also read one registr
 | File | Holds | Written by |
 |---|---|---|
 | `ledger.jsonl` | one line per run, all repos | `ledger` (Stop) |
-| `projects/<key>/status.json` | the heartbeat: what Claude is doing now | `heartbeat` (every event) |
+| `projects/<key>/status.json` | the heartbeat: what Claude is doing now (the last session to write in the repo) | `heartbeat` (every event) |
+| `projects/<key>/status-<sid>.json` | the same, one file per session (`<sid>` = the first 12 characters of the session id); files not written for 7 days are removed at the next session start | `heartbeat` (every event) |
+| `statusline.sh`, `plugin-root` | the status line's fixed launcher and the plugin folder it runs; rewritten at every session start, only when they differ | `heartbeat` (SessionStart) |
 | `projects/<key>/status.lock` | the heartbeat's write lock | `heartbeat` |
 | `projects/<key>/routing.json` | the active or latest run-plan run | `ledger.py --put` (run-plan); `ledger` adds agent tokens, `until-done` the block count |
 | `projects/<key>/receipts.jsonl` | one line per agent | `ledger` (SubagentStop) |

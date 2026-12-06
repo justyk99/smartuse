@@ -22,8 +22,14 @@ name>/, is shared by every repo of that name and is never used, even while the k
   entries older than 3 h are ignored when rendering) · agents_done · notification (idle_prompt | permission_prompt | null;
   Notification sets, UserPromptSubmit / PreToolUse / PostToolUse / Stop clear) · ended + end_reason (SessionEnd).
 SessionStart resets the file for the new session (counters at 0) — except source "compact" of the same session, which
-keeps the state (an agent may be mid-flight). An event whose session_id differs from the file's starts fresh: ONE FILE
-PER REPO, LAST WRITER WINS — two sessions in the same repo overwrite each other's line (session_id says whose it is).
+keeps the state (an agent may be mid-flight). Since 1.0.5 (m1) each session also has its own file beside it, status-<first 12 characters of
+its id>.json: an event continues its own session's file, and status.json is written as before with the same state, so it holds the last
+writer's session (for older readers and for a reader with no session id). `--statusline` (the session_id on stdin) and `--line <sid>` /
+`--json <sid>` read their own session's file and fall back to status.json; a file not written for 7 days is removed at the next SessionStart.
+SessionStart also keeps ~/.claude/smartuse/statusline.sh (a fixed launcher: it runs the current plugin folder, none found -> one empty
+line, exit 0) and plugin-root (this plugin folder) current, written only when the bytes differ (M7). `--doctor` adds a `statusline: WARN`
+line when the owner's status line command names heartbeat.py by a plugin folder's path (it reads the user settings file, never writes it).
+An event of a session that has no file of its own yet starts fresh when status.json belongs to another session.
 A SessionEnd of another session never overwrites the live one. Stop sets turn_ended unless the until-done gate will
 refuse the stop (active until_done run with units pending / running / fail, no needs_human, blocks < max_blocks;
 stop_hook_active plays no part, the gate ignores it too) — then the turn continues and the line stays "working".
@@ -85,6 +91,20 @@ KNOWN_RULES = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open"
 FLOOR_RULES = ("human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged")
 STALE_AGENT_S = 3 * 3600
 PREFIX = "smartuse · "
+SESSION_KEEP_S = 7 * 86400   # a per-session status file (status-<sid>.json) not written for 7 days is pruned at the next SessionStart
+LAUNCHER = """# smartuse status line launcher. The heartbeat hook rewrites this file at every session start: do not edit it.
+# It runs the current smartuse plugin folder, so a plugin update needs no change in the owner's settings. No folder found: one empty line, exit 0.
+case "$0" in */*) d=${0%/*};; *) d=.;; esac
+r=
+[ -f "$d/plugin-root" ] && IFS= read -r r < "$d/plugin-root"
+r=${r%$'\\r'}
+if [ ! -f "$r/hooks/heartbeat.py" ]; then
+  r=
+  for c in "$HOME"/.claude/plugins/cache/*/smartuse/*; do [ -f "$c/hooks/heartbeat.py" ] && r=$c; done
+fi
+[ -n "$r" ] || { echo; exit 0; }
+exec bash "$r/hooks/py.sh" "$r/hooks/heartbeat.py" --statusline
+"""
 
 
 def utcnow():
@@ -235,6 +255,58 @@ def state_dir(project, create=False):
     if create:
         d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def sid_file(sid):
+    """status-<sid>.json, the file of one session: the first 12 characters of its id, any character outside [A-Za-z0-9_-] -> "-" (short enough
+    for the 49-character bound of fit_key). "" when the event has no usable session id."""
+    return ("status-" + re.sub(r"[^A-Za-z0-9_-]", "-", sid)[:12] + ".json") if isinstance(sid, str) and sid else ""
+
+
+def read_status(sdir, sid=None):
+    """status.json, unless it belongs to another session than `sid` and `sid` has a file of its own that holds that same session_id (m1, 1.0.5)."""
+    shared, name = read_dict(sdir / "status.json"), sid_file(sid)
+    if name and isinstance(shared, dict) and shared.get("session_id") != sid:
+        own = read_dict(sdir / name)
+        if own is not None and own.get("session_id") == sid:
+            return own
+    return shared
+
+
+def prune_sessions(sdir, now_ts):
+    try:
+        for f in sdir.glob("status-*.json"):
+            try:
+                if now_ts - f.stat().st_mtime > SESSION_KEEP_S:
+                    f.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def write_launcher():
+    """M7 (1.0.5): the fixed launcher statusline.sh and plugin-root (this plugin folder, forward slashes) in the state root, written only when the
+    bytes differ, as bytes with a plain newline (a text write would put CR LF in a bash script on Windows). Never raises."""
+    try:
+        base = HOME / ".claude" / "smartuse"
+        root = pathlib.Path(__file__).resolve().parent.parent.as_posix()
+        for name, text in (("statusline.sh", LAUNCHER), ("plugin-root", root + "\n")):
+            data, f = text.encode("utf-8"), base / name
+            try:
+                if f.read_bytes() == data:
+                    continue
+            except OSError:
+                pass
+            base.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
+            tmp.write_bytes(data)
+            try:
+                os.replace(tmp, f)
+            except OSError:
+                tmp.unlink()
+    except Exception:
+        pass
 
 
 def read_json(path):
@@ -482,12 +554,25 @@ def on_event():
         now = utcnow()
         sdir = state_dir(project_dir(data), create=True)
         path = sdir / "status.json"
+        sid = data.get("session_id")
+        own_path = sdir / sid_file(sid) if sid_file(sid) else None
         fd = lock(sdir)
         msg = ""
         try:
-            st = apply(read_dict(path), ev, data, now, sdir)
+            shared = read_dict(path)
+            own = read_dict(own_path) if own_path else None
+            if own is not None and own.get("session_id") != sid:
+                own = None
+            # status.json stays the first source (as before); another session's line in it hands this session over to its own file
+            st = apply(own if own is not None and isinstance(shared, dict) and shared.get("session_id") != sid else shared, ev, data, now, sdir)
             if st is not None:
-                write_json(path, st)
+                if own_path:
+                    write_json(own_path, st)   # m1: this session's own state, whoever else writes in this repo
+                if not (own is not None and ev == "SessionEnd" and shared is not None and shared.get("session_id") != sid):   # a dying session never overwrites the live one
+                    write_json(path, st)
+                if ev == "SessionStart":
+                    prune_sessions(sdir, now.timestamp())
+                    write_launcher()
                 if ev == "SessionStart" and data.get("source") != "compact":   # the one line a hook run may print: which rules the owner has switched off
                     off = rules_off(st.get("config"))
                     msg = ("smartuse: rules off: " + ", ".join(off)) if off else ""
@@ -755,12 +840,12 @@ def live_track(sdir):
     return t if isinstance(u, int) and not isinstance(u, bool) and u >= 0 else None
 
 
-def render(sdir, now=None, name=None, project=None):
+def render(sdir, now=None, name=None, project=None, sid=None):
     """-> {"state", "line" (with the smartuse prefix), "short" (without), "status"}; name = the repo folder name for the
     "no activity" line (the state dir's name by default, which is the path key)."""
     now = now or utcnow()
     r = active_routing(sdir)
-    st = read_dict(sdir / "status.json")
+    st = read_status(sdir, sid)
     flag, state = "", ""
     if r and r.get("needs_human"):
         state, body = "needs_human", "NEEDS YOU: " + oneline(r["needs_human"], 80)
@@ -967,8 +1052,20 @@ def doctor_lines(sdir, now=None, project=None):
         gone = (f"delete ~/.claude/smartuse/projects/{left[0]} with rm -rf in Git Bash (Windows PowerShell 5.1 and rd left a folder that long in place)"
                 if n_left > LEFT_RM_OVER else f"delete {left[0]}")   # 0.7.4 F2c (E1e): past 244 characters only rm -rf in Git Bash took such a folder away
         out.append(f"state folder: FAIL · the paid counter is in {left[0]} ({n_left} characters), but smartuse now uses {left[1]}, which holds none: the paid check refuses every paid run: turn Windows long paths back on (the count carries on), or {gone} (the count starts again; its receipts go with it)")
+    sl = statusline_warn()
+    if sl:
+        out.append(sl)
     out.append(tracking_line(track_sdir(project)))
     return out
+
+
+def statusline_warn():
+    """M7 (1.0.5): the owner's status line (the Claude Code user settings file, read only) runs heartbeat.py by a plugin folder's path: an update leaves that folder behind. "" otherwise."""
+    cmd = ((read_dict(HOME / ".claude" / "settings.json") or {}).get("statusLine") or {})
+    cmd = cmd.get("command") if isinstance(cmd, dict) else None
+    if isinstance(cmd, str) and "heartbeat.py" in cmd:
+        return "statusline: WARN · your status line runs heartbeat.py from one plugin folder, and a plugin update leaves that folder behind (old code or a blank line): run /smartuse:status install and paste the line it prints"
+    return ""
 
 
 def tracking_line(tsdir):
@@ -999,7 +1096,7 @@ def statusline():
     ws = data.get("workspace") if isinstance(data.get("workspace"), dict) else {}
     cwd = native_path(ws.get("project_dir") or ws.get("current_dir") or data.get("cwd")) or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     proj = pathlib.Path(str(cwd))
-    hb = render(state_dir(proj), name=proj.name, project=proj)
+    hb = render(state_dir(proj), name=proj.name, project=proj, sid=data.get("session_id"))
     head = []
     model = data.get("model") if isinstance(data.get("model"), dict) else {}
     if model.get("display_name"):
@@ -1062,13 +1159,16 @@ def main():
         except Exception:
             pass
     args = sys.argv[1:]
+    def sid_arg(opt):   # `--line <session id>`: the id after the option, when it is one word and not another option
+        i = args.index(opt) + 1
+        return args[i] if i < len(args) and args[i] and not args[i].startswith("-") else None
     if "--line" in args:
-        print(render(cli_sdir(), name=project_dir().name, project=project_dir())["line"])
+        print(render(cli_sdir(), name=project_dir().name, project=project_dir(), sid=sid_arg("--line"))["line"])
     elif "--doctor" in args:
         print("\n".join(doctor_lines(cli_sdir(), project=project_dir())))
     elif "--json" in args:
         proj, sdir = project_dir(), cli_sdir()
-        hb = render(sdir, name=proj.name, project=proj)
+        hb = render(sdir, name=proj.name, project=proj, sid=sid_arg("--json"))
         print(json.dumps({**(hb["status"] or {}), "project": proj.name, "project_path": str(proj.resolve()), "state_dir": str(sdir),
                           "state": hb["state"], "line": hb["line"]}, indent=2, ensure_ascii=False))
     elif "--statusline" in args:
