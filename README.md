@@ -22,9 +22,9 @@
 ## Quick start (4 steps)
 
 1. Install, in Claude Code: `/plugin install smartuse --marketplace justyk99/smartuse`. From your shell instead: `claude plugin marketplace add justyk99/smartuse && claude plugin install smartuse@smartuse`.
-2. Restart Claude Code (the hooks load at start).
+2. Restart Claude Code (the hooks load at start). Every hook starts through `bash` and Python 3: on Linux without `bash` on the PATH (or Windows without Git for Windows) no hook runs and nothing says so ([No bash](docs/REFERENCE.md#windows)).
 3. `/smartuse:doctor` proves the hooks are live: every line should say PASS.
-4. `/smartuse:status install` puts the one-line heartbeat in your status line.
+4. `/smartuse:status install` prints the one line to paste into your settings for the heartbeat status line; it survives plugin updates.
 
 Then try `/smartuse:make-prompt <one line about the work>`. It is the costliest skill: `quick` mode took 0.9 to 1.8 minutes and 3.1k to 3.9k output tokens on three real asks (see [Measured](docs/REFERENCE.md#measured)).
 

@@ -1322,7 +1322,7 @@ TABLE = {
     "doctor": ["heartbeat.py --doctor"],
     "ledger": ["ledger.py --view *"],
     "receipts": ["ledger.py --receipts *"],
-    "status": ["heartbeat.py --line"],
+    "status": ["heartbeat.py --line *"],
     "living-docs": ["ledger.py --state-dir --create", "ledger.py --put pending.json *"],
     "make-prompt": ["ledger.py --state-dir --create", "ledger.py --put pending.json *", "watch.py --git origin *"],
     "run-plan": ["ledger.py --state-dir --create", "ledger.py --put routing.json *", "ledger.py --put pending.json *", "ledger.py --unit *", "ledger.py --run *", "ledger.py --get routing.json", "ledger.py --receipts *"],
@@ -2123,5 +2123,56 @@ sgo "$SCMD" '{}' "$POS" PATH="$D/stub" HOME="$D/home4"
 [ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$MISSING" ] && echo "PASS 0.7.9 F1 s6 POSIXLY_CORRECT: --say-missing with no interpreter, the sentence, exit 2" || { echo "FAIL 0.7.9 F1 s6 --say-missing: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
 sgo "$GSTART" '{}' "$POS" PATH="$D/stub" HOME="$D/home4" CLAUDE_PLUGIN_OPTION_STRICT=true
 [ "$SO" = "" ] && [ "$SR" = 2 ] && [ "$SE" = "$GUARDSAY" ] && echo "PASS 0.7.9 F1 s6 POSIXLY_CORRECT: --guard, Strict, no interpreter: the sentence, exit 2" || { echo "FAIL 0.7.9 F1 s6 --guard Strict: stdout '$SO' rc $SR stderr '$SE'"; fail=1; }
+
+# ===== r105 m1: one status file per session (status-<sid>.json) beside status.json; the status line and `--line <sid>` read their own session's file.
+PM="$D/projm"; mkdir -p "$PM"; PMW=$(wp "$PM"); KM=$(key "$PMW"); PD="$HOME/.claude/smartuse/projects/$KM"
+evm() { out=$(printf '%s' "$1" | CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py"; echo "rc=$?"); [ "$out" = "rc=0" ] || { echo "FAIL r105 hook printed or failed: $1 -> $out"; fail=1; }; }
+SA=aaaa1111-yk; SB=bbbb2222-yk; CMW="\"cwd\":\"$PMW\""
+mkevm() { printf '{"hook_event_name":"%s","session_id":"%s","tool_name":"Bash","tool_use_id":"%s",%s}' "$1" "$2" "$3" "$CMW"; }
+evm "$(mkevm SessionStart $SA x)"; evm "$(mkevm SessionStart $SB x)"; evm "$(mkevm UserPromptSubmit $SA x)"; evm "$(mkevm UserPromptSubmit $SB x)"
+evm "$(mkevm PreToolUse $SA a1)"; evm "$(mkevm PostToolUse $SA a1)"; evm "$(mkevm PreToolUse $SB b1)"; evm "$(mkevm PostToolUse $SB b1)"
+evm "$(mkevm PreToolUse $SA a2)"; evm "$(mkevm PostToolUse $SA a2)"
+sline() { printf '{"session_id":"%s",%s}' "$1" "$CMW" | py "$H/heartbeat.py" --statusline; }
+NF=$(ls "$PD" | grep -c '^status-.*\.json$' || true)
+[ "$NF" = 2 ] && echo "PASS r105 m1 two sessions in one repo: two per-session status files beside status.json" || { echo "FAIL r105 m1 expected 2 status-<sid>.json files, found $NF: $(ls "$PD")"; fail=1; }
+case "$(sline $SA)" in *"2 calls this turn"*) echo "PASS r105 m1 the status line of session A shows A's 2 calls";; *) echo "FAIL r105 m1 session A's status line: $(sline $SA)"; fail=1;; esac
+case "$(sline $SB)" in *"1 call this turn"*) echo "PASS r105 m1 the status line of session B shows B's 1 call, not A's";; *) echo "FAIL r105 m1 session B's status line: $(sline $SB)"; fail=1;; esac
+case "$(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line $SB)" in *"1 call this turn"*) echo "PASS r105 m1 --line <sid> reads that session's file";; *) echo "FAIL r105 m1 --line $SB: $(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line $SB)"; fail=1;; esac
+case "$(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line)" in *"2 calls this turn"*) echo "PASS r105 m1 status.json is still written as before: the last writer's state (A) for a reader with no session id";; *) echo "FAIL r105 m1 --line without a session id: $(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line)"; fail=1;; esac
+case "$(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line no-such-session)" in *"2 calls this turn"*) echo "PASS r105 m1 an unknown session id falls back to status.json";; *) echo "FAIL r105 m1 fallback: $(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line no-such-session)"; fail=1;; esac
+# a SessionEnd of B never overwrites A's status.json, but B's own file records the end
+evm "$(mkevm SessionEnd $SB x)"
+case "$(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line)" in *"2 calls this turn"*) echo "PASS r105 m1 B's SessionEnd leaves status.json (A's) alone";; *) echo "FAIL r105 m1 SessionEnd of B overwrote status.json: $(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line)"; fail=1;; esac
+case "$(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line $SB)" in *"session ended"*) echo "PASS r105 m1 B's own file says its session ended";; *) echo "FAIL r105 m1 B's line: $(CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --line $SB)"; fail=1;; esac
+# pruning: a per-session file older than 7 days goes at the next SessionStart, a newer one stays
+printf '{"session_id":"old"}' > "$PD/status-old1.json"; printf '{"session_id":"new"}' > "$PD/status-new1.json"
+py -c "import os,sys,time; t=time.time()-8*86400; os.utime(sys.argv[1],(t,t)); t=time.time()-6*86400; os.utime(sys.argv[2],(t,t))" "$PD/status-old1.json" "$PD/status-new1.json"
+evm "$(mkevm SessionStart $SA x)"
+[ ! -f "$PD/status-old1.json" ] && [ -f "$PD/status-new1.json" ] && echo "PASS r105 m1 a per-session file older than 7 days is pruned at SessionStart, a 6-day one stays" || { echo "FAIL r105 m1 prune: $(ls "$PD")"; fail=1; }
+# ===== r105 M7: a fixed launcher, kept current by the hook, runs the current plugin root; none -> one empty line, exit 0
+LSH="$HOME/.claude/smartuse/statusline.sh"
+[ -f "$LSH" ] && echo "PASS r105 M7 SessionStart wrote the launcher ~/.claude/smartuse/statusline.sh" || { echo "FAIL r105 M7 no launcher at ~/.claude/smartuse/statusline.sh"; fail=1; }
+LO=$(printf '{"session_id":"%s",%s}' $SA "$CMW" | bash "$LSH" 2>&1); LX=$(sline $SA)
+[ -n "$LX" ] && [ "$(printf '%s' "$LO" | tr -d '0-9')" = "$(printf '%s' "$LX" | tr -d '0-9')" ] && echo "PASS r105 M7 the launcher prints the status line of the session on stdin: $LO" || { echo "FAIL r105 M7 launcher said '$LO', expected '$LX'"; fail=1; }
+for V in A B; do mkdir -p "$D/plug$V/hooks"; cp "$H/heartbeat.py" "$H/py.sh" "$D/plug$V/hooks/"; done
+printf '%s' "$(mkevm SessionStart $SA x)" | CLAUDE_PROJECT_DIR="$PMW" bash "$D/plugA/hooks/py.sh" "$D/plugA/hooks/heartbeat.py"
+printf '%s' "$(mkevm SessionStart $SA x)" | CLAUDE_PROJECT_DIR="$PMW" bash "$D/plugB/hooks/py.sh" "$D/plugB/hooks/heartbeat.py"
+rm -f "$D/plugA/hooks/heartbeat.py" "$D/plugA/hooks/py.sh"   # the old version folder is gone after an update
+LO=$(printf '{"session_id":"%s",%s}' $SA "$CMW" | bash "$LSH" 2>&1)
+case "$(cat "$HOME/.claude/smartuse/plugin-root" 2>/dev/null)" in *plugB) [ -n "$LO" ] && echo "PASS r105 M7 after an update the launcher follows the new plugin folder and the old one may be gone" || { echo "FAIL r105 M7 launcher printed nothing after the old folder went"; fail=1; };; *) echo "FAIL r105 M7 plugin-root does not name the newest folder: $(cat "$HOME/.claude/smartuse/plugin-root" 2>/dev/null)"; fail=1;; esac
+rm -f "$HOME/.claude/smartuse/plugin-root"
+LO=$(printf '{"session_id":"%s",%s}' $SA "$CMW" | bash "$LSH" 2>&1); LR=$?
+[ -z "$LO" ] && [ "$LR" = 0 ] && echo "PASS r105 M7 no plugin root found: an empty line and exit 0" || { echo "FAIL r105 M7 launcher with no root: '$LO' rc $LR"; fail=1; }
+# the doctor warns when the owner's status line still names a plugin folder, and says nothing for the launcher or no status line
+DOCM() { CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --doctor; }
+case "$(DOCM)" in *"statusline:"*) echo "FAIL r105 M7 doctor names a status line with no settings file: $(DOCM)"; fail=1;; *) echo "PASS r105 M7 doctor: no settings file, no statusline line";; esac
+printf '{"statusLine":{"type":"command","command":"bash \\"C:/x/plugins/cache/mk/smartuse/1.0.2/hooks/py.sh\\" \\"C:/x/plugins/cache/mk/smartuse/1.0.2/hooks/heartbeat.py\\" --statusline"}}' > "$HOME/.claude/settings.json"
+DM=$(DOCM); case "$DM" in *$'\n'"statusline: WARN"*"/smartuse:status install"*$'\n'"tracking: "*) [ "$(printf '%s\n' "$DM" | wc -l)" -le 8 ] && echo "PASS r105 M7 doctor warns that the status line names one plugin folder, before the tracking line, within eight lines" || { echo "FAIL r105 M7 doctor over eight lines: $DM"; fail=1; };; *) echo "FAIL r105 M7 doctor did not warn on a pinned status line: $DM"; fail=1;; esac
+printf '{"statusLine":{"type":"command","command":"bash ~/.claude/smartuse/statusline.sh"}}' > "$HOME/.claude/settings.json"
+case "$(DOCM)" in *"statusline:"*) echo "FAIL r105 M7 doctor warns on the launcher line: $(DOCM)"; fail=1;; *) echo "PASS r105 M7 doctor: the launcher line gets no warning";; esac
+rm -f "$HOME/.claude/settings.json"
+SKS="$H/../skills/status/SKILL.md"
+grep -q 'statusline.sh' "$SKS" && ! grep -q '<abs path>/hooks/heartbeat.py' "$SKS" && echo "PASS r105 M7 the status skill prints the launcher line, not a version folder" || { echo "FAIL r105 M7 the status skill still pins a plugin folder"; fail=1; }
+grep -q -- '--line ${CLAUDE_SESSION_ID}' "$SKS" && echo "PASS r105 m1 the status skill passes its own session id to --line" || { echo "FAIL r105 m1 the status skill does not pass the session id"; fail=1; }
 
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -873,4 +873,10 @@ vbang() { ( cd "$D/vp/sample-repo" && env -u CLAUDE_PROJECT_DIR HOME="$VH" CLAUD
 case "$BANG" in *'hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/ledger.py" --view $ARGUMENTS || true') ;; *) echo "FAIL v2 the ledger skill's ! line is not 'py.sh ledger.py --view \$ARGUMENTS || true': $BANG"; exit 1;; esac
 export BANG_CMD="$BANG"; V0=$(vbang "" | tr -d '\r'); V2=$(vbang "2" | tr -d '\r'); export -n BANG_CMD
 [ "$(printf '%s\n' "$V0" | sed -n 1p | cut -c1-18)" = "ledger: 2 tasks  (" ] && [ "$(printf '%s\n' "$V2" | sed -n 1p | cut -c1-18)" = "ledger: 2 tasks  (" ] && printf '%s\n' "$V0" | grep -q '^receipts: csv-export-orders' && printf '%s\n' "$V2" | grep -q '^| 2026-10-21T15:22 ' && echo "PASS v2 the ledger skill's ! line, with no words and with 2, through py.sh on the example fixture: look B's first line, then the run-plan run's steps block" || { echo "FAIL v2 ! line run:"; printf '%s\n' "$V0" | head -5; printf '%s\n' "$V2" | head -5; exit 1; }
+# r105 finding 7: a started_at with no zone is read as UTC (as recall.py does): the receipt is written, nothing stays claimed. Own HOME and project, so no count above moves.
+HZ="$D/homez"; PZW=$(wp "$D/projz"); mkdir -p "$HZ" "$D/projz"
+PZ="$HZ/.claude/smartuse/projects/$(key "$PZW")"; mkdir -p "$PZ"
+echo '{"skill":"make-prompt","task":"zoneless","mode":"quick","started_at":"2026-01-01T00:00:00"}' > "$PZ/pending.json"
+echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"sz\",\"transcript_path\":\"$TW\",\"cwd\":\"$PZW\"}" | HOME="$HZ" CLAUDE_PROJECT_DIR="$PZW" py "$H/ledger.py"
+if grep -q '"task": "zoneless"' "$HZ/.claude/smartuse/ledger.jsonl" 2>/dev/null && [ -z "$(ls "$PZ" | grep claimed)" ] && [ ! -f "$PZ/pending.json" ]; then echo "PASS r105 f7 started_at with no zone -> read as UTC: one ledger line, no pending.<pid>.claimed left"; else echo "FAIL r105 f7 a zoneless started_at lost the receipt or left a claim: $(ls "$PZ")"; exit 1; fi
 echo "ALL PASS"

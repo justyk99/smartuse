@@ -94,7 +94,8 @@ def iso_now():
 
 def parse_ts(s):
     try:
-        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        t = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)   # r105 f7: a stamp with no zone is UTC (as recall.py reads it); a naive one raised in the compare with an aware time
     except Exception:
         return None
 

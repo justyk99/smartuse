@@ -152,4 +152,18 @@ printf -- '---\ncheck: true\n---\n' > "$ADP"; fresh; expect allow "an ordinary a
 # 0.7.8 F2: the screen has no waiver for settings-staged either: a check that names a settings file and a .claude folder in one segment is refused BY that rule (the reason text tells it from "not an allowed check")
 printf -- '---\ncheck: cp /tmp/settings.json .claude/\n---\n' > "$ADP"; fresh
 out=$(run); case "$out" in *"refused by bash-guard: a Claude Code settings file is not copied, moved or linked into a .claude folder from the shell"*) echo "PASS block: a check that stages a settings file into .claude is refused by the settings-staged rule (the screen has no waiver)";; *) echo "FAIL a check of 'cp /tmp/settings.json .claude/' was not refused by settings-staged: ${out:0:200}"; fail=1;; esac
+# r105 finding 14: the check runs with stdin closed (the null device, not the hook's pipe) and CI=1 (a watch-mode runner exits), and keeps the rest of the environment.
+# A stub `make` (the fixed shape `make test`) runs a probe that writes what it saw; the probe is a Python file, so the same case runs on Windows (make.cmd) and elsewhere.
+mkdir -p "$D/mk"; PROBE_OUT="$D/probe.out"
+cat > "$D/mk/probe.py" <<'PYEOF'
+import os, stat, sys
+m = os.fstat(0).st_mode
+k = "pipe" if stat.S_ISFIFO(m) else "null" if stat.S_ISCHR(m) else "other"
+open(os.environ["PROBE_OUT"], "w").write("CI=%s stdin=%s keep=%s" % (os.environ.get("CI"), k, os.environ.get("YK_KEEP")))
+PYEOF
+REAL=$(py -c "import sys; sys.stdout.write(sys.executable)")
+if [ "$IS_NT" = 1 ]; then printf '@"%s" "%%~dp0probe.py" %%*\r\n' "$REAL" > "$D/mk/make.cmd"; else printf '#!/bin/sh\nexec "%s" "%s/probe.py" "$@"\n' "$REAL" "$D/mk" > "$D/mk/make"; chmod +x "$D/mk/make"; fi
+printf -- '---\ncheck: make test\n---\n' > "$D/proj/.claude/smartuse.local.md"; fresh
+out=$(echo "$IN" | env -u CI PATH="$D/mk:$PATH" PROBE_OUT="$(wp "$PROBE_OUT")" YK_KEEP=yk CLAUDE_PROJECT_DIR="$PW" bash "$H/py.sh" "$H/until-done.py")
+[ -z "$out" ] && [ "$(cat "$PROBE_OUT" 2>/dev/null)" = "CI=1 stdin=null keep=yk" ] && echo "PASS r105 f14 the check ran with CI=1, stdin on the null device, the rest of the environment kept" || { echo "FAIL r105 f14 the check saw: $(cat "$PROBE_OUT" 2>/dev/null) (hook said: $out)"; fail=1; }
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
