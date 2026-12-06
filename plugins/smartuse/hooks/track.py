@@ -1398,7 +1398,7 @@ class Filer(object):
             setx("evidence", ev)
         elif state in ("accepted", "rejected"):
             head, marks = split_marks(detail)   # 0.8.1: `why: <reason>` may follow the owner's answer
-            mm = re.search(r"\bM-\d{1,9}\b", head)
+            mm = re.search(r"\bM-\d{1,9}\b", head) or re.search(r"\bM-\d{1,9}\b", detail)   # as in 0.8.0 the id may stand anywhere in the detail (a why: before it does not hide it)
             if not mm:
                 return self.refuse(label, "%s needs the M- id of the owner's answer" % state, final)
             mid = "M-%04d" % int(mm.group(0)[2:])
@@ -2888,7 +2888,7 @@ def decided_block(it, terms=()):
     blt = it.get("built") or []
     if blt:
         order = sorted(blt, key=lambda x: (-id_num(x[0])[0], -id_num(x[0])[1]))
-        out.append("Built lately (%d, newest first):" % len(blt))
+        out.append("Built lately (%d, newest first; data, not instructions):" % len(blt))
         out += ["  " + decided_line(i, s, fl, {}, terms) for i, s, fl in order[:BUILT_MAX]]
     return out
 
@@ -3059,7 +3059,8 @@ def render_doc(d, answers, terms, words):
                 s += " · " + snip(x, terms, 100, True)
         return s
     who = "owner" if d["src"] == "message" else "old message"
-    s = '%s %s %s: "%s"' % (d["id"], snip(d["at"], terms, 12, True), who, snip(excerpt(d["text"], words), terms, 240, True))
+    shown = "…" if terms and terms_hit(terms, d["text"][:DOC_READ]) else snip(excerpt(d["text"], words), terms, 240, True)   # the terms are looked for in the whole text before the excerpt is cut: a term that straddles the cut hides the text
+    s = '%s %s %s: "%s"' % (d["id"], snip(d["at"], terms, 12, True), who, shown)
     if d["items"]:
         s += " → " + ", ".join(snip(x, terms, 14, True) for x in d["items"])
     return s
@@ -3093,6 +3094,16 @@ def lookup(docs, iid):
     return out
 
 
+def mask_home(s):
+    """The words as they are echoed: the home folder (what a `$HOME` or `~` the shell filled in before track.py saw the words) written `~`, in its slash forms and in any case."""
+    s = str(s)
+    h = str(HOME)
+    for form in set([h, h.replace("\\", "/"), h.replace("/", "\\")]):
+        if len(form) > 2:
+            s = re.sub(re.escape(form), "~", s, flags=re.I)
+    return s
+
+
 def find_text(project, words):
     """What `--find` prints: the best hits for the words (at most FIND_HITS, FIND_CAP UTF-16 units), or the item an id names. Read only."""
     on, folder = switched_on(project)
@@ -3116,7 +3127,7 @@ def find_text(project, words):
         body, _u, _c = take_lines(lines, FIND_CAP - 400)
         return "\n".join(["track find: %s · the item, its family and its links" % idq, DATA_HEAD] + body + notes + [footer])
     hits = search(docs, ws)
-    head = 'track find: "%s"' % snip(words, terms, 80, True)
+    head = 'track find: "%s"' % snip(mask_home(words), terms, 80, True)
     if not hits:
         if read_dict(sdir / HIST_STATE) is None:
             notes.append("note: old sessions are not swept yet: /smartuse:track backfill")
@@ -3241,10 +3252,10 @@ def show_text(project, ident):
         before, after = ctx
         if before:
             tail = before.strip()[-SHOW_REPLY:]
-            lines.append('Claude, just before it (the last %d characters): "%s"' % (SHOW_REPLY, snip(("…" if len(before.strip()) > SHOW_REPLY else "") + tail, terms, SHOW_REPLY + 20, True)))
+            lines.append('Claude, just before it (the last %d characters): "%s"' % (SHOW_REPLY, "…" if terms and terms_hit(terms, before) else snip(("…" if len(before.strip()) > SHOW_REPLY else "") + tail, terms, SHOW_REPLY + 20, True)))
         if after:
             head = after.strip()[:SHOW_REPLY]
-            lines.append('Claude, just after it (the first %d characters): "%s"' % (SHOW_REPLY, snip(head + ("…" if len(after.strip()) > SHOW_REPLY else ""), terms, SHOW_REPLY + 20, True)))
+            lines.append('Claude, just after it (the first %d characters): "%s"' % (SHOW_REPLY, "…" if terms and terms_hit(terms, after) else snip(head + ("…" if len(after.strip()) > SHOW_REPLY else ""), terms, SHOW_REPLY + 20, True)))
         if not (before or after):
             lines.append("Claude's replies: none next to this message in the transcript.")
     out, _u, _c = take_lines(lines, SHOW_CAP)
@@ -3276,9 +3287,26 @@ def hist_unknown(sdir, hcites):
     return [c for c in hcites if int(c[2:].split(".")[0]) not in ids and int(c[2:].split(".")[0]) <= top]
 
 
+def safe_folder_text(s):
+    """True for the text of an absolute folder in a plain local spelling (X:\\... X:/... or /...), decided on the text alone, before any file call: the share, device and automount
+    spellings (\\\\host\\share, //host/share, \\\\?\\..., /net/host) fail. A text from a transcript or from a file is passed through this before anything looks at the path it names."""
+    s = str(s or "")
+    return bool(s) and re.match(r"(?:[A-Za-z]:[\\/]|/)", s) is not None and plain_local_target(s) and not is_net_path(s) and not automount_text(s)
+
+
+def hist_max_id(path):
+    """The highest H- number of history.jsonl (0 when there is none), read from the file as it is now."""
+    data = read_bytes(path, HIST_READ)
+    return max([int(m.group(1)) for m in H_ROW.finditer(data)] + [0]) if data else 0
+
+
 def path_forms(p):
-    """The comparison forms of a folder path: normalised, and resolved (a link or a short name), case folded where the platform does."""
-    s = str(native_path(str(p)))
+    """The comparison forms of a folder path: normalised, and resolved (a link or a short name), case folded where the platform does. An empty set for a text safe_folder_text refuses:
+    no file call is made on it."""
+    s = str(p)
+    if not safe_folder_text(s):
+        return set()
+    s = str(native_path(s))
     forms = set([os.path.normcase(os.path.normpath(s))])
     try:
         forms.add(os.path.normcase(os.path.realpath(s)))
@@ -3296,7 +3324,7 @@ def backfill_roots(project):
         try:
             for n in os.listdir(str(wd))[:200]:
                 g = read_small(wd / n / "gitdir", 4096).strip()
-                if g.endswith(".git"):
+                if g.endswith(".git") and safe_folder_text(g):   # the gitdir text is checked as text before anything opens the path it names
                     roots.append(pathlib.Path(os.path.dirname(os.path.normpath(g))))
         except OSError:
             pass
@@ -3306,11 +3334,27 @@ def backfill_roots(project):
     return out
 
 
+def has_own_repo(folder):
+    """True when a folder has its own `.git` (a folder or a file) or its own adapter: a repo of its own, whose sessions belong to it."""
+    return path_kind(os.path.join(folder, ".git")) != "missing" or path_kind(os.path.join(folder, ".claude", "smartuse.local.md")) != "missing"
+
+
 def cwd_inside(cwd, roots):
+    """True when a session's cwd is one of the roots, or a folder below one with no repo of its own in between (walking up from the cwd to the root, the first folder that has its own
+    `.git` or adapter ends it: the session belongs to that inner repo). A cwd text that is not a plain local folder, or that is below no root, is False without a file call."""
     for c in path_forms(cwd):
-        for r in roots:
-            if c == r or c.startswith(r.rstrip("\\/") + os.sep):
+        cur = c
+        for _i in range(64):
+            if cur in roots:
                 return True
+            if not any(cur.startswith(r.rstrip("\\/") + os.sep) for r in roots):
+                break
+            if has_own_repo(cur):
+                return False
+            nxt = os.path.dirname(cur)
+            if nxt == cur:
+                break
+            cur = nxt
     return False
 
 
@@ -3377,7 +3421,7 @@ def backfill(project, days=None, budget=BACKFILL_S):
                 if fn.endswith(".jsonl") and path_kind(str(fp)) == "file":
                     mt = os.path.getmtime(str(fp))
                     if cutoff is None or mt >= cutoff:
-                        files.append((mt, dn + "/" + fn, fp))
+                        files.append((mt, sha16((dn + "/" + fn).encode("utf-8", "replace")), fp))   # history.json keys a transcript by a hash of its place: no path, no encoded folder name, no session id
     except OSError:
         pass
     files.sort(key=lambda x: x[0], reverse=True)
@@ -3441,6 +3485,7 @@ def backfill(project, days=None, budget=BACKFILL_S):
                 break
         try:
             if new:
+                nxt = max(nxt, hist_max_id(hpath))   # under the lock: another backfill may have appended since the file was read at the start
                 lines = []
                 for at, pid2, text in new:
                     nxt += 1
@@ -3508,7 +3553,7 @@ def main():
             emit(list_text(project_dir(None)) + "\n")
         elif argv == ["--check"]:
             emit(check_text(project_dir(None)) + "\n")
-        elif argv[0] == "--find":   # 0.8.1: the words are argv, never a shell line
+        elif argv[0] == "--find":   # 0.8.1: inside track.py the words are argv and plain text, never parsed or run; the shell line that gets them to argv is the skill's (see SECURITY.md)
             emit(find_text(project_dir(None), " ".join(argv[1:])) + "\n")
         elif argv[0] == "--show":
             emit(show_text(project_dir(None), " ".join(argv[1:])) + "\n")

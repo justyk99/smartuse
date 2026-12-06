@@ -225,6 +225,26 @@ mkdir -p "$D/sc1" "$D/sc2"; echo x > "$D/sc2/other.txt"
 (cd "$D/sc2" && bash "$ROOT/evals/track-files-idea/scaffold.sh") >/dev/null 2>&1; SC2=$?
 [ "$SC1" = 0 ] && [ -f "$D/sc1/README.md" ] && [ "$SC2" != 0 ] && [ ! -e "$D/sc2/.claude" ] && [ ! -e "$D/sc2/README.md" ] && ok "the eval's scaffold.sh runs in an empty folder and refuses, making nothing, in one that holds files" || ko "scaffold.sh: empty folder rc $SC1, folder with a file rc $SC2, '$(ls -A "$D/sc2" | tr -s '[:space:]' ' ')'"
 
+# the skill's own `!` line through bash, with the words typed after /smartuse:track find in place of $ARGUMENTS (0.8.1; modelled on ledger-test.sh's vbang). Claude Code builds the line from the skill text and the
+# typed words and runs it; it refuses `;` `&&` `$( )` and `>` (not testable here), but bash still expands $VAR, ~ and a glob, and an apostrophe or a quote is a shell syntax error. What happens is pinned here.
+SKM="$ROOT/skills/track/SKILL.md"
+BANG=$(sed -n 's/^!`\(.*\)`$/\1/p' "$SKM" | tr -d '\r')
+case "$BANG" in *'hooks/track.py" --skill $ARGUMENTS || true') ;; *) ko "the track skill's ! line is not 'track.py --skill \$ARGUMENTS || true': $BANG";; esac
+mkdir -p "$D/globdir"; : > "$D/globdir/zz-glob-a.txt"
+vbang() { # $1 = the words -> OUT RC ERR: the line with the words in place of $ARGUMENTS, run by bash in a folder with one file, for the tracked repo $PW
+  printf '%s\n' "$BANG" | py -c "import sys; sys.stdout.write(sys.stdin.read().replace('\$ARGUMENTS', sys.argv[1]))" "$1" | tr -d '\r' > "$D/bang.sh"
+  OUT=$(cd "$D/globdir" && env CLAUDE_PROJECT_DIR="$PW" CLAUDE_PLUGIN_ROOT="$ROOT" bash "$D/bang.sh" </dev/null 2>"$D/err"; echo "rc=$?"); RC=${OUT##*rc=}; OUT=${OUT%rc=*}; ERR=$(cat "$D/err")
+}
+vbang "find pdf export"
+case "$OUT" in 'track find: "pdf export"'*) ok "the skill's ! line with plain words (pdf export) runs the search: rc $RC";; *) ko "! line, plain words: rc $RC out '$(printf '%s' "$OUT" | head -c 200)' err '$ERR'";; esac
+vbang "find it's here"
+case "$OUT" in *"track find"*) ko "! line with an apostrophe still ran track: '$OUT'";; *) [ "$RC" != 0 ] && [ -n "$ERR" ] && ok "an apostrophe in the words is a shell syntax error: nothing runs, no output, rc $RC (the skill tells Claude to use plain words)" || ko "apostrophe: rc $RC out '$OUT' err '$ERR'";; esac
+vbang 'find export $HOME'
+case "$OUT" in 'track find: "export ~"'*) ok "a \$HOME in the words is filled in by the shell; the find header shows ~, not the home folder";; *) ko "\$HOME in the words: header '$(printf '%s' "$OUT" | head -n 1 | head -c 200)' err '$ERR'";; esac
+case "$OUT" in *smartuse-track*) ko "the home folder (a temp path of this run) is in the output of a find with \$HOME: '$(printf '%s' "$OUT" | head -c 300)'";; *) ok "the output of a find with \$HOME holds no part of the home folder";; esac
+vbang 'find export *'
+case "$OUT" in 'track find: "export zz-glob-a.txt"'*) ok "a bare * in the words becomes the folder's file names before track.py runs; the search is run on those names (said in SECURITY.md)";; *) ko "glob: rc $RC header '$(printf '%s' "$OUT" | head -n 1 | head -c 200)' err '$ERR'";; esac
+
 # ===== 3. the files around the hook
 runpart pins "$(wp "$ROOT")"
 
