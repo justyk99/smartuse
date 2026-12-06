@@ -1,6 +1,6 @@
 ---
 name: track
-description: "Show the messages the track hook kept and nobody has filed, or search what was said and decided (`find <words>`). Use for 'what is unfiled', 'show the inbox'. Only in a repo with a `track:` line; where track is off, do not use it."
+description: "Show the messages the track hook kept and nobody has filed, or search what was said and decided (`find <words>`). Use for 'what is unfiled', 'show the inbox'. Only in a repo with a `track:` line, and there run find before saying something was never discussed or decided; where track is off, do not use it."
 argument-hint: "[find <2-4 words> | show <id> | backfill [days]]"
 allowed-tools:
   - 'Bash(bash "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/track.py" --skill *)'
