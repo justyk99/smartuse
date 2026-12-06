@@ -329,7 +329,7 @@ pcheck deny 'git commit -m "path\" ; sudo ls ; echo "x"'
 # --- each waiver is decided within a second inside the process (no process start in the time): a 25 KB commit message of 5,000 `sudo `
 #     words, a 21 KB run of 600 download-into-module pipelines, and (0.7.0 F1) a 30 KB run of 350 such pipelines (the waiver reads
 #     at most 32 KB) that each carry the module's flags, a number and a lone `-`; every shape ends in a real `sudo` command word.
-#     1.0.2: the old rules read at most RULES_TEXT_MAX (8,192) characters (a longer text is denied as too long to check, see the gb block at the end), so
+#     1.0.4: the old rules read at most RULES_TEXT_MAX (8,192) characters (a longer text is denied as too long to check, see the gb block at the end), so
 #     the three shapes are cut to about 7 KB: 1,300 `sudo ` words, 135 pipelines, 80 flag pipelines
 for shape in text pipelines flagpipes; do
   r=$(py - "$G" "$shape" <<'PY'
@@ -1206,7 +1206,7 @@ py - > "$BIG" <<'PY'
 import json; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo " + "lorem ipsum dolor " * 3600}}))
 PY
 t0=$(date +%s); out=$(bash "$H/py.sh" "$G" < "$BIG"); t1=$(date +%s); rm -f "$BIG"
-# 1.0.2: over RULES_TEXT_MAX (8,192 characters) the old rules do not read it; it is denied as too long to check, at once
+# 1.0.4: over RULES_TEXT_MAX (8,192 characters) the old rules do not read it; it is denied as too long to check, at once
 case "$out" in *"too long to check"*) if [ $((t1 - t0)) -lt 10 ]; then echo "PASS deny  a 64 KB command that matches no rule is denied as too long to check, in $((t1 - t0)) s (hook timeout 10 s)"; else echo "FAIL a 64 KB command took $((t1 - t0)) s (limit 10)"; fail=1; fi;; *) echo "FAIL a 64 KB command: output '${out:0:60}' (want the too-long deny)"; fail=1;; esac
 # --- the fresh-source gate (docs/notes/recall-design.md, F1), text side: which commands count as a publish. The project below lists
 #     sources and publish patterns but the event names no transcript, so a command that IS a publish cannot be verified and is denied
@@ -1334,7 +1334,7 @@ for shape in dl-words-deny dl-flags-deny dl-flags-allow dl-run-deny dl-run-allow
 import contextlib, io, json, sys, time, types
 src = open(sys.argv[1], encoding="utf-8").read()
 s = sys.argv[2]
-N = 7000   # 1.0.2: the old rules read at most RULES_TEXT_MAX (8,192) characters; a longer text is denied as too long to check (gb item 7), so these shapes are cut from 30 KB to 7 KB
+N = 7000   # 1.0.4: the old rules read at most RULES_TEXT_MAX (8,192) characters; a longer text is denied as too long to check (gb item 7), so these shapes are cut from 30 KB to 7 KB
 if s == "dl-words-deny":
     cmd, rule, hit = "iwr " * (N // 4) + "| iex", "ps-download-exec", True
 elif s == "dl-flags-deny":
@@ -1823,7 +1823,7 @@ q5run itc "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, 
 q5run i "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, tool_use_id missing: the gate does not read it, the transcript is read, 1 of 1 sources not opened" "deny:$Q5NOTOPEN"
 q5run c "$PD/q5f" 'python send.py --to client || true'; q5want "fresh-source, cwd missing (the process runs in the project): the adapter is found, 1 of 1 sources not opened" "deny:$Q5NOTOPEN"
 q5reset
-# q6: a long dense line is decided inside a second, inside the process (the 7 KB text of `sudo ` words, then a real sudo; 1.0.2: cut from 25 KB, the old rules read at most 8,192 characters), through this event's fields
+# q6: a long dense line is decided inside a second, inside the process (the 7 KB text of `sudo ` words, then a real sudo; 1.0.4: cut from 25 KB, the old rules read at most 8,192 characters), through this event's fields
 q6=$(py - "$G" "$PJ" <<'PY'
 import contextlib, io, json, sys, time, types
 src = open(sys.argv[1], encoding="utf-8").read()
@@ -1839,7 +1839,7 @@ print(("ok %.2f" % dt) if "bash-guard: sudo" in out.getvalue() and dt < 1.0 else
 PY
 )
 case "$q6" in ok*) echo "PASS deny  skill-line q6 a 7 KB dense line then a real sudo: decided in ${q6#ok } s inside the process (limit 1 s)";; *) echo "FAIL skill-line q6 timing -> '${q6:0:80}'"; fail=1;; esac
-# --- 1.0.2 guard batch ("fewer wrong denies, fewer misses"; audit hooks.md). Rows in two data files, then single checks. A row is one command: deny|allow, the tools, the text.
+# --- 1.0.4 guard batch ("fewer wrong denies, fewer misses"; audit hooks.md). Rows in two data files, then single checks. A row is one command: deny|allow, the tools, the text.
 #     gb (cases-gb.txt): items 1 to 6, each row at Strict and at light (nothing in the rows is a rule that light switches off). ordinary (cases-ordinary.txt): item 11, every row
 #     must be allowed at both levels (zero denies). The word reading of rm-root, pipe-to-shell, fake-tty and chmod-open sits beside the 20 pinned entries of RULES (r0 above).
 gbrows() { # $1 = a case file: B Bash, P PowerShell rows, each at Strict (check / pcheck) and at light (ocheck - -)

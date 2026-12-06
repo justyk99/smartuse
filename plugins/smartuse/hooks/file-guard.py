@@ -342,7 +342,7 @@ def run():
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except Exception:
         data = None
-    if not isinstance(data, dict):   # 1.0.2 (audit finding 18): an event that cannot be read (invalid JSON, a UTF-8 BOM before it, not an object): Strict denies, light lets it through as before
+    if not isinstance(data, dict):   # 1.0.4 (audit finding 18): an event that cannot be read (invalid JSON, a UTF-8 BOM before it, not an object): Strict denies, light lets it through as before
         if strict_level():
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                   "permissionDecisionReason": "file-guard: the event could not be read (not JSON, or a BOM before it); strict guards fail closed. Retry, or ask the user."}}))

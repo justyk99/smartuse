@@ -1,6 +1,6 @@
-# 1.0.2 "ordinary commands" gate. EXPECT|||TOOLS|||command, <NL> is a newline. Every row is an everyday developer command and must be ALLOWED at light and at Strict
+# 1.0.4 "ordinary commands" gate. EXPECT|||TOOLS|||command, <NL> is a newline. Every row is an everyday developer command and must be ALLOWED at light and at Strict
 # (run.sh reads this file twice, once per level). A command that a rule denies by mistake is a bug in the rule, and goes here as a row. Zero denies are allowed.
-# The first block is the audit's list of ordinary commands that the guard denied before 1.0.2 (finding 1: a brace word read as a settings name and a .claude folder).
+# The first block is the audit's list of ordinary commands that the guard denied before 1.0.4 (finding 1: a brace word read as a settings name and a .claude folder).
 allow|||B|||awk '{print}' data.csv
 allow|||B|||awk '{print $1}' access.log
 allow|||B|||awk -F, '{print $1}' data.csv

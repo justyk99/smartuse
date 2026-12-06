@@ -745,7 +745,7 @@ case "$OUT" in *'could not verify the go (the state folder cannot be written); r
 case "$OUT" in *'smartuse.local.md'*) ko "0.7.1 F2: a state folder that cannot be written must not point at the adapter: $OUT";; *) ok "... and does not send the owner to smartuse.local.md (the adapter is not the fix)";; esac
 fresh; mkpaid
 guard 'python polish.py'; [ -z "$OUT" ] && [ -z "$ERR" ] && ok "a call that is not paid is let through whatever the state (detection errors fail open as before)" || ko "plain call: $OUT $ERR"
-# 1.0.2 (audit finding 18): garbage on stdin is silent in light (fail open, as before) and denied at Strict (this suite's level)
+# 1.0.4 (audit finding 18): garbage on stdin is silent in light (fail open, as before) and denied at Strict (this suite's level)
 printf '{"tool_name":"Bash","tool_input":' | env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" "$G" > "$D/out" 2>&1; [ ! -s "$D/out" ] && ok "garbage on stdin -> silent, no deny (light: fail open, as before)" || ko "garbage stdin, light: $(cat "$D/out")"
 printf '{"tool_name":"Bash","tool_input":' | py "$G" > "$D/out" 2>&1; grep -q "event could not be read" "$D/out" && ok "garbage on stdin -> denied at Strict (the event could not be read)" || ko "garbage stdin, Strict: $(cat "$D/out")"
 rm -f "$D/proj/render.py"; adapter 'paid: render.py x 3, cap RM2\n'

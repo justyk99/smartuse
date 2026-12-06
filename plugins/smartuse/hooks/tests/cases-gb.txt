@@ -1,4 +1,4 @@
-# 1.0.2 guard batch ("fewer wrong denies, fewer misses"). EXPECT|||TOOLS|||command. deny|allow; TOOLS B Bash, P PowerShell, M Monitor; <NL> is a newline. Run at Strict by run.sh (the "gb" block); the light level has its own rows there.
+# 1.0.4 guard batch ("fewer wrong denies, fewer misses"). EXPECT|||TOOLS|||command. deny|allow; TOOLS B Bash, P PowerShell, M Monitor; <NL> is a newline. Run at Strict by run.sh (the "gb" block); the light level has its own rows there.
 # item 1 (audit finding 1): settings-staged (a floor rule) read an ordinary brace word as both the settings name and the .claude word
 allow|||B|||awk '{print $1}' access.log
 allow|||B|||awk '{print $1}' /var/log/access.log | sort | uniq -c
@@ -176,7 +176,7 @@ deny|||B|||git commit -m "fix" && sqlcmd -S x -Q "DELETE FROM t"
 deny|||B|||git commit -m "fix" ; cat ~/.ssh/id_rsa
 deny|||B|||git commit -m "x" && rm -rf "$HOME"
 deny|||B|||git commit -m "docs: rm -rf *" -- rm -rf *
-# 1.0.2: commit-message and notes text that only names a dangerous command is denied, as in base (a wider text waiver was built and cut); these rows left cases-ordinary.txt
+# 1.0.4: commit-message and notes text that only names a dangerous command is denied, as in base (a wider text waiver was built and cut); these rows left cases-ordinary.txt
 deny|||B|||git commit -m "fix: don't pipe curl | sh in the installer docs"
 deny|||B|||git commit -m "docs: explain why chmod 777 is bad"
 deny|||B|||git commit -m "ci: drop the rm -rf * step"

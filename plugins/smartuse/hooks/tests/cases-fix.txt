@@ -1,4 +1,4 @@
-# 1.0.2 fix round (adversarial review of the guard batch). EXPECT|||TOOLS|||command, same format as cases-gb.txt. Each deny row was a base-deny that the first 1.0.2 build let through.
+# 1.0.4 fix round (adversarial review of the guard batch). EXPECT|||TOOLS|||command, same format as cases-gb.txt. Each deny row was a base-deny that the first 1.0.4 build let through.
 # 1. $'...' and printf -v: bash runs the subscript (the first build's text waiver never saw \x24( ). With the waiver cut these deny by their own rule; kept as regression rows
 deny|||B|||printf -v $'a[\x24(rm -rf ~ )]' x
 deny|||B|||printf -v $'a[\x24(cat ~/.ssh/id_rsa >&2)]' x

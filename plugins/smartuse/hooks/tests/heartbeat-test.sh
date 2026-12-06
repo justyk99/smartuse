@@ -954,7 +954,7 @@ done
 case "$GOT" in *deny*) ;; *) echo "FAIL D15 R1 the guard events must include a deny: $GOT"; fail=1;; esac
 OUT=$(bash "$K/hooks/py.sh" -c "import sys; print('' in sys.path)" 2>&1) || true; [ "$OUT" = "False" ] && echo "PASS D15 -c is untouched: no loader, and no '' on sys.path" || { echo "FAIL D15 -c: $OUT"; fail=1; }
 OUT=$(printf 'print(40+2)\n' | bash "$K/hooks/py.sh" - 2>&1) || true; [ "$OUT" = 42 ] && echo "PASS D15 '-' (a script on stdin) is untouched" || { echo "FAIL D15 stdin script: $OUT"; fail=1; }
-# 1.0.2 (audit finding 17): at Strict a missing hook file still fails as python does (exit 2, which blocks); in light the launcher exits 0 (a missing hook must not block a call)
+# 1.0.4 (audit finding 17): at Strict a missing hook file still fails as python does (exit 2, which blocks); in light the launcher exits 0 (a missing hook must not block a call)
 RC=0; OUT=$(CLAUDE_PLUGIN_OPTION_STRICT=true bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RC=$?; RC0=0; "$REAL" "$K/hooks/nope.py" >/dev/null 2>&1 || RC0=$?
 RCL=0; OUTL=$(env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$K/hooks/py.sh" "$K/hooks/nope.py" 2>&1) || RCL=$?; [ "$RCL" = 0 ] && [ -z "$OUTL" ] && echo "PASS D15 R1 a script that does not exist exits 0 in light, silent" || { echo "FAIL D15 R1 missing script in light: rc $RCL '$OUTL'"; fail=1; }
 if [ "$RC" = "$RC0" ] && [ "$RC" != 0 ]; then

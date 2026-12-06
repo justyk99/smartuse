@@ -514,7 +514,7 @@ case "$OSTYPE" in   # a link that resolves to a transcript (the resolved path is
   *) T9=$(mktemp -d); mkdir -p "$T9/h/.claude/projects/p1" "$T9/docs"; : > "$T9/h/.claude/projects/p1/s1.jsonl"; ln -s "$T9/h/.claude/projects/p1/s1.jsonl" "$T9/docs/notes.md"
      chk deny "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$T9/docs/notes.md\",\"content\":\"x\"}}" "F9 Write through a link that resolves to a session transcript"; rm -rf "$T9";;
 esac
-# 1.0.2 (audit finding 18): an event the guard cannot read (a UTF-8 BOM before the JSON, invalid JSON, not an object) is denied at Strict and let through in light, as before
+# 1.0.4 (audit finding 18): an event the guard cannot read (a UTF-8 BOM before the JSON, invalid JSON, not an object) is denied at Strict and let through in light, as before
 FGBOM=$'\xef\xbb\xbf''{"tool_name":"Write","tool_input":{"file_path":"/repo/docs/a.md","content":"x"}}'
 chke CLAUDE_PLUGIN_OPTION_STRICT=true deny  "$FGBOM" "18 Strict: a UTF-8 BOM before the event JSON is denied"
 chke CLAUDE_PLUGIN_OPTION_STRICT=true deny  'not json' "18 Strict: an event that is not JSON is denied"

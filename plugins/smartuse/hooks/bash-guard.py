@@ -875,7 +875,7 @@ def many_heredocs(text):
 COMPLEX_MAX = 32768                                 # characters of a command the source check reads at all
 COMPLEX_SUBST = 3                                   # command substitutions that make a command too tangled to read
 RULES_FIRST_MAX = 4096                              # a command longer than this has the fresh-source block run before RULES (see main)
-RULES_TEXT_MAX = 8192                              # 1.0.2: the text the RULES read (heredoc bodies excepted) is at most this long; the old patterns cost time quadratic in a dense run (31 KB took 18.8 s, past the hook's 10 s timeout, and a timed-out hook lets the call through), so a longer text is denied, at both levels
+RULES_TEXT_MAX = 8192                              # 1.0.4: the text the RULES read (heredoc bodies excepted) is at most this long; the old patterns cost time quadratic in a dense run (31 KB took 18.8 s, past the hook's 10 s timeout, and a timed-out hook lets the call through), so a longer text is denied, at both levels
 PS_TYPOGRAPHIC = re.compile("[\u2013-\u2015\u2018-\u201e]")   # the dashes and quotes PowerShell reads as plain ones
 PS_ESCAPED_QUOTE = re.compile("`[`\"']")            # a backtick before a quote or another backtick
 # a START_PROCESS word as a whole word (no letter, digit, _ or - beside it), any case; plain alternation, linear. Its arguments can be
@@ -2130,7 +2130,7 @@ def _ss_generic(toks):
 
 
 def _ss_lone_group(cand):
-    """1.0.2: the comma-separated alternatives of a part that is ONE brace group and nothing else ({a,b}, {print $1}, {.items[*].name}), or None. Read the way
+    """1.0.4: the comma-separated alternatives of a part that is ONE brace group and nothing else ({a,b}, {print $1}, {.items[*].name}), or None. Read the way
     _of_info cleans a part (variables to a mark, a value after =, cut at a colon, lower case). Such a part names only its alternatives."""
     p = _OF_VAR.sub("\x01", cand).rsplit("=", 1)[-1].split(":", 1)[0].rstrip(". ").lower()
     m = re.fullmatch(r"\{([^{}]{0,100})\}", p)
@@ -2138,7 +2138,7 @@ def _ss_lone_group(cand):
 
 
 def _ss_lone_could(cand, targets):
-    """1.0.2: False only for a lone brace group (_ss_lone_group) none of whose alternatives could be one of `targets`; True for anything else, so a brace
+    """1.0.4: False only for a lone brace group (_ss_lone_group) none of whose alternatives could be one of `targets`; True for anything else, so a brace
     group that may hold the name (`{settings.json,y}`, `{.claude,b}`) is still read as the name."""
     alts = _ss_lone_group(cand)
     return alts is None or any(_of_could(_of_info(a), t) for a in alts for t in targets)
@@ -2146,7 +2146,7 @@ def _ss_lone_could(cand, targets):
 
 def _ss_part(p):
     """Could this one path part (as typed, quotes gone) be settings.json or settings.local.json: either spelling on Windows (trailing dots and spaces,
-    x::$DATA, a drive prefix), a wildcard, a variable, a brace, a short name? 1.0.2: a part that is one brace group of other names ({a,b}, awk's
+    x::$DATA, a drive prefix), a wildcard, a variable, a brace, a short name? 1.0.4: a part that is one brace group of other names ({a,b}, awk's
     {print $1}) is generic, like `*`: it names no file of its own."""
     for cand in ((p, p.rsplit(":", 1)[-1]) if ":" in p else (p,)):
         m = _SS_SHORT.fullmatch(cand.rstrip(". ").lower())
@@ -2166,7 +2166,7 @@ def _ss_part(p):
     return False
 
 
-SS_ALT_MAX = 32      # 1.0.2 fix round: the alternatives a word's brace expansion may have (more: the word is read by its fragments, see _ss_over)
+SS_ALT_MAX = 32      # 1.0.4 fix round: the alternatives a word's brace expansion may have (more: the word is read by its fragments, see _ss_over)
 SS_ALT_LEN = 400     # and the longest word that is expanded at all (longer: read by its fragments, like too many)
 _SS_ALT_CACHE = {}
 _SS_SEQ = re.compile(r"[^,{}]*\.\.[^,{}]*")   # a sequence ({1..3}, {s..t}): any text
@@ -2210,7 +2210,7 @@ def _ss_group(t):
 
 
 def _ss_alts(w):
-    """1.0.2 fix round: the words bash makes of w by brace expansion (nested groups, a slash or an empty item inside a group: `{settings.json,{a,b}}`,
+    """1.0.4 fix round: the words bash makes of w by brace expansion (nested groups, a slash or an empty item inside a group: `{settings.json,{a,b}}`,
     `{y,.claude}/x`, `{,.claude}`), at most SS_ALT_MAX of them. A list; None when there are more (or the expansion does not end); False when w is longer than SS_ALT_LEN (both are read by their fragments, see _ss_over).
     A word without a brace is [w] (a `${…}` variable is a mark first, as _of_info reads it)."""
     if "{" not in w:
@@ -2386,7 +2386,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
         gid.append(g)
     sns = [[k for k, w in enumerate(v) if _ss_name(w)] for v in vals]
     pair = {gid[si]: [0, False, False] for si in range(n) if sns[si]}   # per command line: [how many .claude words, a renamer, a child of .claude]
-    cdset = set()   # 1.0.2: the (segment, word) of each .claude word: a settings word pairs with another word of the line, never with itself alone
+    cdset = set()   # 1.0.4: the (segment, word) of each .claude word: a settings word pairs with another word of the line, never with itself alone
     for si, v in enumerate(vals):
         c = pair.get(gid[si])
         if c is None:
@@ -2404,7 +2404,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
         sn = sns[si]
         if sn:
             c = pair[gid[si]]
-            # 1.0.2 (audit finding 1): one word was both the settings name and the .claude word (`{print}`, `touch {a,b}`): a brace, glob or variable "could be"
+            # 1.0.4 (audit finding 1): one word was both the settings name and the .claude word (`{print}`, `touch {a,b}`): a brace, glob or variable "could be"
             # both. A word now pairs with itself only when its own parent is a .claude folder (`.claude/{settings.json,y}`); otherwise it needs another word.
             ok = [k for k in sn if c[1] and c[2] or c[0] - ((si, k) in cdset) > 0 or _ss_self(v[k])]
             out.extend((si, k, False) for k in ok)
@@ -2431,7 +2431,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
                     out.append((si, i + 1, False))
                     if stop:
                         return out
-    for k, r in enumerate(redirs):   # a redirect target: after a folder change into .claude any settings name; 1.0.2 fix round: a brace word that is itself the file in a .claude folder (`> {y,.claude}/settings.json`) at any time
+    for k, r in enumerate(redirs):   # a redirect target: after a folder change into .claude any settings name; 1.0.4 fix round: a brace word that is itself the file in a .claude folder (`> {y,.claude}/settings.json`) at any time
         if (top and _ss_name(r)) or ("{" in r and _ss_name(r) and _ss_self(r)):
             out.append((-1, k, True))
             if stop:
@@ -2459,7 +2459,7 @@ def ss_words_hit(text, ps, depth=0):
     return bool(_ss_hits(segs, [command_start(v) for v in segs], True, redirs, depth, seps, raws))
 
 
-# ---- the command words of four old rules (1.0.2: audit findings 2, 4, 9, 10) -----------------------------------------------------------
+# ---- the command words of four old rules (1.0.4: audit findings 2, 4, 9, 10) -----------------------------------------------------------
 # rm-root, pipe-to-shell, fake-tty and chmod-open are RULES entries whose patterns read raw text. They stay byte for byte (r0 pins them: a widening is
 # never an edit of one of the first 20), and each has a second reading here, like owner-folder and settings-staged: the commands of the text, cut as
 # flex_split cuts them (quotes gone, a wrapper such as env, nohup, timeout or busybox skipped by command_start), and the command word and its arguments
@@ -4613,7 +4613,7 @@ def _main():
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except Exception:
         data = None
-    if not isinstance(data, dict):   # 1.0.2 (audit finding 18): an event that cannot be read (invalid JSON, a UTF-8 BOM before it, not an object): Strict denies, light lets it through as before
+    if not isinstance(data, dict):   # 1.0.4 (audit finding 18): an event that cannot be read (invalid JSON, a UTF-8 BOM before it, not an object): Strict denies, light lets it through as before
         if options()[0]:
             deny("the event could not be read (not JSON, or a BOM before it); strict guards fail closed. Retry, or ask the user.")
         return
@@ -4652,7 +4652,7 @@ def _main():
             return
     text = ps_text(pre) if ps else (pre if many_heredocs(pre) else strip_heredocs(pre))   # no heredocs in PowerShell
     strict, off = options()
-    over = len(text) > RULES_TEXT_MAX   # 1.0.2 (audit finding 8): the old patterns (not the floor's, which are bounded) are not run on a text this long: they cost time quadratic in a dense run
+    over = len(text) > RULES_TEXT_MAX   # 1.0.4 (audit finding 8): the old patterns (not the floor's, which are bounded) are not run on a text this long: they cost time quadratic in a dense run
     skipped = False
     for (pat, why), name in zip(RULES, RULE_NAMES):
         if not strict and name not in FLOOR and (name in LIGHT_OFF or name in off):
@@ -4662,7 +4662,7 @@ def _main():
             continue
         # config-switch reads the command as typed: a heredoc written to a settings file carries the key in its body (stripped from `text`);
         # settings-file, owner-file and owner-folder read it as typed too, and their waiver is given `pre` to tell a data heredoc line from a command
-        if name in WORD_RULES:   # 1.0.2: the second reading of four old rules, by command word; a real command, so no waiver; an error in the reading denies
+        if name in WORD_RULES:   # 1.0.4: the second reading of four old rules, by command word; a real command, so no waiver; an error in the reading denies
             try:
                 hit = word_hit(name, text)
             except Exception:
@@ -4677,7 +4677,7 @@ def _main():
             except Exception:
                 found = True
         if found and not (name in WAIVABLE and not tag and waived(name, text, ps, pre)):
-            if name == "ps-download-exec" and not ps:   # 1.0.2 (finding 21): the pattern also reads Bash text; the pinned reason says "in PowerShell", which is wrong for a Bash call
+            if name == "ps-download-exec" and not ps:   # 1.0.4 (finding 21): the pattern also reads Bash text; the pinned reason says "in PowerShell", which is wrong for a Bash call
                 why = why.replace("download then execute in PowerShell (", "download then execute (", 1)
             deny(why, name)
             return

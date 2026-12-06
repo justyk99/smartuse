@@ -532,7 +532,7 @@ make("a_tool_not_listed", ex(ALLOW), tool="mcp__demo__list_files", tr=lambda P: 
 make("a_tool_in_matcher_not_listed", ex(ALLOW), tool="mcp__demo__send_note", tr=lambda P: base(P))
 make("a_tool_all_opened", ex(ALLOW), tool="mcp__demo__file_upload", tr=lambda P: reads_all(base(P), P))
 make("a_other_tool", ex(ALLOW), tool="Read", tr=lambda P: base(P))
-# 1.0.2: at Strict an event that cannot be read is denied (light lets it through; run.sh gb item 10)
+# 1.0.4: at Strict an event that cannot be read is denied (light lets it through; run.sh gb item 10)
 make("d_bad_stdin_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="{not json")
 make("d_empty_stdin_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="")
 make("d_json_not_an_object_strict", ex(DENY, prefix="bash-guard: the event could not be read"), raw="[1, 2]")
@@ -797,7 +797,7 @@ for nm, cm in (("uv_run_other", "uv run python other.py"), ("uv_pip", "uv pip li
 # M3: one PowerShell statement of 6,000 words that all match the pattern's first word, then a real publish: decided inside the hook's
 # 10 s timeout (the time went quadratic: the words after every head match were scanned again)
 make("d_m3_ps_many_heads", ex(DENY, has=["3 of 3 sources not opened"], max=9), tr=lambda P: base(P), **PS("Write-Output " + "git " * 6000 + "; git push"))
-# 1.0.2: a text over RULES_TEXT_MAX (8,192 characters) is denied as too long to check, not read by the old rules (the next four cases are of that size)
+# 1.0.4: a text over RULES_TEXT_MAX (8,192 characters) is denied as too long to check, not read by the old rules (the next four cases are of that size)
 make("d_m3_ps_many_heads_no_publish_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"], max=9), tr=lambda P: base(P), **PS("Write-Output " + "git " * 6000))
 make("d_m3_ps_start_process_many_heads", ex(DENY, has=["3 of 3 sources not opened"], max=9), tr=lambda P: base(P),
      **PS("Start-Process git -ArgumentList " + "git " * 6000 + " push"))
@@ -997,7 +997,7 @@ G_CASES = (
 )
 for nm, tag, kw, _ in G_CASES:
     make("d_g_" + nm, ex(DENY, has=cx(tag), maxlen=2000), tr=lambda P: base(P), **kw)
-    # the same command, sources opened: no deny from the gate (RULES as before). 1.0.2: a size_ command is over RULES_TEXT_MAX, so RULES deny it as too long to check
+    # the same command, sources opened: no deny from the gate (RULES as before). 1.0.4: a size_ command is over RULES_TEXT_MAX, so RULES deny it as too long to check
     make("a_g_" + nm + "_opened", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"]) if nm.startswith("size_") else ex(ALLOW), tr=OPENED, **kw)
 # the limits of each tag, and the first tag that applies is the one named
 make("d_g_size_exactly_32kb_too_long", ex(DENY, prefix="bash-guard: command too long to check", has=["too long to check"]), cmd=BIGCMD(32768), tr=lambda P: base(P))

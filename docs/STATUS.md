@@ -5,6 +5,7 @@ Now: 1.0.0 was released 2026-12-07 (tag v1.0.0; release notes in CHANGELOG.md). 
 Next: 1 1.0.1 first run and the skills that broke (docs/ROADMAP.md) · 2 P5 proof of claims, only on a real miss · 3 the open carry items on docs/ROADMAP.md ("Next release") and recall.py's mid-turn `origin` note (recall's own release).
 NEEDS YOU (2): 1 a tag only if you want one · 2 leftovers you delete (the permission system refused Claude): old worktrees under `.claude/worktrees/` (all merged), `f2-074/scratch/`, `tmp.*` folders in the system temp folder from builders' suite runs, and scratch folders in this session's temp area
 ## Last 3 cards
+- 2026-12-07 1.0.4 released: guard fixes (brace words read as bash expands them, word-based rm-root/pipe/tty/chmod, too-long at 8,192, Strict unreadable event); 161 ordinary commands 0 denies; adversarial review: 6 flips closed, a wider text waiver cut
 - 2026-12-07 1.0.3 released: track at scale (parked archive by age, 180-line warning, monthly inbox files with a safe split, track move); two review rounds, 11 fixes
 - 2026-12-07 1.0.2 released: track files in one reply (id-less Filed:, 24 of 24 blocks -> 0), Claude's reply gist kept, grammar once per session; one fresh review, 2 major fixed
 - 2026-12-07 1.0.1 released: first run and the skills that broke (reply-style show, ledger empty state, make-prompt dry path, living-docs only with a docs root, skill descriptions 4,839 -> 1,798 characters per session, README quick start)
