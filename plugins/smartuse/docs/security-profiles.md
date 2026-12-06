@@ -1,6 +1,6 @@
 # Security profiles — pick one, paste it (2026-10-15)
 
-These profiles are permission presets for your `settings.json`. They are not the plugin's guard level (light or Strict): that is set in `/plugin configure smartuse@smartuse` (see "Switches" in the README). Deny rules and hooks fire in every mode, `ask` rules only in `default` / `auto`.
+These profiles are permission presets for your `settings.json`. They are not the plugin's guard level (light or Strict): that is set in `/plugin configure smartuse@smartuse` (see "Switches" in docs/REFERENCE.md). Deny rules and hooks fire in every mode, `ask` rules only in `default` / `auto`.
 
 ## Deny block (every profile)
 
