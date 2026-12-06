@@ -25,6 +25,8 @@
 # (not at 150) and ids that stay unique and resolve across the files and the archive · each of the nine checks red on a planted fault · the fails a session can fix join the Stop reason once per scope · track.json (the unfiled
 # count, the check summary, the Stop's own duration) · --check. Integration (the real launcher): the Stop that files an idea renders the page, a hand edit of the page is rendered back at the next Stop, --check, track.json.
 # The doctor line and the status line's `N unfiled` are pinned in heartbeat-test.sh.
+# 1.0.3 (the "103" cases in track-drive.py): an id-less `Filed:` line binds to this turn's unfiled messages (0 blocks for a reply that carries it, the extras refused, a repeat at a second Stop a no-op) · an id of an ack row or of an earlier turn refused, naming the right id
+# · the reply gist kept at Stop (600 characters a turn, masked, term-checked, shown by --show, searched by --find) · the full Filed grammar at startup and clear only · a message date in the local day.
 # Pins: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
