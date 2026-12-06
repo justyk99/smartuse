@@ -128,7 +128,11 @@ file|||Filed: M-0002 idea — pipes | in | the line|||item:I-0002:open:pipes / i
 # --- Filed: a decision
 file|||Filed: M-0003 decision asked — Ship the export in this release? pick: no, after the tests|||item:D-0003:asked:Ship the export in this release?;;item:D-0003:asked:pick no, after the tests;;row:M-0003:filed:D-0003
 file|||Filed: M-0003 decision asked — Ship the export in this release?|||item:D-0003:asked:Ship the export
-file|||Filed: M-0003 decision picked — Use the print library pick: library A|||item:D-0003:picked:pick library A
+file|||Filed: M-0003 decision picked — Use the print library pick: library A why: no new dependency|||item:D-0003:picked:pick library A;;item:D-0003:picked:why no new dependency
+file|||Filed: M-0003 decision picked — Use the print library why: no new dependency pick: library A|||item:D-0003:picked:pick library A;;item:D-0003:picked:why no new dependency
+file|||Filed: M-0003 decision picked — Use the print library pick: library A|||refused:picked needs why:
+file|||Filed: M-0003 decision picked — Use the print library pick: library A why: |||refused:picked needs why:
+file|||Filed: M-0003 decision picked — pick: library A why: no new dependency|||refused:needs a dash and one plain line
 file|||Filed: M-0003 decision — no state word|||refused:decision needs asked or picked
 file|||Filed: M-0003 decision accepted — the owner's word|||refused:decision needs asked or picked
 # --- Filed: a task
@@ -195,7 +199,13 @@ file|||Update: D-0001 accepted — M-0099|||refused:M-0099 is not in the inbox
 file|||Update: D-0001 accepted — M-0005|||refused:M-0005 is not an answer
 file|||Update: D-0001 accepted — M-0001|||refused:M-0001 must come after
 file|||Update: D-0007 accepted — M-0008|||item:D-0007:accepted:answer M-0008
-file|||Update: D-0001 picked — build it now pick: now|||item:D-0001:picked:pick now
+file|||Update: D-0001 picked — build it now pick: now why: it is the smallest change|||item:D-0001:picked:pick now;;item:D-0001:picked:why it is the smallest change
+file|||Update: D-0001 picked — build it now why: it is the smallest change|||item:D-0001:picked:pick build it now;;item:D-0001:picked:why it is the smallest change
+file|||Update: D-0001 picked — build it now pick: now|||refused:picked needs why:
+file|||Update: D-0001 picked — build it now|||refused:picked needs why:
+file|||Update: D-0001 picked — why: it is the smallest change|||refused:picked needs the pick
+file|||Update: D-0007 accepted — M-0008 why: after the tests|||item:D-0007:accepted:answer M-0008;;item:D-0007:accepted:why after the tests
+file|||Update: D-0001 rejected — M-0004 why: not now|||item:D-0001:rejected:answer M-0004;;item:D-0001:rejected:why not now
 file|||Update: D-0001 superseded — D-0007|||item:D-0001:superseded:superseded by D-0007
 file|||Update: D-0001 superseded — D-0099|||refused:D-0099 is not in the record
 file|||Update: D-0001 superseded|||refused:superseded needs the D- id
