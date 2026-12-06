@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.8.2 (unreleased)
+## 0.8.2 — 2026-12-06, "1.0 prep"
 Small 1.0 prep. No new rule, option or hook command.
 - **make-prompt's template carries no one's habits.** Section 6 "Process" of `templates/kickoff.md` was one author's own rules (plan mode, the strongest model, a decisions file, a "g" before shared servers, a reply format, a docs step after the commit). It is now a slot that make-prompt fills from the user's own CLAUDE.md files and the repo's rules, each line with its `file:line`; with none found it says "no house process found; ask before choosing one". The ground check (SKILL.md, item 6) now collects those rules; `banks.md` no longer says "strongest model first". The `run-plan-wrong-machine` eval keeps its own fixture text: no grader reads it.
 - **`ledger.py --report` skips a bad line.** It ended in a traceback on a half-written or non-JSON ledger line. It now skips and counts such a line, in `--view`'s words (`N lines unreadable`), and a line `--view` would not print is skipped by both. Nothing else in `ledger.py` changed.
 - **Tests no longer touch the real home.** `run.sh` and `file-guard-test.sh` start the launcher with a temp `HOME` (and `USERPROFILE`, the same folder), so a full run no longer rewrites the real `~/.claude/smartuse` launcher hint. Each suite ends with a case that the hint is in the temp home.
-- **Counts.** ledger-test 108 to 109, file-guard-test 431 to 432, run.sh: one case added. Manifests stay at 0.8.1.
+- **Counts.** ledger-test 108 to 109, file-guard-test 431 to 432, run.sh 3028 to 3029. The badge said 6971 hook + 36 bench; it now says 6974 hook + 36 bench. Both manifests say 0.8.2. Reviewed in the main session (a 50-line diff); CI is the full run.
 
 ## 0.8.1 — 2026-12-06, "memory"
 Months into a build, a fresh session still knows what the owner said and decided, and why. Small by choice: one file (`track.py`), no index, no model call, no new hook command, no new adapter key; 0 model tokens.

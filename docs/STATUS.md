@@ -1,10 +1,11 @@
 STATUS: smartuse · updated 2026-12-05
 FINISH LINE: smartuse 1.0, driven by the plan in docs/ROADMAP.md
 Done when (assumed from the old Next list): 1 0.6.1 released (done 2026-11-11) 2 0.7.0 paid-call guard released (done 2026-11-23) 3 0.7.1 hardening released (done 2026-11-24) 4 0.7.2 the scan reads every line released (done 2026-11-25) 5 0.7.3 the ledger line is kept released (done 2026-11-26) 6 0.7.4 the paid count is found at any path length released (done 2026-11-27) 7 0.7.5 Python starts isolated released (done 2026-11-27) 8 0.7.6 the skills ask for less released (done 2026-11-27) 9 0.7.7 one view of a run released (done 2026-11-27) 10 0.7.8 the guard batch released (done 2026-11-29) 11 0.7.9 the hooks file released (done 2026-12-02) 12 0.8.0 track released (done 2026-12-05) 13 0.8.1 track: memory (decided recall, `--find`, backfill; not started), then P5 proof of claims 14 the 1.0 items on docs/ROADMAP.md closed
-Now: 0.8.1, "memory", was released 2026-12-06 (P1 to P3 of docs/plans/track-memory-0.8.1.md: search, backfill, decided recall; the small build the owner picked, one builder and one review). Before it, 0.8.0 "track" on 2026-12-05.
+Now: 0.8.2, "1.0 prep", was released 2026-12-06 (make-prompt's process slot, ledger --report, suites under a temp HOME). Before it, 0.8.1 "memory" the same day. Next: the 1.0 list in docs/ROADMAP.md; the public items (README rewrite, demo gif, listing, the 30-day post) wait for the owner.
 Next: 1 0.8.1 memory (docs/plans/track-memory-0.8.1.md): experiments first, then search, the backfill and decided recall, each with a review round · 2 P5 proof of claims after it · 3 the open carry items on docs/ROADMAP.md ("Next release") and recall.py's mid-turn `origin` note (recall's own release).
 NEEDS YOU (2): 1 a tag only if you want one · 2 leftovers you delete (the permission system refused Claude): old worktrees under `.claude/worktrees/` (all merged), `f2-074/scratch/`, `tmp.*` folders in the system temp folder from builders' suite runs, and scratch folders in this session's temp area
 ## Last 3 cards
+- 2026-12-06 0.8.2 released: 1.0 prep (make-prompt process slot, ledger --report skips bad lines, suites use a temp HOME)
 - 2026-12-06 0.8.1 released: memory (find/show, backfill, decided recall), track 215 PASS, one review fixed before release
 - 2026-12-05 0.8.0 released: track (P1 to P4), T2 13 suites 0 FAIL, T3 fixed before release, CHANGELOG dated, bare scan 0 private hits
 - 2026-12-02 0.7.9 released: main at 9abe24b, CHANGELOG dated, CI's five jobs green (one timing re-run)
