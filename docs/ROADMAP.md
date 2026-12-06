@@ -196,11 +196,14 @@ Released 2026-12-05. Automated progress tracking: a hook keeps every owner messa
 - [x] The page's look: the owner's g on 2026-12-05 (one row per line on GitHub; "Where it stands" only while something is being built)
 - [ ] `recall.py` takes a mid-turn message only with `origin.kind` human, and on 2.1.334 such a message has no `origin`: for recall's own release (it was frozen in 0.8.0)
 
-## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; not started)
-The owner's goal (2026-12-05): Claude still knows, months into a build, what was discussed and decided and why.
-- [ ] Decided items with their reasons in the session-start digest
-- [ ] `track.py --find` / `--show` over every message and record line, used by Claude before it says something was never discussed
-- [ ] P6 backfill of past sessions into a searchable history in the state folder
+## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; the small build, P1 to P3, built on `mem-081`; not released)
+The owner's goal (2026-12-05): Claude still knows, months into a build, what was discussed and decided and why. Approved small (2026-12-06): no index, no model call, no new hook command.
+- [x] Decided items with their reasons in the session-start digest (P3: "Decided" 12, "Built lately" 5, `why:` on `picked`, the owner's answer quoted)
+- [x] `track.py --find` / `--show` over every message and record line, used by Claude before it says something was never discussed (P1; the digest's search line)
+- [x] Backfill of past sessions into a searchable history in the state folder (P2: `--backfill [days]`, `history.jsonl`, matched by `cwd` only; the plan's title rule was cut)
+- [ ] X3: the backfill on the real projects folder (counts only), then one `find` over it; the live checks of the plan (a fresh session asks "did we ever talk about PDF export?"; a live `/clear` and `/compact`); the T2 and T3 gates; manifests to 0.8.1
+- [ ] O1 (keep Claude Code's transcripts for a year) is open; check F and G (the search is used, plan P4) and hub sessions (P5) wait for a real miss
+- [ ] 2027-03: the day-90 check, five questions about month-one decisions in a fresh session
 
 ## After 0.8.1 — track: proof of claims (plan `docs/plans/auto-tracking.md` P5)
 - [ ] E4 a replay of the parser and checks D and E over real past replies (the first adopter is not named, so smartuse itself); more than 1 false block in 50 cuts the word lists, or D and E ship off by default
