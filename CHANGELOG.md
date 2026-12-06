@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.0 — 2026-12-07, "1.0"
+smartuse 1.0: the releases from 0.2.0 (2026-10-15) to 0.9.0 in one place. Nothing in the plugin changed since 0.9.0; this entry is the release notes, and every release keeps its own entry below.
+
+What a 1.0 install gives you, with the release each part came in:
+- **A safety floor** (`bash-guard` 0.2.0, `file-guard` 0.3.0, both widened through 0.7.8). It denies commands you cannot undo, even in bypass mode, and names the rule (`[rule <name>]`). It reads the Bash, PowerShell and Monitor tools (0.6.0, 0.7.0). The paid-call check (0.7.0) asks the owner's go before a script that calls a per-call billed API. Hooks start Python isolated (0.7.5), and the launcher shell ignores start-up files (0.7.9).
+- **A heartbeat** (`/smartuse:status`; 0.4.0). One line, 0 model tokens: working, waiting on an agent, waiting on you, stopped after a hand-off, or stalled. The wait gate (0.5.0) blocks, once, a hand-off with nothing armed to wake the session.
+- **Recall after a compaction** (`recall`; 0.6.0). A send is denied until the job's source files are read again; the summarizer keeps your last prompts word for word; session start shows your handoff note.
+- **Memory that survives** (`track`, opt-in; 0.8.0 and 0.8.1). Every message you type is kept and filed as an idea, a decision or a task. Each session starts with what is open and what was decided and why. `/smartuse:track find` searches everything you said, including old chats (backfill). A progress page is written for a phone.
+- **A kickoff from one line** (`make-prompt`; 0.2.0). Since 0.8.2 its process section reads your own rules, not the author's.
+- **A plan runner with receipts** (`run-plan` and the ledger 0.2.0, receipts per step and `until-done` 0.3.0, one view 0.7.7). Every run and every plan step has its minutes, tokens and model.
+- **Living docs, reply styles, doctor** (0.2.0, 0.2.0, 0.6.1). `/smartuse:doctor` proves the hooks are live, including `tracking:` (0.8.0).
+
+Measured at 1.0: 6974 hook cases and 36 bench cases, PASS only, on CI's five jobs (Linux, macOS and Windows, Python 3.9 and 3.12). The plugin evals last ran 10 of 10 on 0.5.0 and are run by hand. Every release from 0.6.0 to 0.8.1 had a fresh review by a separate agent, with each finding fixed before release. 0.8.2 and 0.9.0 were small and were reviewed in the main session. The counts are in each entry below.
+
+Known limits are in README.md ("Honest limits"), docs/REFERENCE.md and SECURITY.md. Not built: proof of claims ("pushed", "done" with no evidence; plan P5).
+
+After 1.0 (owner, 2026-12-06): the 30-day receipts post, a re-recorded demo gif, and the marketplace listing.
+
 ## 0.9.0 — 2026-12-07, "the 1.0 candidate"
 The README is rewritten for a first-time reader; nothing in the plugin changed. Approved by the owner (2026-12-07).
 - **README.md** (311 lines to 129): what you get in five lines, install, then one short block per feature in the order a new user meets them (problem, what you see, the switch), honest limits, privacy and uninstall.

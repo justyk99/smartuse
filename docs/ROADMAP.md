@@ -260,7 +260,7 @@ Scope set by the owner, 2026-12-06 ("ok all" to three recommendations):
 - [-] Off the 1.0 list (owner, 2026-12-06): the evals CI fix. Slash-command cases score 0 in CI on Claude Code 2.1.322, so the evals workflow (`.github/workflows/evals.yml`) stays run by hand
 - [ ] Marketplace listing (community marketplace form), awesome-lists PRs (YK's clicks)
 - [ ] README demo gif re-recorded on the laptop with the status line visible
-- [ ] CHANGELOG squash into release notes; version 1.0.0; tag
+- [x] Release notes (the 1.0.0 entry of CHANGELOG.md, every release kept below it); version 1.0.0; tag v1.0.0 (2026-12-07)
 
 ## Not in 1.0 (said once so it is not relitigated)
 - Another router or classifier; multi-vendor voting; anything needing a proxy or patched binary.
