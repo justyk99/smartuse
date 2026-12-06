@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.3 (unreleased)
+track: one reply per message, and both sides kept. Only `track.py`, its tests, the track skill and the docs changed.
+- **M1, the double reply.** A `Filed:` line no longer needs the message id (`Filed: idea — ...`, `Filed: none — question`, `Filed: decision asked — ... pick: a, b`, `Filed: task — ...`). Id-less lines bind, in order, to the unfiled messages of this session's current turn, oldest first. The reply could not know its id (M-0412), so every unfiled message, even "thanks", was blocked once and answered twice; now a reply that ends with the line passes with no extra model turn. Lines with an id work as before. Extra id-less lines are refused with the way out. The digest and the block reason show the id-less form first.
+- **m6.** A `Filed:` that names an acknowledgement row, or a message of an earlier turn while this turn's own message is still unfiled, is refused and the reason names the right id (no more filing against the wrong message and then again). Changed pins: `Filed: M-0005 none — ack` and `Filed: M-0005 idea ...` on an ack row are now refused (they were accepted).
+- **M3, both sides kept.** At Stop the first 600 characters of Claude's reply are stored beside the turn's message row (`reply`; the other rows of the turn carry `reply_in`), masked and term-checked like the owner's text. `show` prints it as "Claude's reply (gist ...)", `find` searches it and labels a hit as a reply. Growth: at most 600 characters per turn.
+- **m3.** The digest prints the full Filed grammar at startup and clear; resume, compact and fork get a one-line pointer.
+- **m14.** A message's date is the local date everywhere it is shown, as an item's date was; the UTC stamp stays in the row.
+- **Skill pin.** The track skill's description names "before saying something was never discussed or decided" again (track-test pinned it; the 1.0.1 trim had dropped it).
+- **Review fixes.** (1) A later Stop no longer files an earlier reply's id-less line against the next message: a line already written for a message of the turn is a no-op, and only the newest reply's lines bind (a real-transcript test). (2) A linked worktree proposes no id-less line, and the main checkout refuses one. (3) The reply gist is cut after whitespace is folded, so a term or token is never split by the cut. (4) The gist is stored with the same full inbox read the gate uses, so a big paste cannot send it to an earlier turn's row. (5) A mid-turn row stored with no prompt id takes the previous row's turn. The grammar block is 761 characters.
+
 ## 1.0.1 — 2026-12-07, "first run and the skills that broke"
 Found by the 1.0.0 live smoke test (14 headless sessions) and a user-side audit. No hook changed; heartbeat-test (it pins the skill grants) passes.
 - **`/smartuse:reply-style show` ran 0 turns headless.** Its three `!` lines used pipes and `|| echo` on paths under `~/.claude`, and Claude Code refused them ("requires approval"). They are now one read-only helper, `hooks/reply-state.py --show`, under one grant. Rerun headless on haiku: 2 turns, the style table printed, 0 denials.

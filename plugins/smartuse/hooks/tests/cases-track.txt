@@ -95,7 +95,7 @@ asked|||<task-notification>yk|||skip
 # P2 (filing): the Filed: / Update: grammar, one case per line.   file|||<the reply, \n = newline, \s = space, \t = tab>|||<expect>
 # Every case starts from the same fixture (track-drive.py `fixture`): the inbox of one session s-u holds
 #   M-0001 filed (an old message) · M-0002 "yk idea: export the report as a PDF" · M-0003 "yk question: ship the export now?" · M-0004 "yk answer: no, after the tests"
-#   M-0005 ack "g" · M-0006 "yk spare message" · M-0008 "yk answer two"        (M-0002, 3, 4, 6 and 8 unfiled)
+#   M-0005 ack "g" · M-0006 "yk spare message" · M-0008 "yk answer two" · M-0009 ack "g"        (M-0002, 3, 4, 6 and 8 unfiled; the last row is an ack, so this turn has no message of its own)
 # and the record holds I-0001 open, I-0007 open · D-0001 asked, D-0007 picked · T-0001 todo, T-0007 doing; docs/plans/pdf.md has 50 lines; the commit
 # 3a459ee (full id 3a459ee0123456789abcdef0123456789abcdef0) is in the clone's .git/logs/HEAD; the clone has no commit 1234abc.
 # expect, joined by ;; :
@@ -145,7 +145,7 @@ file|||Filed: M-0002 task — Build it | plan /etc/hosts:3|||refused:plan must b
 file|||Filed: M-0002 task — Build it | plan docs/plans/pdf.md|||refused:plan must be a relative path:line
 file|||Filed: M-0002 task — Build it | colour blue|||refused:unknown part
 # --- Filed: none, with a reason from the closed list
-file|||Filed: M-0005 none — ack|||row:M-0005:none:ack
+file|||Filed: M-0005 none — ack|||refused:M-0005 is an acknowledgement
 file|||Filed: M-0006 none — question|||row:M-0006:none:question
 file|||Filed: M-0006 none — chat|||row:M-0006:none:chat
 file|||Filed: M-0006 none — duplicate of I-0007|||row:M-0006:none:duplicate of I-0007
@@ -159,12 +159,12 @@ file|||Filed: M-0002 idea — one\nFiled: M-0002 task — two|||item:I-0002:open
 file|||Filed: M-0002 idea — one\nFiled: M-0002 idea — a second idea from the same message|||item:I-0002:open:one;;item:I-0002.2:open:a second idea from the same message;;row:M-0002:filed:I-0002,I-0002.2
 file|||Filed: M-0002 idea — one\nFiled: M-0002 idea — one|||item:I-0002:open:one;;absent:I-0002.2
 file|||Filed: M-0099 idea — no such message|||refused:M-0099 is not in the inbox
-file|||Filed: idea — no id|||refused:needs an M- id
+file|||Filed: idea — no id, and this turn holds only an acknowledgement|||refused:no unfiled message of this turn
 file|||Filed: M-0002 note — not a kind|||refused:kind must be idea, decision, task or none
 file|||Filed: M-0002 idea|||refused:needs a dash and one plain line
 file|||Filed: M-0002 idea —|||refused:needs a dash and one plain line
 file|||Filed: M-0002 idea — x\nFiled: M-0003 idea — y\nFiled: M-0004 idea — z|||item:I-0002:open:x;;item:I-0003:open:y;;item:I-0004:open:z
-file|||Filed: M-0005 idea — an acked message may still hold an idea|||item:I-0005:open:an acked message
+file|||Filed: M-0005 idea — an acked message holds nothing|||refused:M-0005 is an acknowledgement;;absent:I-0005
 file|||Filed: M-0001 idea — an old filed message gets a second item|||item:I-0001.2:open:an old filed message
 file|||Filed: M-0001 none — chat|||same
 # --- Filed: lines that must not be written

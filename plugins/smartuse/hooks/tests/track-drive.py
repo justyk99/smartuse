@@ -9,7 +9,7 @@ Modes:
 Every line printed by `unit` is `PASS <label>`, `FAIL <label>: <why>` or `SKIP <label>`; the exit code is 1 when any case failed.
 All text is synthetic (yk dummy text); every folder is under <tmp>; HOME and USERPROFILE are set to <tmp>/home before the hook is loaded.
 """
-import ast, collections, importlib.machinery, io, json, os, pathlib, re, shutil, subprocess, sys, threading, time, types
+import ast, collections, datetime, importlib.machinery, io, json, os, pathlib, re, shutil, subprocess, sys, threading, time, types
 
 SEQ = [0]
 
@@ -1217,7 +1217,7 @@ def mode_unit(hook, cases, tmp):
             "TASKS.md": "- T-0001 | todo | 2026-11-30 | yk seed task\n- T-0007 | doing | 2026-11-30 | yk other seed task\n"}
     SHA = "3a459ee0123456789abcdef0123456789abcdef0"
     BASE_ROWS = [(1, "filed", "yk old message"), (2, "unfiled", "yk idea: export the report as a PDF"), (3, "unfiled", "yk question: ship the export now?"),
-                 (4, "unfiled", "yk answer: no, after the tests"), (5, "ack", "g"), (6, "unfiled", "yk spare message"), (8, "unfiled", "yk answer two")]
+                 (4, "unfiled", "yk answer: no, after the tests"), (5, "ack", "g"), (6, "unfiled", "yk spare message"), (8, "unfiled", "yk answer two"), (9, "ack", "g")]   # 1.0.3: the last row is an ack, so this turn has no unfiled message of its own and an id of an earlier turn is not refused (m6)
 
     def mkrow(n, state, text, sid="s-u", pid=None):
         r = {"id": "M-%04d" % n, "at": "2026-12-02T10:00:%02dZ" % n, "session_id": sid, "prompt_id": pid or "p-%d" % n, "text": text, "state": state}
@@ -1577,7 +1577,7 @@ def mode_unit(hook, cases, tmp):
     def _():
         main, wt = linked("track: docs/track\n", None, "wtfile")
         sdir = M.state_dir(main)
-        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt"), mkrow(2, "unfiled", "yk second", sid="s-wt")])
+        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt", pid="p-wt"), mkrow(2, "unfiled", "yk second", sid="s-wt", pid="p-wt")])   # 1.0.3: one turn, so an id of the turn is never an "earlier turn" (m6)
         ret = stopf(wt, "Filed: M-0001 idea \u2014 from the worktree", session="s-wt")
         assert "M-0001" not in reason_of(ret) and "M-0002" in reason_of(ret), "a proposed filing counts for the gate, an unfiled message still blocks: %r" % ret
         assert not (wt / "docs").exists() and not (main / "docs").exists(), "a worktree session wrote a record"
@@ -1981,7 +1981,7 @@ def mode_unit(hook, cases, tmp):
             fh.write("yk view\n")
         out = M.handle_event(ssev(p, "startup"))
         assert "not made yet" not in out and "PROGRESS.md (exists)" in out, out
-        for want in ("Filed: M-0412 idea", "Filed: M-0412 decision asked", "Filed: M-0412 task", "Filed: M-0413 none", "Update: I-0412 parked", "Update: D-0412 accepted", "Update: T-0412 done"):
+        for want in ("Filed: idea", "Filed: decision asked", "Filed: decision picked", "Filed: task", "Filed: none", "Update: I-0412 parked", "Update: D-0412 accepted", "Update: T-0412 done"):
             assert any(ln.strip().startswith(want) for ln in out.split("\n")), want
         assert "the summary is not a source: read the record before saying what is built" in out.lower(), out
 
@@ -2033,7 +2033,7 @@ def mode_unit(hook, cases, tmp):
         make_handoff(p, 20, 400)
         out = M.handle_event(ssev(p, "compact"))
         assert len(out) <= 9000 and len(out) > 8000, len(out)
-        assert "the summary is not a source" in out.lower() and "Filed: M-0412 idea" in out and "yk status line 1 " in out and "yk status line 15 " not in out, out[-300:]
+        assert "the summary is not a source" in out.lower() and "the Filed grammar is as at session start; the block reason repeats it" in out and "yk status line 1 " in out and "yk status line 15 " not in out, out[-300:]
         assert len(items(out, "D")) == 10 and len(items(out, "M")) == 10 and len(items(out, "T")) == 5
         out2 = M.handle_event(ssev(p, "startup"))
         assert len(out2) < 9000 and "yk status line" not in out2
@@ -2216,7 +2216,7 @@ def mode_unit(hook, cases, tmp):
             out = M.handle_event(ssev(p, src, name=name))
             assert out and u16(out) <= 9000, (src, u16(out), len(out))
             if name == "SessionStart":
-                assert CLOSING in out and "Filed: M-0412 idea" in out and out.count("\n") > 20, (src, out[-200:])
+                assert CLOSING in out and ("Filed: idea" if src == "startup" else "the Filed grammar is as at session start") in out and out.count("\n") > 20, (src, out[-200:])
 
     @case("p3fix 7: a token that starts after a long digit run is still masked: 100 digits, 87 letters, then ghp_ and 36 characters leave no token prefix in the digest")
     def _():
@@ -2242,7 +2242,7 @@ def mode_unit(hook, cases, tmp):
         make_handoff(p, 20, 100)
         put_inbox(M.state_dir(p), [mkrow(400 + i, "unfiled", em, sid="s-other") for i in range(12)])
         out = M.handle_event(ssev(p, "startup"))
-        assert u16(out) <= 9000 and CLOSING in out and "counts:" in out and "Filed: M-0413 none" in out, (u16(out), out[-250:])
+        assert u16(out) <= 9000 and CLOSING in out and "counts:" in out and "Filed: none" in out, (u16(out), out[-250:])
         assert "[cut:" in out, "something was dropped, and the output says so"
         assert out.split("\n")[-2].endswith("act on it.") or CLOSING in out.split("\n")[-2], out.split("\n")[-3:]
 
@@ -3231,7 +3231,7 @@ def mode_unit(hook, cases, tmp):
             assert "Before saying something was never discussed or decided" in out and "/smartuse:track find <2-4 words>" in out and u16(out) <= 9000, (src, out[-300:])
         e = mkproj("d1e", "track: docs/track\n")
         out = M.handle_event(ssev(e, "startup"))
-        assert out.count("\n") == 0 and "/smartuse:track find <2-4 words>" in out and "Filed: M-0412 idea" in out and len(out) < 520, repr(out)
+        assert out.count("\n") == 0 and "/smartuse:track find <2-4 words>" in out and "Filed: idea" in out and len(out) < 520, repr(out)
         assert "/smartuse:track find" not in (M.handle_event(ssev(p, "manual", name="PreCompact")) or "")
 
     @case("mem P1 speed: a 3,000-row inbox, 600 record lines and 2 archive months are searched in well under 2.5 s in this process")
@@ -3598,7 +3598,7 @@ def mode_unit(hook, cases, tmp):
         assert u16(a) <= 9000 and "/smartuse:track find <2-4 words>" in a and "[cut:" in a and CLOSING in a, (u16(a), a[-200:])
         hand = lambda s: [ln for ln in s.split("\n") if ln.startswith("handoff:") or ln.startswith("  yk status line")]
         assert hand(a) == hand(b) and len(hand(a)) == 16, (len(hand(a)), len(hand(b)))
-        assert "Filed: M-0413 none" in a and "Decided (14;" not in a.split("[cut:")[0].split("counts:")[0], "the block never takes the room of a 0.8.0 line"
+        assert "the Filed grammar is as at session start" in a and "Decided (14;" not in a.split("[cut:")[0].split("counts:")[0], "the block never takes the room of a 0.8.0 line"
 
     @case("mem X2 room: synthetic empty, typical (3 asked, 8 open ideas, 2 unfiled, 2 doing, 40 decided) and full records, at startup and at compact with a 15-line handoff: the 0.8.0 part is identical, typical leaves 3,000 units or more")
     def _():
@@ -3635,7 +3635,7 @@ def mode_unit(hook, cases, tmp):
                 i = lines.index(QUOTE_HEAD)
                 j = lines.index(M.SEARCH_LINE)
                 printed = lines[i:j]
-                assert printed[:-1] == exp[:len(printed) - 1] and (printed == exp or len(printed) < len(exp)), (compact, len(printed), len(exp))
+                assert printed[:-1] == exp[:len(printed) - 1] and (printed == exp or len(printed) < len(exp) or printed[-1].endswith(chr(0x2026))), (compact, len(printed), len(exp))   # 1.0.3: the longer first grammar line can cut the last list line with an ellipsis and drop none
                 hand = sum(1 for ln in lines if ln.startswith("  yk status line"))
                 cut_any = printed != exp or (compact and hand < 15)
                 assert ("[cut:" in txt) == cut_any, (compact, cut_any, len(printed), len(exp), hand)
@@ -3738,6 +3738,323 @@ def mode_unit(hook, cases, tmp):
         finally:
             M.lock = real_lock
         assert [json.loads(x)["id"] for x in open(str(hp), encoding="utf-8")] == ["H-0007", "H-0008"]
+
+    # ================================================================ 1.0.3 "one reply per message, both sides kept" (M1, m6, M3, m3, m14)
+    DD = chr(0x2014)   # the em dash of the grammar
+
+    def turn_rows(*specs):
+        """Rows of one session and one turn (same prompt id): specs are (number, state, text)."""
+        return [mkrow(n, st, tx, pid="p-turn") for n, st, tx in specs]
+
+    @case("103 M1: a turn with one message and a reply ending `Filed: none " + DD + " question` passes Stop with 0 blocks; the row is none with its reason; `thanks` needs no second reply")
+    def _():
+        p = fixture("m1none", rows=[mkrow(2, "unfiled", "yk thanks")])
+        assert stopf(p, "You are welcome.\nFiled: none " + DD + " question") is None, "the id-less none line was blocked"
+        r = rows_of(p)["M-0002"]
+        assert r["state"] == "none" and r["reason"] == "question", r
+        assert stopf(p, "You are welcome.\nFiled: none " + DD + " question") is None, "a second Stop blocked"
+
+    @case("103 M1: the id-less forms file this turn's message: idea, decision asked, task (with done when), none; the same lines with an id still work")
+    def _():
+        for tail, name, iid, state in (("idea " + DD + " Export the report as a PDF", "IDEAS.md", "I-0002", "open"),
+                                       ("decision asked " + DD + " Ship it now? pick: yes, no", "DECISIONS.md", "D-0002", "asked"),
+                                       ("task " + DD + " Add the export | done when: 1 a PDF is made", "TASKS.md", "T-0002", "todo")):
+            p = fixture("m1kind", rows=[mkrow(2, "unfiled", "yk idea: export the report as a PDF")])
+            assert stopf(p, "Done.\nFiled: " + tail) is None, tail
+            ln = item_line(rec(p), iid)
+            assert ln is not None and (" | %s | " % state) in ln, (iid, rec(p)[name])
+            assert rows_of(p)["M-0002"]["state"] == "filed" and rows_of(p)["M-0002"]["items"] == [iid], rows_of(p)["M-0002"]
+            q = fixture("m1kind2", rows=[mkrow(2, "unfiled", "yk idea: export the report as a PDF")])
+            assert stopf(q, "Done.\nFiled: M-0002 " + tail) is None
+            assert item_line(rec(q), iid) == item_line(rec(p), iid), "an id-less line and the same line with its id differ"
+
+    @case("103 M1: id-less lines bind in order to the unfiled messages of this turn, oldest first; a line with an id takes its own message and the next id-less line takes the next one")
+    def _():
+        p = fixture("m1order", rows=turn_rows((2, "unfiled", "yk first"), (3, "unfiled", "yk second"), (4, "unfiled", "yk third")))
+        assert stopf(p, "Filed: idea " + DD + " one\nFiled: none " + DD + " chat\nFiled: task " + DD + " three") is None
+        rs = rows_of(p)
+        assert rs["M-0002"]["items"] == ["I-0002"] and rs["M-0003"]["state"] == "none" and rs["M-0004"]["items"] == ["T-0004"], rs
+        q = fixture("m1order2", rows=turn_rows((2, "unfiled", "yk first"), (3, "unfiled", "yk second")))
+        assert stopf(q, "Filed: M-0002 none " + DD + " chat\nFiled: idea " + DD + " two") is None
+        assert rows_of(q)["M-0003"]["items"] == ["I-0003"] and rows_of(q)["M-0002"]["state"] == "none"
+
+    @case("103 M1: more id-less lines than unfiled messages: the extras are refused with a reason that names the way out; the first line is kept; the same two lines at a second Stop are not refused twice")
+    def _():
+        p = fixture("m1extra", rows=[mkrow(2, "unfiled", "yk idea")])
+        reason = reason_of(stopf(p, "Filed: idea " + DD + " one\nFiled: idea " + DD + " two"))
+        assert "no unfiled message of this turn is left" in reason and "M-0002" in reason, reason
+        assert item_line(rec(p), "I-0002") is not None and item_line(rec(p), "I-0002.2") is None and rows_of(p)["M-0002"]["state"] == "filed"
+        assert stopf(p, "Filed: M-0002 idea " + DD + " two") is None and item_line(rec(p), "I-0002.2") is not None, "a second item needs the id, and the id works"
+
+    @case("103 M1: the same reply at two Stops of one turn writes once and the second is not refused (a line already written for the turn is a no-op); an ack turn takes `Filed: none` quietly and refuses an item")
+    def _():
+        p = fixture("m1twice", rows=[mkrow(2, "unfiled", "yk idea")])
+        assert stopf(p, "Filed: idea " + DD + " one") is None
+        before = rec(p)
+        assert stopf(p, "Filed: idea " + DD + " one", stop_hook_active=True) is None and rec(p) == before
+        q = fixture("m1twice2", rows=[mkrow(2, "unfiled", "yk question")])
+        assert stopf(q, "Filed: none " + DD + " question") is None and stopf(q, "Filed: none " + DD + " question") is None
+        a = fixture("m1ack", rows=[mkrow(2, "filed", "yk old"), mkrow(3, "ack", "go", pid="p-ack")])
+        assert stopf(a, "Filed: none " + DD + " ack") is None, "a none line in an acknowledgement turn must not block"
+        assert "no unfiled message of this turn" in reason_of(stopf(a, "Filed: idea " + DD + " x")), "an item has no message to bind to in an ack turn"
+
+    @case("103 M1: an id-less line never binds to another session's message or to an earlier turn's; the older message stays unfiled and still blocks, named by its id")
+    def _():
+        p = fixture("m1scope", rows=[mkrow(2, "unfiled", "yk older turn", pid="p-old"), mkrow(3, "unfiled", "yk other session", sid="s-other", pid="p-turn"), mkrow(4, "unfiled", "yk this turn", pid="p-turn")])
+        reason = reason_of(stopf(p, "Filed: idea " + DD + " one"))
+        rs = rows_of(p)
+        assert rs["M-0004"]["state"] == "filed" and rs["M-0002"]["state"] == "unfiled" and rs["M-0003"]["state"] == "unfiled", rs
+        assert "M-0002" in reason and "M-0004" not in reason.split("\n")[0], reason
+
+    @case("103 M1: the block reason and the digest show the id-less form first and say the id is optional; the reason is still at most 6 lines and 1,800 characters")
+    def _():
+        p = fixture("m1reason", rows=[mkrow(2, "unfiled", "yk idea")])
+        reason = reason_of(stopf(p, "no line"))
+        lines = reason.split("\n")
+        assert "Filed: idea " + DD in lines[1] and "id is optional" in lines[1] and "without it the line files this turn's message" in lines[1], lines[1]
+        assert len(lines) <= 6 and len(reason) <= 1800, len(reason)
+        assert M.GRAMMAR[0].startswith("Filed: idea " + DD) and "the id is optional" in M.GRAMMAR[0]
+
+    @case("103 M1: blocks per message over the unfiled rows of cases-track.txt: one reply with an id-less line gives 0 blocks for each (the id-less form before this change gave 1 each)")
+    def _():
+        texts = [unesc(t) for k, t, w in rows_ if k == "plain" and w == "unfiled"]
+        assert len(texts) >= 20, len(texts)
+        blocks, messages = 0, 0
+        for i, tx in enumerate(texts):
+            p = fixture("m1count", rows=[mkrow(2, "unfiled", tx)])
+            blocks += 1 if stopf(p, "Glad to help.\nFiled: none " + DD + " chat") else 0
+            messages += 1
+        assert messages == len(texts) and blocks == 0, "%d blocks over %d messages" % (blocks, messages)
+
+    @case("103 m6: Filed with the id of an ack row is refused and names this turn's message; with the id of an earlier turn while this turn's own message stays unfiled it is refused and names the right id; both write nothing")
+    def _():
+        p = fixture("m6ack", rows=turn_rows((2, "unfiled", "yk the question"), (3, "ack", "go")))
+        before = rec(p)
+        reason = reason_of(stopf(p, "Filed: M-0003 none " + DD + " ack"))
+        assert "M-0003 is an acknowledgement" in reason and "this turn's message is M-0002" in reason, reason
+        assert rows_of(p)["M-0003"]["state"] == "ack" and rec(p) == before, "an ack row was changed"
+        q = fixture("m6old", rows=[mkrow(2, "unfiled", "yk older", pid="p-old"), mkrow(3, "unfiled", "yk this turn", pid="p-turn")])
+        before = rec(q)
+        reason = reason_of(stopf(q, "Filed: M-0002 idea " + DD + " wrong one"))
+        assert "M-0002 is from an earlier turn" in reason and "this turn's message is M-0003" in reason, reason
+        assert rows_of(q)["M-0002"]["state"] == "unfiled" and rec(q) == before
+        r = fixture("m6both", rows=[mkrow(2, "unfiled", "yk older", pid="p-old"), mkrow(3, "unfiled", "yk this turn", pid="p-turn")])
+        assert stopf(r, "Filed: M-0003 idea " + DD + " this\nFiled: M-0002 none " + DD + " chat") is None, "an older id is fine once this turn's message is filed in the same reply"
+        assert rows_of(r)["M-0002"]["state"] == "none" and rows_of(r)["M-0003"]["state"] == "filed"
+        s = fixture("m6both2", rows=[mkrow(2, "unfiled", "yk older", pid="p-old"), mkrow(3, "unfiled", "yk this turn", pid="p-turn")])
+        assert stopf(s, "Filed: M-0002 none " + DD + " chat\nFiled: idea " + DD + " this") is None and rows_of(s)["M-0003"]["state"] == "filed", "an id-less line files this turn's message whatever its place"
+
+    @case("103 worktree: an id-less line of a linked worktree's session is kept as a proposal with the id it bound to; the main checkout writes it")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "wtidless")
+        sdir = M.state_dir(main)
+        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt", pid="p-wt")])
+        assert stopf(wt, "Filed: idea " + DD + " from the worktree", session="s-wt") is None
+        line = json.loads(open(str(sdir / "proposed.jsonl"), encoding="utf-8").read().strip().split("\n")[0])["line"]
+        assert line.startswith("Filed: M-0001 idea "), line
+        assert stopf(main, "yk main reply", session="s-main") is None
+        assert rows_of(main)["M-0001"]["state"] == "filed" and "from the worktree" in item_line(rec(main), "I-0001")
+
+    @case("103 M3: at Stop the first 600 characters of the reply are kept beside the turn's first message row (`reply`), the other rows of the turn point to it (`reply_in`); masked like the owner's text; only the first reply of a turn")
+    def _():
+        p = fixture("m3store", rows=turn_rows((2, "unfiled", "yk idea a"), (3, "unfiled", "yk idea b"), (4, "ack", "go")))
+        body = "We chose the monthly PDF. token sk-abcdefgh12345678 and yk@example.com and 123456789012 are masked. " + "word " * 200
+        stopf(p, body + "\nFiled: idea " + DD + " one\nFiled: idea " + DD + " two")
+        rs = rows_of(p)
+        g = rs["M-0002"]["reply"]
+        assert 0 < len(g) <= 600 and g.startswith("We chose the monthly PDF."), (len(g), g[:80])
+        assert "sk-abcdefgh" not in g and "yk@example.com" not in g and "123456789012" not in g and "[secret]" in g and "[email]" in g and "[number]" in g, g[:160]
+        assert rs["M-0003"].get("reply_in") == "M-0002" and "reply" not in rs["M-0003"] and "reply" not in rs["M-0004"] and "reply_in" not in rs["M-0004"], rs
+        for k in ("id", "at", "session_id", "prompt_id", "text", "state"):
+            assert k in rs["M-0002"], k
+        stopf(p, "A later reply of the same turn.", stop_hook_active=True)
+        assert rows_of(p)["M-0002"]["reply"] == g, "a later Stop of the turn replaced the reply"
+        q = fixture("m3store2", rows=[mkrow(2, "unfiled", "yk a", pid="p-a")])
+        stopf(q, "First turn reply. Filed: none " + DD + " chat")
+        put_inbox(M.state_dir(q), read_rows(M.state_dir(q)) + [mkrow(3, "unfiled", "yk b", pid="p-b")])
+        stopf(q, "Second turn reply.\nFiled: none " + DD + " chat")
+        rq = rows_of(q)
+        assert rq["M-0002"]["reply"].startswith("First turn") and rq["M-0003"]["reply"].startswith("Second turn reply."), rq
+
+    @case("103 M3: nothing is kept for an ack-only turn, an empty reply, a private term in the reply or an unreadable terms file; a repo without track: and a Stop with agent_id keep nothing; the size is 600 characters a turn")
+    def _():
+        a = fixture("m3none", rows=[mkrow(2, "ack", "go")])
+        stopf(a, "yk reply to a go")
+        assert "reply" not in rows_of(a)["M-0002"]
+        b = fixture("m3none2", rows=[mkrow(2, "unfiled", "yk")])
+        stopf(b, "   ")
+        assert "reply" not in rows_of(b)["M-0002"]
+        with open(str(b / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("zebrafish\n")
+        stopf(b, "The zebrafish plan. Filed: none " + DD + " chat")
+        assert "reply" not in rows_of(b)["M-0002"], "a reply with a private term was stored"
+        assert "zebrafish" not in open(str(M.state_dir(b) / "inbox.jsonl"), encoding="utf-8").read().lower().replace("yk", ""), "the term was written"
+        c = fixture("m3none3", rows=[mkrow(2, "unfiled", "yk")])
+        os.mkdir(str(c / ".smartuse-terms.local"))   # a terms list that is not a plain file cannot be read: nothing is stored
+        stopf(c, "A reply. Filed: none " + DD + " chat")
+        assert "reply" not in rows_of(c)["M-0002"], "stored while the terms list could not be read"
+        d = fixture("m3none4", rows=[mkrow(2, "unfiled", "yk")])
+        M.handle_event(stopev(d, "", last_assistant_message="sub reply", agent_id="a1"))
+        assert "reply" not in rows_of(d)["M-0002"]
+        e = fixture("m3none5", adapter=None, rows=[mkrow(2, "unfiled", "yk")])
+        stopf(e, "A reply with no track line.")
+        assert "reply" not in rows_of(e)["M-0002"]
+        big = fixture("m3cap", rows=[mkrow(2, "unfiled", "yk")])
+        stopf(big, "x" * 50000 + "\nFiled: none " + DD + " chat")
+        assert len(rows_of(big)["M-0002"]["reply"]) <= 600
+
+    @case("103 M3: --show prints the reply gist as `Claude's reply (gist ...)` (also for a later message of the turn); --find searches it and labels the hit as a reply; a term hides it; old rows without the field print as before")
+    def _():
+        p = fixture("m3show", rows=turn_rows((2, "unfiled", "yk we should pick the invoice template"), (3, "unfiled", "yk second one")))
+        stopf(p, "We settled on the quarterly pumpernickel layout for the invoice.\nFiled: idea " + DD + " one\nFiled: none " + DD + " chat")
+        out = M.show_text(p, "M-0002")
+        assert "Claude's reply (gist" in out and "pumpernickel layout" in out, out
+        assert "pumpernickel layout" in M.show_text(p, "M-0003"), "a later message of the turn shows the turn's gist"
+        f = M.find_text(p, "pumpernickel")
+        assert "M-0002" in f and "Claude's reply (gist)" in f and "replies 1" in f, f
+        g = M.find_text(p, "invoice template")
+        assert "owner" in g and "Claude's reply (gist)" not in g.split("\n")[0], g
+        old = fixture("m3old", rows=[mkrow(2, "unfiled", "yk an old row")])
+        o = M.show_text(old, "M-0002")
+        assert "Claude's reply (gist" not in o and "yk an old row" in o, o
+        with open(str(p / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("pumpernickel\n")
+        assert "pumpernickel" not in M.show_text(p, "M-0002").lower() and "pumpernickel" not in M.find_text(p, "pumpernickel").lower(), "a term shows"
+
+    @case("103 m3: the full Filed grammar is printed at startup and clear; resume, compact and fork get one pointer line (the grammar is as at session start; the block reason repeats it); the 0.8.0 counts, search and closing lines stay")
+    def _():
+        p = fixture("m3digest", rows=[mkrow(2, "unfiled", "yk an idea")])
+        outs = {}
+        for src in ("startup", "clear", "resume", "compact", "fork"):
+            outs[src] = M.handle_event({"hook_event_name": "SessionStart", "session_id": "s-u", "source": src, "cwd": str(p)})
+            assert outs[src] and "counts:" in outs[src] and "The summary is not a source" in outs[src] and "/smartuse:track find" in outs[src], src
+        for src in ("startup", "clear"):
+            assert outs[src].count("\n  Filed: ") == 5 and outs[src].count("\n  Update: ") == 3 and "Filed: idea " + DD in outs[src] and "the id is optional" in outs[src], src
+            assert "Filed grammar is as at session start" not in outs[src]
+        for src in ("resume", "compact", "fork"):
+            assert "\n  Filed: " not in outs[src] and "\n  Update: " not in outs[src], src
+            assert "the Filed grammar is as at session start; the block reason repeats it" in outs[src], src
+            assert len(outs[src]) < len(outs["startup"]) - 500, (src, len(outs[src]), len(outs["startup"]))
+
+    @case("103 m14: a message date is the local date everywhere it is shown (show, find), as an item's date is; the UTC stamp stays in the row")
+    def _():
+        stamp_utc = "2026-12-02T23:30:00Z"
+        old_tz = os.environ.get("TZ")
+        try:
+            if hasattr(time, "tzset"):
+                os.environ["TZ"] = "KLT-8"   # eight hours east of UTC: 23:30Z is 07:30 on the 3rd
+                time.tzset()
+                want = "2026-12-03"
+            else:
+                want = datetime.datetime(2026, 12, 2, 23, 30, tzinfo=datetime.timezone.utc).astimezone().strftime("%Y-%m-%d")
+            assert M.local_day(stamp_utc) == want and M.local_day("2026-12-02T23:30:00.123Z") == want, (M.local_day(stamp_utc), want)
+            assert M.local_day("not a date at all") == "not a date" and M.local_day(None) == "" and M.local_day("2026-12-02") == "2026-12-02"
+            r = mkrow(2, "unfiled", "yk late message")
+            r["at"] = stamp_utc
+            p = fixture("m14", rows=[r])
+            assert ("M-0002 " + want) in M.show_text(p, "M-0002") or ("track show: M-0002 · " + want) in M.show_text(p, "M-0002"), M.show_text(p, "M-0002")
+            assert want in M.find_text(p, "late message"), M.find_text(p, "late message")
+            assert rows_of(p)["M-0002"]["at"] == stamp_utc, "the UTC stamp must stay in the row"
+        finally:
+            if hasattr(time, "tzset"):
+                if old_tz is None:
+                    os.environ.pop("TZ", None)
+                else:
+                    os.environ["TZ"] = old_tz
+                time.tzset()
+
+    # ---- 1.0.3 review fixes (the fresh review's two majors and three minors)
+    def real_tp(p, name, user_text, *replies, **kw):
+        """A real transcript of one turn: the human prompt, then one assistant text per reply (turn_texts reads it, the way a real Stop does)."""
+        t = T(kw.get("session", "s-u"))
+        t.user(user_text, kw.get("pid", "p-turn"))
+        for r in replies:
+            t.assistant(r)
+        return t, t.write(str(p / (name + ".jsonl")))
+
+    @case("103 fix 1: a later Stop reads the earlier reply's id-less line again from the transcript and must not file it against the next message: Stop 1 files M-0002 (AAA) and blocks for M-0003, Stop 2 files M-0003 (BBB), nothing is lost, no duplicate")
+    def _():
+        p = fixture("rv1", rows=turn_rows((2, "unfiled", "yk first"), (3, "unfiled", "yk second typed mid-turn")))
+        a1 = "Reply one.\nFiled: idea " + DD + " AAA from the first message"
+        t, tp = real_tp(p, "t1", "yk first", a1)
+        assert "M-0003" in reason_of(stopf(p, a1, tp=tp)), "M-0003 is still unfiled: block"
+        assert rows_of(p)["M-0002"]["items"] == ["I-0002"] and rows_of(p)["M-0003"]["state"] == "unfiled"
+        a2 = "Reply two.\nFiled: idea " + DD + " BBB from the second message"
+        t.assistant(a2)
+        t.write(str(tp))
+        assert stopf(p, a2, tp=tp) is None, "the second message was refused or blocked"
+        rs = rows_of(p)
+        ln2, ln3 = item_line(rec(p), "I-0002"), item_line(rec(p), "I-0003")
+        assert rs["M-0003"]["items"] == ["I-0003"] and "AAA" in ln2 and "BBB" in ln3 and "AAA" not in ln3, (ln2, ln3)
+
+    @case("103 fix 1b: the same reply repeated at a second Stop, through the real transcript, does not file a second item against the next message; only the newest reply's lines bind")
+    def _():
+        p = fixture("rv1b", rows=turn_rows((2, "unfiled", "yk first"), (3, "unfiled", "yk second")))
+        a1 = "One.\nFiled: idea " + DD + " AAA"
+        t, tp = real_tp(p, "t1b", "yk first", a1)
+        stopf(p, a1, tp=tp)
+        t.assistant(a1)
+        t.write(str(tp))
+        ret = stopf(p, a1, tp=tp, stop_hook_active=True)
+        assert rows_of(p)["M-0003"]["state"] == "unfiled" and item_line(rec(p), "I-0003") is None, "AAA was filed twice"
+        assert "M-0003" in reason_of(ret) or ret is None
+        q = fixture("rv1c", rows=turn_rows((2, "unfiled", "yk first"), (3, "unfiled", "yk second")))
+        t2, tp2 = real_tp(q, "t1c", "yk first", "Earlier text.\nFiled: idea " + DD + " EARLY", "Final text, no line.")
+        reason = reason_of(stopf(q, "Final text, no line.", tp=tp2))
+        assert rows_of(q)["M-0002"]["state"] == "unfiled" and "M-0002" in reason, "an earlier text's id-less line must not bind"
+
+    @case("103 fix 2: a linked worktree's ack turn with `Filed: none " + DD + " ack` proposes nothing (no id to resolve); a main checkout refuses an id-less proposal and binds nothing to its own session")
+    def _():
+        main, wt = linked("track: docs/track\n", None, "wtack")
+        sdir = M.state_dir(main)
+        put_inbox(sdir, [mkrow(1, "unfiled", "yk main session question", sid="s-main", pid="p-main"), mkrow(2, "ack", "g", sid="s-wt", pid="p-wt")])
+        assert stopf(wt, "Going on.\nFiled: none " + DD + " ack", session="s-wt") is None
+        pp = sdir / "proposed.jsonl"
+        assert not pp.exists() or open(str(pp), encoding="utf-8").read().strip() == "", "an id-less line was proposed"
+        stopf(main, "A reply with no Filed line.", session="s-main")
+        assert rows_of(main)["M-0001"]["state"] == "unfiled", "the main session's message was filed by a worktree's line"
+        with open(str(sdir / "proposed.jsonl"), "w", encoding="utf-8", newline="\n") as fh:   # an id-less proposal written by an older build or by hand
+            fh.write(json.dumps({"at": "2026-12-02T10:00:00Z", "session_id": "s-wt", "line": "Filed: none " + DD + " chat"}) + "\n")
+        stopf(main, "Again no line.", session="s-main")
+        assert rows_of(main)["M-0001"]["state"] == "unfiled", "an id-less proposal was applied to the main session"
+
+    @case("103 fix 3: the reply gist is cut after whitespace is folded: a private term or a token that a raw cut at 1,200 characters of a whitespace-heavy reply would split is never stored in part")
+    def _():
+        p = fixture("rv3", rows=[mkrow(2, "unfiled", "yk q")])
+        with open(str(p / ".smartuse-terms.local"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("zebrafalcon\n")
+        pre = "Intro line." + "\n" * (1200 - len("Intro line.") - 6)
+        stopf(p, pre + "zebrafalcon and more text\nFiled: none " + DD + " chat")
+        assert "reply" not in rows_of(p)["M-0002"], rows_of(p)["M-0002"].get("reply")
+        q = fixture("rv3b", rows=[mkrow(2, "unfiled", "yk q")])
+        pre = "Intro line." + "\n" * (1200 - len("Intro line.") - 9)
+        stopf(q, pre + "sk-abcdefghijklmnop more\nFiled: none " + DD + " chat")
+        g = rows_of(q)["M-0002"]["reply"]
+        assert "sk-abcdef" not in g and "sk-" not in g, g
+        r = fixture("rv3c", rows=[mkrow(2, "unfiled", "yk q")])
+        stopf(r, "word " * 118 + "sk-abcdefghijklmnopqrstu tail\nFiled: none " + DD + " chat")   # the token starts just inside the 600 characters
+        assert "sk-" not in rows_of(r)["M-0002"]["reply"], rows_of(r)["M-0002"]["reply"][-40:]
+
+    @case("103 fix 4: the reply gist goes on the current turn's row even when the current message is a paste too big for the last 256 KB of the inbox")
+    def _():
+        p = fixture("rv4", rows=[mkrow(2, "filed", "yk old turn", pid="p-old"), mkrow(3, "unfiled", "yk big paste " + "x " * 150000, pid="p-new")])
+        stopf(p, "The answer.\nFiled: none " + DD + " chat")
+        rs = rows_of(p)
+        assert rs["M-0003"].get("reply", "").startswith("The answer."), rs["M-0003"].get("reply")
+        assert "reply" not in rs["M-0002"], "the gist went to an earlier turn's row"
+
+    @case("103 fix 5: a mid-turn row stored with an empty prompt id belongs to the turn of the row before it: one turn, both messages filed in order, one gist")
+    def _():
+        mid = mkrow(3, "unfiled", "yk typed mid-turn")
+        mid["prompt_id"] = ""   # mkrow gives every row a prompt id of its own
+        p = fixture("rv5", rows=[mkrow(2, "unfiled", "yk first", pid="p-turn"), mid])
+        assert M.turn_ids(read_rows(M.state_dir(p))) == ["M-0002", "M-0003"]
+        assert stopf(p, "Reply.\nFiled: idea " + DD + " one\nFiled: none " + DD + " chat") is None
+        rs = rows_of(p)
+        assert rs["M-0002"]["items"] == ["I-0002"] and rs["M-0003"]["state"] == "none" and rs["M-0003"].get("reply_in") == "M-0002", rs
+        lone = mkrow(2, "unfiled", "yk")
+        lone["prompt_id"] = ""
+        assert M.turn_ids([lone]) == ["M-0002"]
 
     # ---- run
     fails = 0

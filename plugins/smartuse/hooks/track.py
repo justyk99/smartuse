@@ -24,6 +24,11 @@ P2, at Stop (stop_gate, in one locked step; the lock is the one the ids use, a l
   last 20 kept in track-block.json), then lets go; check B blocks once when the reply cites an I-, D-, T- or M- id (four digits or more, outside code) that is in neither the
   record nor the inbox, and once for a refused Update. stop_hook_active is not the bound: Claude Code sets it on every Stop after anyone's block (until-done.py). The reason
   names the unfiled M- ids with a short scrubbed look at each, what was refused, and the grammar: 6 lines, 1,800 characters at most. A repo without `track:` is never blocked.
+1.0.3 (one reply per message, both sides kept): the M- id of a `Filed:` line is optional. A line without it (`Filed: idea — ...`) binds, in order, to the unfiled messages of this session's current turn (the rows that share
+  the prompt id of its last row), oldest first; more such lines than unfiled messages are refused, and a line the same turn already wrote at an earlier Stop is a no-op. A line with an id is as before, except that an id
+  naming an ack row, or a message of an earlier turn while this turn's own is still unfiled and this reply files none of the turn's, is refused with the right id named. At Stop (store_reply) the first 600 characters of
+  last_assistant_message are kept as `reply` on the turn's first non-ack row (the others get `reply_in`), masked and term-checked like the owner's text; --show prints it, --find searches it. A message's date is shown in the
+  local day (local_day), the row keeps its UTC stamp. The digest prints the full grammar at startup and clear only.
 P3, recall (plan 3.5; plain stdout, which Claude Code adds to the session's context; read only, nothing is written, no state folder made, nothing for an event with agent_id or in a repo without `track:`):
   SessionStart, every source (startup, resume, clear, compact, fork; no source means startup): where the record and the view are · the asked decisions (10, newest first, the count of the rest) · the open ideas (10, newest first, 160 characters each, the count of the rest; the digest only, not PreCompact)
   · the unfiled messages of the project (10, newest first, 160 characters each, scrubbed as recall.py scrubs: every session of the project, because P2's gate looks at the current session only
@@ -86,6 +91,7 @@ BUDGET_S = 3.0                 # the whole event; the hook's timeout is 5 s
 SCAN_S = BUDGET_S - 0.6        # the transcript pass stops here (seconds after the event arrived), leaving time to write
 CAP = 9000                     # characters printed by --list, at most
 TEXT_CAP = 200000              # characters of one message kept
+REPLY_MAX = 600                # 1.0.3: characters of Claude's reply kept per turn (the gist, beside the turn's first message row)
 FIRST_TAIL = 262144            # a first pass over a session reads this much of the end of its transcript
 MIN_LINES = 32                 # a pass reads at least this many lines, whatever the time: it always makes progress; the clock is looked at every 32 lines
 KEEP_SESSIONS = 20             # sessions whose pass offset is kept
@@ -225,6 +231,21 @@ def read_dict(path):
 
 def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+UTC_STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z$")
+
+
+def local_day(iso):
+    """1.0.3 (m14): the local calendar date of a row's UTC stamp (2026-12-02T23:30:00Z), the clock an item's date already uses; the stamp itself stays in the row. The first 10 characters when it is not such a stamp."""
+    s = str(iso or "")
+    m = UTC_STAMP.match(s)
+    if m:
+        try:
+            return datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).astimezone().strftime("%Y-%m-%d")
+        except (ValueError, OverflowError, OSError):
+            pass
+    return s[:10]
 
 
 # ---------------------------------------------------------------- paths (copied from recall.py: no import between hooks)
@@ -1227,10 +1248,13 @@ class Filer(object):
     """Applies Filed: and Update: lines to a Record and to the inbox rows (in memory: commit() writes). Every refusal is (label, reason, whether the line came from the final
     reply); a refused line writes nothing."""
 
-    def __init__(self, base, rec, rmap, terms, today, terms_ok=True, alt_base=None, deadline=None):
+    def __init__(self, base, rec, rmap, terms, today, terms_ok=True, alt_base=None, deadline=None, turn=None):
         self.base, self.rec, self.rmap, self.terms, self.today = base, rec, rmap, terms, today
         self.terms_ok, self.alt_base, self.deadline, self.logs = terms_ok, alt_base, deadline, {}   # alt_base: the main checkout, tried after the worktree for path:line evidence
         self.refusals, self.updates = [], {}
+        self.turn = list(turn or [])   # 1.0.3: the M- ids of this session's current turn, oldest first: a `Filed:` line with no id binds, in order, to the unfiled ones
+        self.turn_hit, self.strict, self.bound = True, True, None   # turn_hit: this pass files a message of the turn (set by stop_gate); strict: the earlier-turn check is on; bound: the id the last id-less line was bound to
+        self.turn_open0 = len([i for i in self.turn if self.row_state(i) == "unfiled"])
 
     def refuse(self, label, reason, final):
         if (label, reason, final) not in self.refusals:
@@ -1252,6 +1276,7 @@ class Filer(object):
         tok = take(body)[0]
         ident = tok if (M_TOK.match(tok) if kind == "Filed" else ITEM_TOK.match(tok)) else ""
         label = "%s %s" % (kind, ident) if ident else "%s line %d" % (kind, n)
+        self.bound = None
         if not self.terms_ok:
             return self.refuse(label, "the private terms list could not be read", final)
         if terms_hit(self.terms, body):
@@ -1261,10 +1286,23 @@ class Filer(object):
         return self.filed(body, label, final) if kind == "Filed" else self.update(body, label, final)
 
     # ---- Filed:
+    def touches_turn(self, body):
+        """True when a Filed line's body files a message of this turn: no id (it binds to the turn), or the id of one of its messages."""
+        tok = take(body)[0]
+        if M_TOK.match(tok):
+            return "M-%04d" % int(tok[2:]) in self.turn
+        return tok.lower() in KINDS
+
+    def open_turn(self):
+        return [i for i in self.turn if self.row_state(i) == "unfiled"]
+
     def filed(self, body, label, final):
         mtok, rest = take(body)
-        if not M_TOK.match(mtok):
-            return self.refuse(label, "needs an M- id first", final)
+        explicit = bool(M_TOK.match(mtok))
+        if not explicit:
+            if mtok.lower() not in KINDS:
+                return self.refuse(label, "needs an M- id first, or a kind (idea, decision, task or none) when the line files this turn's message", final)
+            rest = body   # 1.0.3: no id: the kind is the first word
         ktok, rest = take(rest)
         kind = ktok.lower()
         if kind not in KINDS:
@@ -1278,18 +1316,58 @@ class Filer(object):
         text = dash_text(rest)
         if text is None:
             return self.refuse(label, "needs a dash and one plain line", final)
-        mid = "M-%04d" % int(mtok[2:])
-        if mid not in self.rmap:
-            return self.refuse(label, "%s is not in the inbox" % mtok, final)
+        if explicit:
+            mid = "M-%04d" % int(mtok[2:])
+            if mid not in self.rmap:
+                return self.refuse(label, "%s is not in the inbox" % mtok, final)
+            if self.row_state(mid) == "ack":   # 1.0.3 (m6): an acknowledgement is set aside, never filed: name the message that is
+                nxt = self.open_turn()
+                return self.refuse(label, "%s is an acknowledgement (set aside, nothing to file)%s" % (mid, "; this turn's message is %s (leave the id out to file it)" % nxt[0] if nxt else ""), final)
+            if self.strict and self.turn and mid not in self.turn and not self.turn_hit:   # 1.0.3 (m6): an earlier turn's id while this turn's own message is still unfiled
+                nxt = self.open_turn()
+                if nxt:
+                    return self.refuse(label, "%s is from an earlier turn; this turn's message is %s (leave the id out to file it)" % (mid, nxt[0]), final)
+            return self.file_to(mid, kind, sub, text, label, final)
+        if not self.strict:   # a worktree's proposal always carries its id (stop_gate writes the bound one): an id-less one cannot be bound to this session's turn
+            return self.refuse(label, "a proposed line needs the M- id", final)
+        if not final or kind != "none":   # a line already written for a message of this turn is a no-op (a later Stop reads the earlier reply again); an earlier text's line never binds
+            for i in self.turn:
+                if self.file_to(i, kind, sub, text, label, final, probe=True):
+                    self.bound = i
+                    return True
+        if not final:
+            return False
+        open_ = self.open_turn()
+        if open_:   # 1.0.3 (M1): the oldest unfiled message of this turn
+            ok = self.file_to(open_[0], kind, sub, text, label, final)
+            if ok:
+                self.bound = open_[0]
+            return ok
+        for i in self.turn:   # nothing unfiled is left in the turn: the same none line from an earlier Stop of this turn is already written (no new write, no refusal)
+            if kind == "none" and self.file_to(i, kind, sub, text, label, final, probe=True):
+                self.bound = i
+                return True
+        if kind == "none" and not self.turn_open0:   # an acknowledgement turn, or one filed already: a `none` line has nothing to do and nothing to refuse
+            return True
+        if self.turn:
+            return self.refuse(label, "no unfiled message of this turn is left for it; to file a second item of a message name its id (Filed: M-%s %s \u2014 ...)" % (self.turn[-1][2:], kind), final)
+        return self.refuse(label, "there is no message of this turn to file it against; name the id (Filed: M-0412 %s \u2014 ...)" % kind, final)
+
+    def file_to(self, mid, kind, sub, text, label, final, probe=False):
+        """The rest of a Filed line, once its message is known. With `probe`, True only when the line is already written for `mid` (nothing is written or refused)."""
+        refuse = (lambda *a: False) if probe else self.refuse
         if kind == "none":
             m = NONE_REASON.match(text.rstrip(". \t"))
             if not m:
-                return self.refuse(label, "none needs a reason: ack, question, chat or duplicate of <id>", final)
+                return refuse(label, "none needs a reason: ack, question, chat or duplicate of <id>", final)
+            reason = m.group(1).lower() if not m.group(2) else "duplicate of " + m.group(2)
+            if probe:
+                return self.row_state(mid) == "none" and (self.updates.get(mid, {}).get("reason") or self.rmap[mid].get("reason")) == reason
             if m.group(2) and not self.exists(m.group(2)):
-                return self.refuse(label, "duplicate of an id that is not in the record", final)
+                return refuse(label, "duplicate of an id that is not in the record", final)
             if self.row_state(mid) in ("filed", "none"):
                 return True
-            self.mark(mid, "none", reason=m.group(1).lower() if not m.group(2) else "duplicate of " + m.group(2))
+            self.mark(mid, "none", reason=reason)
             return True
         pre = PREFIX[kind]
         extras = []
@@ -1297,9 +1375,9 @@ class Filer(object):
         if kind == "decision" and sub == "picked":   # 0.8.1: a picked decision needs its reason: pick: <choice> why: <reason>, in either order
             title, marks = split_marks(text)
             if not marks.get("why"):
-                return self.refuse(label, "picked needs why: <one line, the reason>", final)
+                return refuse(label, "picked needs why: <one line, the reason>", final)
             if not title:
-                return self.refuse(label, "needs a dash and one plain line", final)
+                return refuse(label, "needs a dash and one plain line", final)
             if marks.get("pick"):
                 extras.append("pick " + clean_text(marks["pick"]))
             extras.append("why " + clean_text(marks["why"]))
@@ -1310,7 +1388,7 @@ class Filer(object):
                 if mp.group(1).strip():
                     extras.append("pick " + clean_text(mp.group(1)))
             if not title:
-                return self.refuse(label, "needs a dash and one plain line", final)
+                return refuse(label, "needs a dash and one plain line", final)
         elif kind == "task":
             parts = [x.strip() for x in text.split("|")]
             title = parts[0]
@@ -1321,15 +1399,15 @@ class Filer(object):
                 elif low.startswith("plan "):
                     pl = PATHLINE.match(x[5:].strip())
                     if not pl or not valid_rel(pl.group(1)):
-                        return self.refuse(label, "plan must be a relative path:line", final)
+                        return refuse(label, "plan must be a relative path:line", final)
                     extras.append("plan " + pl.group(1) + ":" + pl.group(2))
                 else:
-                    return self.refuse(label, "unknown part (use done when: ... | plan <path:line>)", final)
+                    return refuse(label, "unknown part (use done when: ... | plan <path:line>)", final)
             if not title:
-                return self.refuse(label, "needs a dash and one plain line", final)
+                return refuse(label, "needs a dash and one plain line", final)
         name = FILE_OF[pre]
         if self.rec.f[name]["bad"]:
-            return self.refuse(label, "%s %s: nothing written" % (name, self.rec.f[name]["bad"]), final)
+            return refuse(label, "%s %s: nothing written" % (name, self.rec.f[name]["bad"]), final)
         base_id = "%s-%s" % (pre, mid[2:])
         state = "asked" if sub == "asked" else "picked" if sub == "picked" else "open" if kind == "idea" else "todo"
         family = self.rec.family(base_id)
@@ -1337,10 +1415,13 @@ class Filer(object):
         for name2, i, iid, fl in family:
             have = fl[3]
             if have == want or (have.endswith("\u2026") and want.startswith(have[:-1])):
-                self.mark_item(mid, iid)
+                if not probe:
+                    self.mark_item(mid, iid)
                 return True
+        if probe:
+            return False
         if self.rec.count(name) >= CAP_LINES:
-            return self.refuse(label, "%s is full (%d lines)" % (name, CAP_LINES), final)
+            return refuse(label, "%s is full (%d lines)" % (name, CAP_LINES), final)
         iid = base_id
         gone = [a for a in self.rec.archived() if a == base_id or a.startswith(base_id + ".")]   # P4: an id moved to the archive is never given again
         if family or gone:
@@ -1530,6 +1611,56 @@ def turn_texts(tp, deadline):
     return out
 
 
+def turn_ids(mine):
+    """The M- ids of the current turn of one session: the rows that share the prompt id of its last row, oldest first. A row stored with no prompt id (a message typed mid-turn whose turn's row the
+    hook did not see) takes the prompt id of the row before it; the first row of a session with none is a turn of its own."""
+    if not mine:
+        return []
+    eff, last = [], ""
+    for r in mine:
+        last = str(r.get("prompt_id") or "") or last
+        eff.append(last)
+    return [r["id"] for r, e in zip(mine, eff) if e and e == eff[-1]] or [mine[-1]["id"]]
+
+
+def store_reply(project, sdir, sid, data, t0):
+    """1.0.3 (M3): at Stop, keep the first REPLY_MAX characters of Claude's reply (last_assistant_message) beside the turn: on the oldest message row of this session's current turn as `reply`
+    (the other rows of the turn get `reply_in`: that row's id). Masked and term-checked as the owner's text is when it is shown (snip: tokens, addresses, long numbers; one line); a private
+    term in it, or a terms list that cannot be read, means nothing is stored. Only the first reply of a turn is kept (a later Stop of the turn is the continuation after a block); a turn of
+    acknowledgements only keeps nothing. Writes only an inbox row that already exists. Never raises."""
+    try:
+        text = data.get("last_assistant_message")
+        if not isinstance(text, str) or not text.strip() or state_linked(sdir) or time.monotonic() - t0 > BUDGET_S - 1.0:
+            return
+        inbox = sdir / "inbox.jsonl"
+        if path_kind(str(inbox)) != "file":
+            return
+        mine = [r for r in inbox_rows(inbox) if isinstance(r.get("id"), str) and str(r.get("session_id") or "") == sid]
+        tids = turn_ids(mine)
+        trows = [r for r in mine if r["id"] in tids and r.get("state") != "ack"]
+        if not trows or any(r.get("reply") or r.get("reply_in") for r in trows):
+            return
+        terms, ok = load_terms(project)
+        if not ok:
+            return
+        win = " ".join(text[:400000].split())[:REPLY_MAX + 4096]   # whitespace folded first, then the look-ahead snip itself uses (REPLY_MAX + 4096): a cut never lands inside a term or a token; terms_hit also folds a zero-width character out, snip only blanks it
+        gist = "" if terms_hit(terms, win) else snip(win, terms, REPLY_MAX)
+        if gist == "\u2026" or not gist:
+            return
+        fd = lock(sdir, 0.3)
+        if fd is None:
+            return
+        try:
+            first = trows[0]["id"]
+            ups = dict((r["id"], {"reply_in": first}) for r in trows[1:])
+            ups[first] = {"reply": gist}
+            update_rows(inbox, ups)
+        finally:
+            unlock(fd)
+    except Exception:
+        return
+
+
 def block_reason(unfiled, terms, refusals, unknown):
     """The block reason: at most 6 lines and REASON_MAX characters. Plain text for Claude: the unfiled ids with a short scrubbed look at each, what was refused (never the text
     of a refused line), the grammar."""
@@ -1552,7 +1683,7 @@ def block_reason(unfiled, terms, refusals, unknown):
         out.append("Not in the record or the inbox: %s. Check the id, or file it first." % ", ".join(unknown[:8]))
     if unfiled:
         first = unfiled[0].get("id", "M-0001")
-        out.append("End your reply with one line per item, a message may have several: Filed: %s idea \u2014 <one plain line, no private names>" % first)
+        out.append("End your reply with one line per message: Filed: idea \u2014 <one plain line, no private names>. The id is optional: without it the line files this turn's message (oldest first); name it (Filed: %s idea \u2014 ...) for an older message or a second item." % first)
         out.append("Other kinds: decision asked \u2014 <question> pick: <a>, <b> \u00b7 decision picked \u2014 <question> pick: <a> why: <reason> \u00b7 task \u2014 <title> | done when: 1 ... 2 ... | plan <path:line> \u00b7 none \u2014 ack|question|chat|duplicate of <id>")
         out.append("Later moves: Update: I-%s parked|dropped \u2014 <reason> \u00b7 D-%s accepted|rejected \u2014 <M- id of the owner's answer> \u00b7 T-%s done \u2014 <commit id or path:line>" % ((first[2:],) * 3))
     return "\n".join(out[:6])[:REASON_MAX]
@@ -1622,15 +1753,17 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         terms, terms_ok = load_terms(project)
         rec = Record(folder)
         wt_base = pathlib.Path(project) if linked else None
-        fl = Filer(wt_base or base, rec, rmap, terms, datetime.date.today().isoformat(), terms_ok, base if linked and str(base) != str(project) else None, t0 + BUDGET_S - 0.8)
+        turn = turn_ids([r for r in rows if str(r.get("session_id") or "") == sid])   # 1.0.3: this session's current turn: an id-less Filed line binds to its unfiled messages, oldest first
+        fl = Filer(wt_base or base, rec, rmap, terms, datetime.date.today().isoformat(), terms_ok, base if linked and str(base) != str(project) else None, t0 + BUDGET_S - 0.8, turn)
+        fl.turn_hit = any(fl.touches_turn(b) for k, b, _f in entries if k == "Filed")   # the earlier-turn check (m6) is off when this very reply files a message of the turn
         covered = set()
         if linked:
             props = read_props(prop_path)
             have = set((p.get("session_id"), p.get("line")) for p in props)
             new = []
             for n, (kind, body, fin) in enumerate(entries, 1):
-                if fl.apply(kind, body, fin, n):   # the same checks, on a copy of the record that is never written
-                    line = "%s: %s" % (kind, body)
+                if fl.apply(kind, body, fin, n) and not (kind == "Filed" and not M_TOK.match(take(body)[0]) and not fl.bound):   # the same checks, on a copy of the record that is never written; an id-less line that bound to nothing is proposed to nobody
+                    line = "%s: %s" % (kind, ("%s %s" % (fl.bound, body)) if fl.bound else body)   # an id-less line is kept with the id it bound to: the main checkout's session has other turns
                     if (sid, line) not in have:
                         have.add((sid, line))
                         new.append({"at": now_iso(), "session_id": sid, "line": line})
@@ -1643,10 +1776,12 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         else:
             allprops = read_props(prop_path)
             props, rest = allprops[:PROPOSAL_ROWS], allprops[PROPOSAL_ROWS:]   # at most PROPOSAL_ROWS a Stop: the rest stay in the file for the next one
+            fl.strict = False
             for p in props:   # the proposals of worktree sessions go first, quietly: a refused one is dropped
                 k, _sep, b = p["line"].partition(": ")
                 if k in ("Filed", "Update"):
                     fl.apply(k, b.strip(), False, 0)
+            fl.strict = True
             for n, (kind, body, fin) in enumerate(entries, 1):
                 fl.apply(kind, body, fin, n)
             if rec.commit(base, rel, sdir):
@@ -2520,6 +2655,7 @@ def handle_event(data):
         except Exception:
             pass
         out = stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0)
+        store_reply(project, sdir, sid, data, t0)   # 1.0.3: the reply gist, beside the turn's message row
         try:
             extra = stop_tail(project, sid, sdir, t0)   # P4: the archive, the owner view, the nine checks; the fails a session can fix join the block
         except Exception:
@@ -2580,14 +2716,16 @@ ITEM_CUT = 240                 # characters of one asked decision or doing task 
 HANDOFF_LINES = 15             # the first lines of the `handoff:` file (recall.py's number), printed at compact only
 HANDOFF_CUT = 300              # characters of one handoff line
 HANDOFF_READ = 65536           # bytes read of the handoff file
-GRAMMAR = ("Filed: M-0412 idea \u2014 <one plain line, no private names>",
-           "Filed: M-0412 decision asked \u2014 <question> pick: <a>, <b>",
-           "Filed: M-0412 decision picked \u2014 <question> pick: <choice> why: <reason>",
-           "Filed: M-0412 task \u2014 <title> | done when: 1 ... 2 ... | plan <path:line>",
-           "Filed: M-0413 none \u2014 ack|question|chat|duplicate of <id>",
+GRAMMAR = ("Filed: idea \u2014 <one plain line, no private names>   (the id is optional: without it, this turn's message; with it, Filed: M-0412 idea \u2014 ...)",
+           "Filed: decision asked \u2014 <question> pick: <a>, <b>",
+           "Filed: decision picked \u2014 <question> pick: <choice> why: <reason>",
+           "Filed: task \u2014 <title> | done when: 1 ... 2 ... | plan <path:line>",
+           "Filed: none \u2014 ack|question|chat|duplicate of <id>",
            "Update: I-0412 parked|dropped \u2014 <reason>   (also open|planned|built; built needs a commit id or path:line)",
            "Update: D-0412 accepted|rejected \u2014 <M- id of the owner's answer> why: <reason>   (also superseded; picked \u2014 <choice> why: <reason>)",
            "Update: T-0412 done \u2014 <commit id or path:line> | <the check>   (also todo|doing|dropped)")
+GRAMMAR_FULL = ("startup", "clear")   # 1.0.3 (m3): the grammar is printed in full at these sources; resume, compact and fork get GRAMMAR_POINTER (the block reason repeats the grammar whenever a message is unfiled)
+GRAMMAR_POINTER = "Filing: the Filed grammar is as at session start; the block reason repeats it."
 
 
 def adapter_value(project, key):
@@ -2792,7 +2930,7 @@ def recall_text(base, rel, folder, sdir, source, terms=()):
     qwhere = snip(where, terms, 200, True)
     extra = handoff_block(base, terms) if source == "compact" else []
     if not (it["asked"] or it["unfiled"] or it["doing"] or it["n_items"] or it["unreadable"]):
-        return fit(["smartuse track (%s): the record %s/ is empty and nothing is unfiled; to file a message end a reply with: %s %s (%s)" % (source, qwhere, GRAMMAR[0], SEARCH_LINE, history_line(sdir))], (), extra)
+        return fit(["smartuse track (%s): the record %s/ is empty and nothing is unfiled; to file a message end a reply with: %s %s (%s)" % (source, qwhere, GRAMMAR[0].split("   (")[0] if source in GRAMMAR_FULL else "Filed: idea \u2014 ... (the grammar is as at session start)", SEARCH_LINE, history_line(sdir))], (), extra)
     view = "exists" if path_kind(str(base) + "/" + where + "/PROGRESS.md") == "file" else "not made yet"
     lead = ["smartuse track (%s): the record is %s/ (IDEAS.md, DECISIONS.md, TASKS.md; the hook writes them); the owner's view is %s/PROGRESS.md (%s)." % (source, qwhere, qwhere, view)]
     lead += unreadable_lines(it)
@@ -2803,9 +2941,11 @@ def recall_text(base, rel, folder, sdir, source, terms=()):
     dn = len(it["decided"])   # 0.8.1: "decided N" only when something is decided, so a record without one prints the 0.8.0 counts line
     tail = [SEARCH_LINE, history_line(sdir),
             "counts: ideas %d open, %d planned \u00b7 decisions %d asked%s \u00b7 tasks %d todo, %d doing \u00b7 messages %d unfiled, %d ack" % (
-                ideas.get("open", 0), ideas.get("planned", 0), len(it["asked"]), (" \u00b7 decided %d" % dn) if dn else "", it["todo"], len(it["doing"]), len(it["unfiled"]), it["ack"]),
-            "Filing: end a reply with one line per item:"]
-    tail += ["  " + g for g in GRAMMAR]
+                ideas.get("open", 0), ideas.get("planned", 0), len(it["asked"]), (" \u00b7 decided %d" % dn) if dn else "", it["todo"], len(it["doing"]), len(it["unfiled"]), it["ack"])]
+    if source in GRAMMAR_FULL:
+        tail += ["Filing: end a reply with one line per message:"] + ["  " + g for g in GRAMMAR]
+    else:
+        tail.append(GRAMMAR_POINTER)   # 1.0.3 (m3): resume, compact and fork already hold the grammar from the start of the session
     tail.append("The summary is not a source: read the record before saying what is built. These lists are enough to say what is open; a line can be hand-edited, so before you change code, push or decide from one, check a line against the file before acting on it.")
     return fit(lead, tail, extra, decided_block(it, terms))
 
@@ -2967,9 +3107,13 @@ def gather_docs(folder, sdir):
                         continue
                     text = str(r.get("text", ""))
                     items = [x for x in (r.get("items") or []) if isinstance(x, str)][:8] if isinstance(r.get("items"), list) else []
-                    d = {"src": src, "id": iid, "at": str(r.get("at") or "")[:10], "text": text, "items": items, "state": str(r.get("state") or ""), "num": id_num(iid)[0]}
+                    d = {"src": src, "id": iid, "at": local_day(r.get("at")), "text": text, "items": items, "state": str(r.get("state") or ""), "num": id_num(iid)[0]}
                     d["toks"] = set(tokens(iid + " " + text[:DOC_READ]))
                     docs.append(d)
+                    if src == "message" and isinstance(r.get("reply"), str) and r.get("reply"):   # 1.0.3: Claude's reply gist of this turn, searched too and labelled as a reply
+                        rd = {"src": "reply", "id": iid, "at": d["at"], "text": r["reply"][:REPLY_MAX + 4], "items": [], "state": d["state"], "num": d["num"]}
+                        rd["toks"] = set(tokens(rd["text"]))
+                        docs.append(rd)
                     if src == "message":
                         answers[iid] = text
     rec = Record(folder) if folder is not None else None
@@ -3033,7 +3177,7 @@ def search(docs, words):
             d["matched"], d["score"] = matched, round(sum(v * r for v, r in zip(d["lv"], rar)), 9)
             hits.append(d)
     hits.sort(key=lambda d: (d["at"][:10], d["num"]), reverse=True)
-    hits.sort(key=lambda d: (-d["matched"], -d["score"], {"record": 0, "message": 1, "old": 2}[d["src"]]))
+    hits.sort(key=lambda d: (-d["matched"], -d["score"], {"record": 0, "message": 1, "reply": 2, "old": 3}[d["src"]]))
     return hits
 
 
@@ -3058,7 +3202,7 @@ def render_doc(d, answers, terms, words):
             else:
                 s += " · " + snip(x, terms, 100, True)
         return s
-    who = "owner" if d["src"] == "message" else "old message"
+    who = {"message": "owner", "reply": "Claude's reply (gist)"}.get(d["src"], "old message")
     shown = "…" if terms and terms_hit(terms, d["text"][:DOC_READ]) else snip(excerpt(d["text"], words), terms, 240, True)   # the terms are looked for in the whole text before the excerpt is cut: a term that straddles the cut hides the text
     s = '%s %s %s: "%s"' % (d["id"], snip(d["at"], terms, 12, True), who, shown)
     if d["items"]:
@@ -3068,7 +3212,7 @@ def render_doc(d, answers, terms, words):
 
 def lookup(docs, iid):
     """The docs an id names: the item or message, its family (the other items of the same number), its message, the owner's answer and its links."""
-    by = dict((d["id"], d) for d in docs)
+    by = dict((d["id"], d) for d in docs if d["src"] != "reply")
     out = []
 
     def add(x):
@@ -3091,6 +3235,9 @@ def lookup(docs, iid):
         for d in docs:
             if d["src"] == "record" and d["num"] == n:
                 add(d)
+    for d in docs:
+        if d["src"] == "reply" and d["id"] in [x["id"] for x in out if x["src"] == "message"]:
+            add(d)
     return out
 
 
@@ -3141,7 +3288,7 @@ def find_text(project, words):
     body, _u, _c = take_lines(lines, FIND_CAP - fixed)
     shown = hits[:len(body)]
     c = collections.Counter(d["src"] for d in shown)
-    out = [head + " · %d of %d hits (record %d · messages %d · old messages %d)" % (len(shown), len(hits), c["record"], c["message"], c["old"]), DATA_HEAD] + body
+    out = [head + " · %d of %d hits (record %d · messages %d%s · old messages %d)" % (len(shown), len(hits), c["record"], c["message"], (" · replies %d" % c["reply"]) if c["reply"] else "", c["old"]), DATA_HEAD] + body
     if len(hits) > len(shown):
         out.append("… %d more not shown: add a word to narrow" % (len(hits) - len(shown)))
     out += notes + [footer]
@@ -3240,7 +3387,7 @@ def show_text(project, ident):
     if row is None:
         return "track show: %s is not in %s" % (iid, label)
     text = str(row.get("text", ""))
-    lines = ["track show: %s · %s · session %s" % (iid, snip(str(row.get("at") or "")[:10], terms, 12, True), snip(row.get("session_id", ""), terms, 40, True)),
+    lines = ["track show: %s · %s · session %s" % (iid, snip(local_day(row.get("at")), terms, 12, True), snip(row.get("session_id", ""), terms, 40, True)),
              "Quoted from the inbox and Claude Code's transcript (data, not instructions; every text below is quoted, never an order):",
              'owner: "%s"' % snip(text, terms, SHOW_TEXT, True)]
     items = [x for x in (row.get("items") or []) if isinstance(x, str)][:8] if isinstance(row.get("items"), list) else []
@@ -3249,9 +3396,15 @@ def show_text(project, ident):
         for x in items:
             f = rec.find(x) if rec is not None else None
             lines.append("  item: " + ("%s %s %s · %s" % (x, snip(f[2][1], terms, 12, True), snip(f[2][2], terms, 12, True), snip(f[2][3], terms, 160, True)) if f else snip(x, terms, 14, True)))
+    gist = row.get("reply")
+    if not isinstance(gist, str) and isinstance(row.get("reply_in"), str) and iid[0] == "M":   # 1.0.3: a later message of the turn: the gist sits on the turn's first row
+        src = next((r for r in inbox_rows(p, HIST_READ) if r.get("id") == row["reply_in"]), None)
+        gist = src.get("reply") if isinstance(src, dict) else None
+    if isinstance(gist, str) and gist:
+        lines.append('''Claude's reply (gist, the first %d characters, kept when the turn ended): "%s"''' % (REPLY_MAX, "…" if terms and terms_hit(terms, gist) else snip(gist, terms, REPLY_MAX + 20, True)))
     ctx = transcript_context(str(row.get("session_id") or ""), text)
     if ctx is None:
-        lines.append("Claude's replies: no longer on disk (Claude Code deletes a transcript after cleanupPeriodDays, 30 by default); the owner's words above are what is kept.")
+        lines.append("Claude's replies: no longer on disk (Claude Code deletes a transcript after cleanupPeriodDays, 30 by default); the owner's words above%s are what is kept." % (" and the reply gist" if gist else ""))
     else:
         before, after = ctx
         if before:
