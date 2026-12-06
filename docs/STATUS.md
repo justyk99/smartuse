@@ -5,6 +5,7 @@ Now: 1.0.0 was released 2026-12-07 (tag v1.0.0; release notes in CHANGELOG.md). 
 Next: 1 0.8.1 memory (docs/plans/track-memory-0.8.1.md): experiments first, then search, the backfill and decided recall, each with a review round · 2 P5 proof of claims after it · 3 the open carry items on docs/ROADMAP.md ("Next release") and recall.py's mid-turn `origin` note (recall's own release).
 NEEDS YOU (2): 1 a tag only if you want one · 2 leftovers you delete (the permission system refused Claude): old worktrees under `.claude/worktrees/` (all merged), `f2-074/scratch/`, `tmp.*` folders in the system temp folder from builders' suite runs, and scratch folders in this session's temp area
 ## Last 3 cards
+- 2026-12-07 FINISH LINE (heavy, owner away overnight): goal = smartuse 1.0.x, better where a user feels it. Done when: 1 a live smoke test of every skill and hook as a new user, with a written result; 2 a fresh audit by the strongest model (guards and hooks; skills, track and first-run), each finding ranked with file:line; 3 the top findings fixed in small 1.0.x releases (one builder and one review each, CI five jobs, main fast-forwarded); 4 a morning card. Alt: a first-run setup wizard and a token-saving report, if the audit shows the need.
 - 2026-12-07 1.0.0 released: release notes in CHANGELOG.md, tag v1.0.0
 - 2026-12-07 0.9.0 released: the README rewrite for a first-time reader, reference material in docs/REFERENCE.md
 - 2026-12-06 0.8.2 released: 1.0 prep (make-prompt process slot, ledger --report skips bad lines, suites use a temp HOME)
