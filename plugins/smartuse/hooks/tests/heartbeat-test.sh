@@ -1327,7 +1327,7 @@ TABLE = {
     "make-prompt": ["ledger.py --state-dir --create", "ledger.py --put pending.json *", "watch.py --git origin *"],
     "run-plan": ["ledger.py --state-dir --create", "ledger.py --put routing.json *", "ledger.py --put pending.json *", "ledger.py --unit *", "ledger.py --run *", "ledger.py --get routing.json", "ledger.py --receipts *"],
     "reply-style": [],
-    "track": ["track.py --list", "track.py --check"],
+    "track": ["track.py --skill *"],   # 0.8.1: one grant (find, show, backfill and the old list + check all go through --skill)
 }
 def frontmatter(text):
     m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)

@@ -199,7 +199,7 @@ Released 2026-12-05. Automated progress tracking: a hook keeps every owner messa
 ## 0.8.1 — track: memory (plan `docs/plans/track-memory-0.8.1.md`; the small build, P1 to P3, built on `mem-081`; not released)
 The owner's goal (2026-12-05): Claude still knows, months into a build, what was discussed and decided and why. Approved small (2026-12-06): no index, no model call, no new hook command.
 - [x] Decided items with their reasons in the session-start digest (P3: "Decided" 12, "Built lately" 5, `why:` on `picked`, the owner's answer quoted)
-- [x] `track.py --find` / `--show` over every message and record line, used by Claude before it says something was never discussed (P1; the digest's search line)
+- [x] `track.py --find` / `--show` over every message and record line: built (P1; the digest's search line tells Claude to use it before it says something was never discussed); Claude's use of it is not yet proven live
 - [x] Backfill of past sessions into a searchable history in the state folder (P2: `--backfill [days]`, `history.jsonl`, matched by `cwd` only; the plan's title rule was cut)
 - [ ] X3: the backfill on the real projects folder (counts only), then one `find` over it; the live checks of the plan (a fresh session asks "did we ever talk about PDF export?"; a live `/clear` and `/compact`); the T2 and T3 gates; manifests to 0.8.1
 - [ ] O1 (keep Claude Code's transcripts for a year) is open; check F and G (the search is used, plan P4) and hub sessions (P5) wait for a real miss

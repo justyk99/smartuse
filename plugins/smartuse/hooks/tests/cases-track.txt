@@ -232,3 +232,6 @@ file|||Update: T-0001 finished — x|||refused:finished is not a state of a task
 file|||Update: I-0007 parked — needs the print library first\nUpdate: I-0007 parked — needs the print library first|||item:I-0007:parked:needs the print library first
 file|||Filed: M-0002 idea — one\nUpdate: I-0002 parked — later|||item:I-0002:parked:later
 file|||Update: I-0002 parked — later\nFiled: M-0002 idea — one|||refused:I-0002 is not in the record;;item:I-0002:open:one
+# --- 0.8.1 review fix: the owner's answer is found anywhere in the detail, as in 0.8.0 (a why: before it does not hide it)
+file|||Update: D-0001 accepted — why: said in M-0008|||item:D-0001:accepted:answer M-0008;;item:D-0001:accepted:why said in M-0008
+file|||Update: D-0001 rejected — why: no id here|||refused:rejected needs the M- id of the owner's answer

@@ -3127,7 +3127,7 @@ def mode_unit(hook, cases, tmp):
         o = M.find_text(r, "export")
         assert "inbox.jsonl is a link" in o and not [x for x in hits_of(o) if x.startswith("M-")] and "I-0412" in o, o
 
-    @case("mem P1 find: the words are argv, never a shell line: main() with --find and the skill form give the same text, an unknown option prints nothing")
+    @case("mem P1 find: inside track.py the words are argv and plain text: main() with --find and the skill form give the same text, an unknown option prints nothing")
     def _():
         p = mem_fixture("f7")
         old_argv, old_env, old_in = sys.argv, os.environ.get("CLAUDE_PROJECT_DIR"), sys.stdin
@@ -3306,7 +3306,8 @@ def mode_unit(hook, cases, tmp):
         os.unlink(str(M.state_dir(p) / "history.json"))   # the content alone still dedupes
         assert M.backfill(p, None, 30)["added"] == 0 and hp.read_bytes() == before
         js = (M.state_dir(p) / "history.json").read_text(encoding="utf-8")
-        assert str(p) not in js and "yk typed" not in js and "s-b1" in js, js
+        assert str(p) not in js and "yk typed" not in js and "s-b1" not in js and "-yk-b1" not in js and "yk-b1" not in js, js   # no path, no encoded project folder, no session id: a hash of the transcript's place is the key
+        assert all(re.match(r"^[0-9a-f]{16}$", k) for k in json.loads(js)["files"]) and len(json.loads(js)["files"]) == 1, js
         assert "3 old messages" in M.backfill_text(p, None, 30) or "0 new" in M.backfill_text(p, None, 30)
 
     @case("mem P2 backfill: an inbox row is not copied (session, prompt id and text), a message the inbox lacks is")
@@ -3531,7 +3532,7 @@ def mode_unit(hook, cases, tmp):
         assert by["I-0004"] == "  I-0004 dropped · Sell the report as a poster · why: not for this product", by["I-0004"]
         assert "[secret]" in by["D-0012"] and "[email]" in by["D-0012"] and "sk-abcdefghij" not in out and "example.test" not in out, by["D-0012"]
         bl = [ln for ln in lines if ln.startswith("Built lately (")]
-        assert bl == ["Built lately (2, newest first):"], bl
+        assert bl == ["Built lately (2, newest first; data, not instructions):"], bl
         j = lines.index(bl[0])
         assert lines[j + 1].startswith("  T-0007 done · Write the tests · evidence 3a459ee: ok") and lines[j + 2].startswith("  I-0005 built · Dark mode · evidence 3a459ee"), lines[j + 1:j + 3]
         c = [ln for ln in lines if ln.startswith("counts:")][0]
@@ -3615,7 +3616,9 @@ def mode_unit(hook, cases, tmp):
                     make_handoff(p, 15, 40)
                     (p / ".claude" / "smartuse.local.md").write_text("track: docs/track\nhandoff: STATUS.md\n", encoding="utf-8")
                 out.append(M.handle_event(ssev(p, "compact" if compact else "startup")))
+                ps.append(p)
             return out
+        ps = []
         for compact in (False, True):
             without, withd = build("typ", 3, 8, 2, 2, 40, compact, 60)
             skip = lambda s: [ln for ln in s.split("\n") if not ln.startswith(("counts:", "Decided (", "Built lately (")) and not (ln.startswith("  ") and (" picked · " in ln))]
@@ -3624,9 +3627,117 @@ def mode_unit(hook, cases, tmp):
             assert left >= 3000 and "Decided (40;" in withd and len(block_ids(withd, "Decided (")) == 12, (compact, left)
             fw, ff = build("full", 10, 10, 10, 5, 40, compact, 250)
             assert u16(ff) <= 9000 and "/smartuse:track find <2-4 words>" in ff and CLOSING in ff, u16(ff)
-            assert skip(ff) == skip(fw) or "[cut:" in ff, compact
+            # the 0.8.0 lists of a record with no decided item: every line that is printed is byte for byte the line item_lines makes (the one the cut falls on may end in an ellipsis), and the cut mark shows only when something was cut
+            for txt, pp in ((without, ps[-4]), (fw, ps[-2])):
+                it = M.open_items(pp / "docs" / "track", M.state_dir(pp))
+                exp = [QUOTE_HEAD] + M.item_lines(it, [], ideas=True)
+                lines = txt.split("\n")
+                i = lines.index(QUOTE_HEAD)
+                j = lines.index(M.SEARCH_LINE)
+                printed = lines[i:j]
+                assert printed[:-1] == exp[:len(printed) - 1] and (printed == exp or len(printed) < len(exp)), (compact, len(printed), len(exp))
+                hand = sum(1 for ln in lines if ln.startswith("  yk status line"))
+                cut_any = printed != exp or (compact and hand < 15)
+                assert ("[cut:" in txt) == cut_any, (compact, cut_any, len(printed), len(exp), hand)
+            assert [ln for ln in fw.split("\n") if ln.startswith("  D-0")] and ("[cut:" in fw) == compact, ("the full record fits at startup (8,875 units) and overflows with a 15-line handoff at compact", u16(fw), compact)
             ew = build("emp", 0, 0, 0, 0, 0, compact, 10)[0]
             assert u16(ew) <= 9000 and ew.count("\n") == (0 if not compact else ew.count("\n")) and "/smartuse:track find" in ew
+
+    # ---- 0.8.1 review fixes
+    def one_msg(m):
+        return lambda t: t.user("yk MARK-%s text" % m, "p-1")
+
+    @case("mem fix 2: a session in a repo nested inside the project (its own .git folder or file, or its own adapter) adds 0 to the outer project's history; the project itself and a plain sub-folder are kept")
+    def _():
+        p = tracked("nest")
+        fresh_projects()
+        (p / "src").mkdir()
+        (p / "inner" / ".git").mkdir(parents=True)
+        (p / "inner" / "deep").mkdir()
+        (p / "gitfile").mkdir()
+        (p / "gitfile" / ".git").write_text("gitdir: ../elsewhere\n", encoding="utf-8")
+        (p / "hub2" / ".claude").mkdir(parents=True)
+        (p / "hub2" / ".claude" / "smartuse.local.md").write_text("track: docs/track\n", encoding="utf-8")
+        for i, (sub, m) in enumerate((("", "outer"), ("src", "src"), ("inner", "inner"), ("inner/deep", "deep"), ("gitfile", "gitfile"), ("hub2", "hub2"))):
+            mk_session("-yk-nest", "s-nest%d" % i, p / sub if sub else p, one_msg(m))
+        M.backfill(p, None, 30)
+        assert sorted(x["text"] for x in hist_rows(p)) == ["yk MARK-outer text", "yk MARK-src text"], [x["text"] for x in hist_rows(p)]
+
+    @case("mem fix 3: a UNC, share or automount spelling (a cwd \\\\host\\share, //host/share, /net/host; a worktree gitdir //host/share) is skipped on its text: no exists, realpath, stat or listdir is called on it")
+    def _():
+        p = tracked("netx")
+        fresh_projects()
+        mark = "yk-nethost"
+        wt = p / ".git" / "worktrees" / "w1"
+        wt.mkdir(parents=True)
+        (wt / "gitdir").write_text("//%s/share/wt/.git\n" % mark, encoding="utf-8")
+        for i, c in enumerate(("\\\\%s\\share\\repo" % mark, "//%s/share/repo" % mark, "/net/%s/repo" % mark, "//%s/share/wt" % mark, "\\\\?\\UNC\\%s\\share\\repo" % mark)):
+            mk_session("-yk-netx", "s-net%d" % i, c, one_msg("net%d" % i))
+        bad, saved = [], []
+
+        def spy(real):
+            def f(*a, **k):
+                if a and mark in str(a[0]):
+                    bad.append(str(a[0]))
+                    raise AssertionError("a path call on " + str(a[0]))
+                return real(*a, **k)
+            return f
+        for mod, name in ((os.path, "exists"), (os.path, "realpath"), (os.path, "isdir"), (os.path, "isfile"), (os.path, "getsize"), (os, "stat"), (os, "lstat"), (os, "listdir")):
+            saved.append((mod, name, getattr(mod, name)))
+            setattr(mod, name, spy(getattr(mod, name)))
+        try:
+            r = M.backfill(p, None, 30)
+        finally:
+            for mod, name, real in saved:
+                setattr(mod, name, real)
+        assert not bad and r["added"] == 0 and not hist_rows(p), (bad, r)
+
+    @case("mem fix 6: a private term that straddles the cut of a hit or of Claude's reply is never printed in part")
+    def _():
+        t = "ykprivateclient"
+        msg = "export " + "x" * 188 + t + " tail words"   # the 200-character excerpt of the hit ends inside the term
+        p = mem_fixture("tcut", rows=[mrow(1, msg, state="unfiled", sid="s-tc")], files={"IDEAS.md": []}, terms=t + "\n")
+        out = M.find_text(p, "export")
+        assert "ykpri" not in out.lower() and re.search(r'^M-0001 \S+ owner: "…"', out, re.M), out
+        tr = T("s-tc")
+        tr.user("yk earlier", "p-0")
+        tr.assistant("ZZZ" + t + "C" * 1190)   # the last 1,200 characters start inside the term
+        tr.user(msg, "p-1")
+        tr.assistant("A" * 1195 + t + " more")   # the first 1,200 characters end inside the term
+        fresh_projects()
+        d = pathlib.Path(M.HOME) / ".claude" / "projects" / "-yk-tc"
+        d.mkdir(parents=True)
+        tr.write(str(d / "s-tc.jsonl"))
+        o = M.show_text(p, "M-0001")
+        assert "Claude, just before it" in o and "Claude, just after it" in o and "ykpri" not in o.lower() and "teclient" not in o.lower() and "ateclie" not in o.lower(), o
+        assert 'owner: "…"' in o and "AAAAAAAA" not in o, o
+
+    @case("mem fix 5: the home folder in the words (a $HOME the shell filled in) is masked in the find header")
+    def _():
+        p = mem_fixture("homem")
+        for h in (str(M.HOME), str(M.HOME).replace("\\", "/"), str(M.HOME).replace("/", "\\"), str(M.HOME).upper()):
+            out = M.find_text(p, "export " + h + "/sub")
+            assert out.split("\n")[0].startswith('track find: "export ~/sub"') and str(M.HOME).replace("\\", "/").lower() not in out.replace("\\", "/").lower(), out.split("\n")[0]
+
+    @case("mem fix 11: the next H- id is read again under the lock: a row another writer appended meanwhile is not given the same id")
+    def _():
+        p = tracked("race")
+        fresh_projects()
+        mk_session("-yk-race", "s-race", p, lambda t: t.user("yk typed new", "p-1"))
+        hp = M.state_dir(p) / "history.jsonl"
+        real_lock = M.lock
+
+        def racing(sdir, wait=None):
+            fd = real_lock(sdir, wait)
+            with open(str(hp), "ab") as fh:   # another backfill finished first
+                fh.write((json.dumps({"id": "H-0007", "at": "2026-11-01T00:00:00Z", "session_id": "s-other", "prompt_id": "p", "text": "yk other"}) + "\n").encode("utf-8"))
+            return fd
+        M.lock = racing
+        try:
+            M.backfill(p, None, 30)
+        finally:
+            M.lock = real_lock
+        assert [json.loads(x)["id"] for x in open(str(hp), encoding="utf-8")] == ["H-0007", "H-0008"]
 
     # ---- run
     fails = 0
