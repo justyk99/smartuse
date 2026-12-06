@@ -17,6 +17,7 @@ one line (the ask) → ~8–10 clicks on options (most are "Recommended" = Claud
 | 3–5 questions then a file; label unspecified things TBD, never invent | OpenHands PRD skill · julianromli prd skill |
 | Context → scope → approach → … → timeline phases; PRD with decision log | propstreet `deep-interview` |
 | Decisions written the moment they happen | Living Docs template + ADR-as-memory posts (Davidson) |
+| § 6 Process is a slot, filled from the user's own CLAUDE.md and repo rules with their sources, never from our own habits (0.8.2) | a template that hard-codes one author's process is wrong for every other user |
 | Pre-mortem question ("if this fails in a month, why?") | classic pre-mortem (Klein); cheapest single question for risks |
 | Defaults first: option 1 = Claude's guess with evidence | effort reduction; AskUserQuestion "(Recommended)" convention |
 | `!` shell preprocessing for date / branch / task folders | Claude Code commands + skills dynamic context (official plugin-dev docs) |

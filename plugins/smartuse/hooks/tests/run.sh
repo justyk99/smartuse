@@ -3,6 +3,10 @@
 H="$(cd "$(dirname "$0")/.." && pwd)"; G="$H/bash-guard.py"; fail=0
 export CLAUDE_PLUGIN_OPTION_STRICT=true   # the 0.6.0 cases below are the strict bar: every rule on. The light block (ocheck) sets the level itself.
 unset CLAUDE_PLUGIN_OPTION_RULES_OFF
+# 0.8.2: every launcher start in this file gets a temp HOME (and USERPROFILE, the same folder: Windows Python reads that, not HOME), so a full run never rewrites the real launcher hint under ~/.claude/smartuse. That folder exists in the temp HOME, because py.sh writes its hint only there. The paid block below makes its own, fresh one.
+TH=$(mktemp -d "${TMPDIR:-/tmp}/smartuse-home.XXXXXX") && [ -d "$TH" ] || { echo "FAIL could not create a temp dir under ${TMPDIR:-/tmp}"; exit 1; }
+export HOME="$TH/home"; mkdir -p "$HOME/.claude/smartuse"; if command -v cygpath >/dev/null 2>&1; then USERPROFILE=$(cygpath -w "$HOME"); else USERPROFILE="$HOME"; fi; export USERPROFILE
+trap 'case "$TH" in */smartuse-home.*) rm -rf "$TH" 2>/dev/null;; esac' EXIT   # removes this run's own dir and nothing else
 py() { bash "$H/py.sh" "$@"; }   # the plugin's launcher: python3, else python, else py -3 (on stock Windows python3 is only the Store stub)
 REAL=$(py -c "import sys; sys.stdout.write(sys.executable)")   # the interpreter the launcher found: a case with a code page starts it directly, because the launcher's -I ignores PYTHONIOENCODING (0.7.5)
 guard() { # $1 = code page the guard's stdin is decoded in (optional; cp1252 = Windows ANSI): then the interpreter is started directly, with the environment hooks had before 0.7.5; reads the event on stdin
@@ -1593,8 +1597,8 @@ case "$FP" in */smartuse-fresh-run.*) rm -rf "$FP";; esac
 #     temp HOME; no case has a go, so none writes state. Strict (exported at the top): paid is always on. The stateful half is paid-guard-test.sh.
 unset CLAUDE_PROJECT_DIR
 PD=$(mktemp -d "${TMPDIR:-/tmp}/smartuse-paid.XXXXXX") && [ -d "$PD" ] || { echo "FAIL could not create a temp dir under ${TMPDIR:-/tmp}"; exit 1; }
-trap 'case "$PD" in */smartuse-paid.*) rm -rf "$PD" 2>/dev/null;; esac' EXIT   # removes this run's own dir and nothing else
-export HOME="$PD/home"; mkdir -p "$HOME/.claude/smartuse" "$PD/proj"           # ~/.claude/smartuse exists, so py.sh remembers the interpreter: one start per case
+trap 'case "$PD" in */smartuse-paid.*) rm -rf "$PD" 2>/dev/null;; esac; case "$TH" in */smartuse-home.*) rm -rf "$TH" 2>/dev/null;; esac' EXIT   # removes this run's own dirs and nothing else
+export HOME="$PD/home"; mkdir -p "$HOME/.claude/smartuse" "$PD/proj"; if command -v cygpath >/dev/null 2>&1; then USERPROFILE=$(cygpath -w "$HOME"); else USERPROFILE="$HOME"; fi; export USERPROFILE         # ~/.claude/smartuse exists, so py.sh remembers the interpreter: one start per case
 if command -v cygpath >/dev/null 2>&1; then PJ=$(cygpath -m "$PD/proj"); PWIN=$(cygpath -w "$PD/proj"); SEP='\'; else PJ="$PD/proj"; PWIN="$PD/proj"; SEP='/'; fi
 jstr() { local s=$1; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; printf '%s' "$s"; }   # a JSON string body, non-ASCII bytes kept raw
 paidcheck() { # $1 = expected (deny|allow), $2 = command, $3 = code page the guard's stdin is decoded in (optional)
@@ -1832,4 +1836,7 @@ print(("ok %.2f" % dt) if "bash-guard: sudo" in out.getvalue() and dt < 1.0 else
 PY
 )
 case "$q6" in ok*) echo "PASS deny  skill-line q6 a 25 KB dense line then a real sudo: decided in ${q6#ok } s inside the process (limit 1 s)";; *) echo "FAIL skill-line q6 timing -> '${q6:0:80}'"; fail=1;; esac
+# 0.8.2: the launcher's hint went into the first temp HOME (the file a full run used to rewrite in the real one), and it holds one of the three exact words
+IH="$TH/home/.claude/smartuse/interpreter"; IW=$(head -c 16 "$IH" 2>/dev/null | tr -d '\r\n')
+case "$IW" in "python3 -I"|"python -I"|"py -3 -I") echo "PASS launcher hint written to the temp HOME, not the real one";; *) echo "FAIL launcher hint missing or odd in the temp HOME: '$IW'"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
