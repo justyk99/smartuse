@@ -242,6 +242,10 @@ case "$OUT" in *"track find"*) ko "! line with an apostrophe still ran track: '$
 vbang 'find export $HOME'
 case "$OUT" in 'track find: "export ~"'*) ok "a \$HOME in the words is filled in by the shell; the find header shows ~, not the home folder";; *) ko "\$HOME in the words: header '$(printf '%s' "$OUT" | head -n 1 | head -c 200)' err '$ERR'";; esac
 case "$OUT" in *smartuse-track*) ko "the home folder (a temp path of this run) is in the output of a find with \$HOME: '$(printf '%s' "$OUT" | head -c 300)'";; *) ok "the output of a find with \$HOME holds no part of the home folder";; esac
+HOLDH=$HOME; HOME="$(dirname "$HOLDH")//$(basename "$HOLDH")"; export HOME   # a HOME written with "//" (macOS: TMPDIR ends in /), as CI's macOS job has it
+vbang 'find export $HOME'
+HOME=$HOLDH; export HOME
+case "$OUT" in 'track find: "export ~"'*) ok "a HOME written with a double slash is still shown as ~ (the shell fills it in as set; pathlib folds it)";; *) ko "HOME with //: header '$(printf '%s' "$OUT" | head -n 1 | head -c 200)'";; esac
 vbang 'find export *'
 case "$OUT" in 'track find: "export zz-glob-a.txt"'*) ok "a bare * in the words becomes the folder's file names before track.py runs; the search is run on those names (said in SECURITY.md)";; *) ko "glob: rc $RC header '$(printf '%s' "$OUT" | head -n 1 | head -c 200)' err '$ERR'";; esac
 

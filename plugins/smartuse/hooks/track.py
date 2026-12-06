@@ -3097,10 +3097,14 @@ def lookup(docs, iid):
 def mask_home(s):
     """The words as they are echoed: the home folder (what a `$HOME` or `~` the shell filled in before track.py saw the words) written `~`, in its slash forms and in any case."""
     s = str(s)
-    h = str(HOME)
-    for form in set([h, h.replace("\\", "/"), h.replace("/", "\\")]):
-        if len(form) > 2:
-            s = re.sub(re.escape(form), "~", s, flags=re.I)
+    # Any run of slashes between the parts: the shell fills in HOME as set, and a HOME with "//" in it
+    # (macOS TMPDIR ends in "/") is written that way, while pathlib folds it to one slash.
+    for h in set([str(HOME), os.environ.get("HOME") or ""]):
+        parts = [p for p in re.split(r"[\\/]+", h) if p]
+        if len("/".join(parts)) <= 2:
+            continue
+        lead = r"[\\/]*" if h[:1] in "\\/" else ""
+        s = re.sub(lead + r"[\\/]+".join(re.escape(p) for p in parts), "~", s, flags=re.I)
     return s
 
 
