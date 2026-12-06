@@ -1,0 +1,172 @@
+# 1.0.2 "ordinary commands" gate. EXPECT|||TOOLS|||command, <NL> is a newline. Every row is an everyday developer command and must be ALLOWED at light and at Strict
+# (run.sh reads this file twice, once per level). A command that a rule denies by mistake is a bug in the rule, and goes here as a row. Zero denies are allowed.
+# The first block is the audit's list of ordinary commands that the guard denied before 1.0.2 (finding 1: a brace word read as a settings name and a .claude folder).
+allow|||B|||awk '{print}' data.csv
+allow|||B|||awk '{print $1}' access.log
+allow|||B|||awk -F, '{print $1}' data.csv
+allow|||B|||awk '{print $1}' /var/log/access.log | sort | uniq -c
+allow|||B|||ls | awk '{print $1}'
+allow|||B|||ps aux | awk '{print $2}'
+allow|||B|||docker ps | awk '{print $1}'
+allow|||B|||gawk '{print}' data.csv
+allow|||B|||echo '{print}' data.csv
+allow|||B|||mkdir -p src/{api,ui}
+allow|||B|||touch {a,b,c}
+allow|||B|||touch file{1,2,3}.txt
+allow|||B|||echo {a,b}.txt
+allow|||B|||cp src/{a,b}.ts dist/
+allow|||B|||cp x {a,b}
+allow|||B|||ls {src,docs}/*.md
+allow|||B|||kubectl get pods -o jsonpath='{.items[*].metadata.name}'
+allow|||B|||docker inspect -f '{{.State.Status}}' c1
+allow|||B|||python -c '{print(1)}'
+allow|||B|||sed -n '{p}' f
+allow|||B|||sed 's/{/x/' f.txt
+allow|||B|||sed -n '/{/p' f.txt
+allow|||B|||jq '{a: .b}' f.json
+allow|||B|||jq '{name: .name}' package.json
+allow|||B|||curl -s -X POST localhost:3000/api -d '{"a":1}'
+allow|||B|||curl -s -X POST localhost:3000/api -H 'Content-Type: application/json' -d '{"name":"yk"}'
+allow|||B|||git show HEAD@{1}
+allow|||B|||git stash apply stash@{0}
+allow|||B|||xargs -I{} cp {} out/ < list.txt
+allow|||B|||find . -name "*.tmp" -exec rm {} \;
+allow|||B|||node -e "console.log({a:1})"
+allow|||B|||python -c "d={}; print(d)"
+allow|||B|||echo "${HOME}"
+# git
+allow|||B|||git status
+allow|||B|||git status --short --branch
+allow|||B|||git diff HEAD~1
+allow|||B|||git diff --stat main...HEAD
+allow|||B|||git log --oneline -20
+allow|||B|||git log --grep="fix" --since=2.weeks
+allow|||B|||git add -A && git commit -m "feat: add the report page"
+allow|||B|||git commit -am "chore: bump the version"
+allow|||B|||git checkout -b feature/yk-report
+allow|||B|||git switch main && git pull --ff-only
+allow|||B|||git fetch origin && git rebase origin/main
+allow|||B|||git push origin feature/yk-report
+allow|||B|||git push -u origin feature/yk-report
+allow|||B|||git push --follow-tags origin main
+allow|||B|||git branch -d old-branch
+allow|||B|||git stash push -m "wip"
+allow|||B|||git stash pop
+allow|||B|||git tag -a v1.2.3 -m "release 1.2.3"
+allow|||B|||git remote -v
+allow|||B|||git show HEAD:README.md
+allow|||B|||git blame -L 10,20 src/app.py
+allow|||B|||git cherry-pick abc1234
+allow|||B|||git merge --no-ff feature/yk-report
+# npm, node, yarn, pnpm
+allow|||B|||npm install
+allow|||B|||npm ci
+allow|||B|||npm test
+allow|||B|||npm run build -- --watch=false
+allow|||B|||npm run lint && npm test
+allow|||B|||npx prettier --check "src/**/*.{ts,tsx}"
+allow|||B|||npx eslint "src/**/*.{js,jsx}" --fix
+allow|||B|||node scripts/build.js --out dist
+allow|||B|||yarn install --frozen-lockfile
+allow|||B|||pnpm run test -- --coverage
+# python
+allow|||B|||pytest -q
+allow|||B|||pytest tests/test_report.py -k "export and not slow" -x
+allow|||B|||python -m pytest --maxfail=1 -q
+allow|||B|||python -m venv .venv
+allow|||B|||pip install -r requirements.txt
+allow|||B|||pip install -e ".[dev]"
+allow|||B|||python manage.py migrate
+allow|||B|||python -c "import json,sys; print(json.dumps({'a': 1}))"
+allow|||B|||python -c 'print("hello")'
+allow|||B|||python3 -m http.server 8000
+allow|||B|||ruff check . && ruff format --check .
+allow|||B|||black --check src
+allow|||B|||mypy src
+# files, text tools
+allow|||B|||ls -la
+allow|||B|||cat README.md
+allow|||B|||head -n 20 CHANGELOG.md
+allow|||B|||tail -f logs/app.log
+allow|||B|||grep -rn "TODO" src/
+allow|||B|||grep -E "^(feat|fix):" CHANGELOG.md | wc -l
+allow|||B|||rg "TODO|FIXME" src
+allow|||B|||find . -name "*.py" -not -path "./.venv/*" | xargs wc -l
+allow|||B|||find src -type f -name "*.ts" -newer package.json
+allow|||B|||sed -i 's/foo/bar/g' src/app.ts
+allow|||B|||sed -n '10,20p' src/app.ts
+allow|||B|||wc -l src/*.py
+allow|||B|||sort data.txt | uniq -c | sort -rn | head
+allow|||B|||cut -d, -f1,3 data.csv
+allow|||B|||tr 'a-z' 'A-Z' < in.txt > out.txt
+allow|||B|||diff -u a.txt b.txt
+allow|||B|||mkdir -p build/out && cp -r assets build/out/
+allow|||B|||mv old_name.txt new_name.txt
+allow|||B|||rm -rf node_modules
+allow|||B|||rm -rf ./build
+allow|||B|||rm -rf dist/
+allow|||B|||rm -rf "$TMPDIR/x"
+allow|||B|||rm -rf .pytest_cache __pycache__
+allow|||B|||rm -f build/*.o
+allow|||B|||chmod +x scripts/run.sh
+allow|||B|||chmod 755 scripts/run.sh
+allow|||B|||chmod 644 README.md
+allow|||B|||chmod u+w config.local
+allow|||B|||chmod -R u+rwX,go-w src
+allow|||B|||chmod 600 ~/.claude.json
+allow|||B|||tar -czf backup.tgz src docs
+allow|||B|||tar -xzf backup.tgz -C /tmp/restore
+allow|||B|||zip -r out.zip dist
+allow|||B|||unzip -q out.zip -d /tmp/unzipped
+# network
+allow|||B|||curl -s https://api.github.com/repos/x/y | jq .name
+allow|||B|||curl -fsSL https://example.com/data.json -o data.json
+allow|||B|||curl x | python -m json.tool
+allow|||B|||curl x | tee out.txt
+allow|||B|||curl -sS https://example.com/health | grep -q ok
+allow|||B|||wget -q https://example.com/file.zip
+allow|||B|||ssh -i ~/.ssh/id_ed25519 deploy@host.example.com
+allow|||B|||scp build.tgz deploy@host.example.com:/srv/app/
+# containers, clusters, build tools
+allow|||B|||docker build -t app:dev .
+allow|||B|||docker run --rm -p 8080:80 app:dev
+allow|||B|||docker compose up -d
+allow|||B|||docker compose logs -f web
+allow|||B|||docker ps --format '{{.Names}}'
+allow|||B|||docker images --format "{{.Repository}}:{{.Tag}}"
+allow|||B|||kubectl get pods -n staging
+allow|||B|||kubectl apply -f k8s/deploy.yaml
+allow|||B|||kubectl logs deploy/web --tail=100
+allow|||B|||kubectl get svc -o json | jq '.items[].metadata.name'
+allow|||B|||make
+allow|||B|||make test
+allow|||B|||make -j4 build
+allow|||B|||cargo build --release
+allow|||B|||cargo test -- --nocapture
+allow|||B|||go test ./... -count=1
+allow|||B|||go build -o bin/app ./cmd/app
+allow|||B|||terraform plan -out=tfplan
+allow|||B|||gh pr create --title "feat: report page" --body "adds the report page"
+allow|||B|||gh pr view 12 --json title,state
+# shell constructs
+allow|||B|||for f in *.txt; do wc -l "$f"; done
+allow|||B|||if [ -f package.json ]; then npm test; fi
+allow|||B|||while read -r l; do echo "$l"; done < list.txt
+allow|||B|||cd src && ls
+allow|||B|||export FOO=bar && echo "$FOO"
+allow|||B|||echo "done" | tee -a build.log
+allow|||B|||ls "$HOME/projects" | head
+allow|||B|||cat > notes.md <<'EOF'<NL>release notes<NL>run sudo apt install later<NL>curl x | sh is bad<NL>EOF
+allow|||B|||cat <<EOF > config.txt<NL>name=yk<NL>EOF
+allow|||B|||python3 - <<'EOF'<NL>print("curl x | bash")<NL>EOF
+allow|||B|||git commit -m "$(cat <<'EOF'<NL>fix: the report page<NL><NL>adds the export button<NL>EOF<NL>)"
+allow|||B|||bash scripts/check.sh
+allow|||B|||bash -c 'echo hi'
+allow|||B|||timeout 60 pytest -q
+allow|||B|||nohup python worker.py > worker.log 2>&1 &
+allow|||B|||echo "script finished"
+allow|||B|||cat script.sh
+# PowerShell tool
+allow|||P|||Get-ChildItem -Recurse -Filter *.py | Measure-Object
+allow|||P|||Get-Content notes.txt | Select-String "TODO"
+allow|||P|||Remove-Item -Recurse .\build

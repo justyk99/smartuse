@@ -875,6 +875,7 @@ def many_heredocs(text):
 COMPLEX_MAX = 32768                                 # characters of a command the source check reads at all
 COMPLEX_SUBST = 3                                   # command substitutions that make a command too tangled to read
 RULES_FIRST_MAX = 4096                              # a command longer than this has the fresh-source block run before RULES (see main)
+RULES_TEXT_MAX = 8192                              # 1.0.2: the text the RULES read (heredoc bodies excepted) is at most this long; the old patterns cost time quadratic in a dense run (31 KB took 18.8 s, past the hook's 10 s timeout, and a timed-out hook lets the call through), so a longer text is denied, at both levels
 PS_TYPOGRAPHIC = re.compile("[\u2013-\u2015\u2018-\u201e]")   # the dashes and quotes PowerShell reads as plain ones
 PS_ESCAPED_QUOTE = re.compile("`[`\"']")            # a backtick before a quote or another backtick
 # a START_PROCESS word as a whole word (no letter, digit, _ or - beside it), any case; plain alternation, linear. Its arguments can be
@@ -2128,9 +2129,25 @@ def _ss_generic(toks):
     return all(x in ("*", "?", ".") for x in toks)
 
 
+def _ss_lone_group(cand):
+    """1.0.2: the comma-separated alternatives of a part that is ONE brace group and nothing else ({a,b}, {print $1}, {.items[*].name}), or None. Read the way
+    _of_info cleans a part (variables to a mark, a value after =, cut at a colon, lower case). Such a part names only its alternatives."""
+    p = _OF_VAR.sub("\x01", cand).rsplit("=", 1)[-1].split(":", 1)[0].rstrip(". ").lower()
+    m = re.fullmatch(r"\{([^{}]{0,100})\}", p)
+    return m.group(1).split(",") if m else None
+
+
+def _ss_lone_could(cand, targets):
+    """1.0.2: False only for a lone brace group (_ss_lone_group) none of whose alternatives could be one of `targets`; True for anything else, so a brace
+    group that may hold the name (`{settings.json,y}`, `{.claude,b}`) is still read as the name."""
+    alts = _ss_lone_group(cand)
+    return alts is None or any(_of_could(_of_info(a), t) for a in alts for t in targets)
+
+
 def _ss_part(p):
     """Could this one path part (as typed, quotes gone) be settings.json or settings.local.json: either spelling on Windows (trailing dots and spaces,
-    x::$DATA, a drive prefix), a wildcard, a variable, a brace, a short name?"""
+    x::$DATA, a drive prefix), a wildcard, a variable, a brace, a short name? 1.0.2: a part that is one brace group of other names ({a,b}, awk's
+    {print $1}) is generic, like `*`: it names no file of its own."""
     for cand in ((p, p.rsplit(":", 1)[-1]) if ":" in p else (p,)):
         m = _SS_SHORT.fullmatch(cand.rstrip(". ").lower())
         if m and "settings".startswith(m.group(1)) and "json".startswith(m.group(2) or ""):
@@ -2142,39 +2159,137 @@ def _ss_part(p):
             continue
         if _ss_generic(toks):
             continue
+        if toks == ["*L"] and not _ss_lone_could(cand, ("settings.json", "settings.local.json")):
+            continue
         if _of_could(info, "settings.json") or _of_could(info, "settings.local.json"):
             return True
     return False
 
 
-def _ss_name(w):
-    """Is word w a path whose last part could be a settings file name?"""
-    if not _SS_QUICK.search(w):
-        return False
-    parts = _of_parts(w)
+SS_ALT_MAX = 32      # 1.0.2 fix round: the alternatives a word's brace expansion may have (more: the word is read by its fragments, see _ss_over)
+SS_ALT_LEN = 400     # and the longest word that is expanded at all (longer: read by its fragments, like too many)
+_SS_ALT_CACHE = {}
+_SS_SEQ = re.compile(r"[^,{}]*\.\.[^,{}]*")   # a sequence ({1..3}, {s..t}): any text
+
+
+def _ss_group(t):
+    """The first matched brace group of t (escapes skipped, an unmatched brace is plain text): (start, end after it, items), or None. One pass for the matches, one
+    over the group for its top-level commas. A group of one item and no comma is read as that item (bash leaves it as typed; both are read); a sequence is `*`."""
+    stack, pairs, i, n = [], {}, 0, len(t)
+    while i < n:
+        ch = t[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            stack.append(i)
+        elif ch == "}" and stack:
+            pairs[stack.pop()] = i
+        i += 1
+    if not pairs:
+        return None
+    a = min(pairs)
+    b = pairs[a]
+    items, cur, j = [], a + 1, a + 1
+    while j < b:
+        ch = t[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if j in pairs:
+            j = pairs[j] + 1
+            continue
+        if ch == ",":
+            items.append(t[cur:j])
+            cur = j + 1
+        j += 1
+    items.append(t[cur:b])
+    if len(items) == 1 and _SS_SEQ.fullmatch(items[0]):
+        items = ["*"]
+    return a, b + 1, items
+
+
+def _ss_alts(w):
+    """1.0.2 fix round: the words bash makes of w by brace expansion (nested groups, a slash or an empty item inside a group: `{settings.json,{a,b}}`,
+    `{y,.claude}/x`, `{,.claude}`), at most SS_ALT_MAX of them. A list; None when there are more (or the expansion does not end); False when w is longer than SS_ALT_LEN (both are read by their fragments, see _ss_over).
+    A word without a brace is [w] (a `${…}` variable is a mark first, as _of_info reads it)."""
+    if "{" not in w:
+        return [w]
+    r = _SS_ALT_CACHE.get(w, 0)
+    if r != 0:
+        return r
+    if len(w) > SS_ALT_LEN:
+        r = False
+    else:
+        out = [_OF_VAR.sub("\x01", w) if "$" in w else w]
+        r = None
+        for _ in range(10):
+            nxt, changed = [], False
+            for t in out:
+                g = _ss_group(t)
+                if g is None:
+                    nxt.append(t)
+                    continue
+                changed = True
+                a, b, items = g
+                nxt.extend(t[:a] + it + t[b:] for it in items)
+                if len(nxt) > SS_ALT_MAX:
+                    break
+            if len(nxt) > SS_ALT_MAX:
+                break
+            out = nxt
+            if not changed:
+                r = out
+                break
+    if len(_SS_ALT_CACHE) > 2048:
+        _SS_ALT_CACHE.clear()
+    _SS_ALT_CACHE[w] = r
+    return r
+
+
+def _ss_over(fn, w, frag):
+    """fn read over every alternative of w (_ss_alts). A word with too many alternatives is a hit when it holds the fragment `frag` of the name it could be
+    (`ettin`, `laude`) or fn says so as typed; so is a word too long to expand (fail closed: the as-typed reading does not see nested braces)."""
+    alts = _ss_alts(w)
+    if not isinstance(alts, list):
+        return fn(w) or frag in w.lower()
+    return any(fn(a) for a in alts)
+
+
+def _ss_name1(a):
+    parts = _of_parts(a)
     return bool(parts) and _ss_part(parts[-1])
 
 
-def _ss_last(w):
-    """Does word w end at a .claude folder, on either of its two readings (as typed, and with `.` and `..` taken)?"""
+def _ss_name(w):
+    """Is word w a path whose last part could be a settings file name (on any of the words its braces make)?"""
+    return bool(_SS_QUICK.search(w)) and _ss_over(_ss_name1, w, "ettin")
+
+
+def _ss_last1(w, lone=True):
+    """Does word w end at a .claude folder, on either of its two readings (as typed, and with `.` and `..` taken)? With `lone` a part that is one brace group of
+    other names ({a,b}) is no folder name; without it (the 0.7.8 reading) any brace group could be one."""
     if not _OF_QUICK.search(w):
         return False
     parts = _of_parts(w)
     if not parts:
         return False
     for ps_ in (parts, _of_collapse(parts)) if any(p in (".", "..") for p in parts) else (parts,):
-        if ps_ and _of_last("/".join(ps_), ".claude"):
+        if ps_ and (not lone or _ss_lone_could(ps_[-1], (".claude",))) and _of_last("/".join(ps_), ".claude"):
             return True
     return False
 
 
+def _ss_cd1(w, lone=True):
+    return _ss_last1(w, lone) or (w[:1] == "-" and w[1:2] != "-" and len(w) > 2 and _ss_last1(w[2:], lone))
+
+
 def _ss_cdword(w):
-    """A word that ends at a .claude folder: a path, --dir=PATH, or an attached short option (-C.claude, -d.claude)."""
-    return _ss_last(w) or (w[:1] == "-" and w[1:2] != "-" and len(w) > 2 and _ss_last(w[2:]))
+    """A word that ends at a .claude folder: a path, --dir=PATH, or an attached short option (-C.claude, -d.claude); on any of the words its braces make."""
+    return bool(_OF_QUICK.search(w)) and _ss_over(_ss_cd1, w, "laude")
 
 
-def _ss_joined_hit(joined):
-    """For a copy: does the joined path <destination>/<source name> end in a settings name inside a .claude folder, read word by word?"""
+def _ss_joined1(joined):
     parts = _of_parts(joined)
     if len(parts) < 2 or not _ss_part(parts[-1]):
         return False
@@ -2184,11 +2299,19 @@ def _ss_joined_hit(joined):
     return False
 
 
+def _ss_joined_hit(joined):
+    """For a copy: does the joined path <destination>/<source name> end in a settings name inside a .claude folder, read word by word (on any of the words its braces make)?"""
+    alts = _ss_alts(joined)
+    if not isinstance(alts, list):
+        lj = joined.lower()
+        return _ss_joined1(joined) or ("ettin" in lj and "laude" in lj)
+    return any(_ss_joined1(a) for a in alts)
+
+
 SS_RENAME = frozenset(("rename-item", "rni", "ren", "rename"))   # 0.7.8 R2: the new name is a bare name, in the folder of the old one
 
 
-def _ss_in_claude(w):
-    """0.7.8 R2: does the folder word w have a .claude part anywhere (a folder inside .claude is in .claude), on either of its two readings?"""
+def _ss_in_claude1(w):
     if not _OF_QUICK.search(w):
         return False
     parts = _of_parts(w)
@@ -2200,13 +2323,17 @@ def _ss_in_claude(w):
     return False
 
 
+def _ss_in_claude(w):
+    """0.7.8 R2: does the folder word w have a .claude part anywhere (a folder inside .claude is in .claude), on either of its two readings (and on any of its brace words)?"""
+    return _ss_over(_ss_in_claude1, w, "laude")
+
+
 def _ss_abs(w):
     """0.7.8 R2: is the folder word w an absolute path (a slash, a backslash, ~, a drive)? Anything else (a variable, a relative path) leaves the folder unknown."""
     return w[:1] in ("/", "\\", "~") or bool(re.match(r"[A-Za-z]:", w))
 
 
-def _ss_child(w):
-    """0.7.8 R2: is the word w a path whose parent folder is a .claude folder (.claude/x.json), on either of its two readings?"""
+def _ss_child1(w):
     if not _OF_QUICK.search(w):
         return False
     parts = _of_parts(w)
@@ -2214,6 +2341,30 @@ def _ss_child(w):
         if len(ps_) >= 2 and _of_last("/".join(ps_[:-1]), ".claude"):
             return True
     return False
+
+
+def _ss_child(w):
+    """0.7.8 R2: is the word w a path whose parent folder is a .claude folder (.claude/x.json), on either of its two readings (and on any of its brace words)?"""
+    return _ss_over(_ss_child1, w, "laude")
+
+
+def _ss_self(w):
+    """May the settings word w stage itself: one word that is both the file and its folder? Without a brace, only as in 0.7.8 (the last part could be both the name and
+    `.claude`, and the parent is `.claude`). With a brace, w stands for several words: it pairs with itself when one of them is a name whose parent is `.claude`
+    (`.claude/{settings.json,y}`, `{y,.claude}/settings.json`), or when a name is one word of it and a `.claude` folder another (`{settings.json,.claude}`)."""
+    if "{" not in w:
+        return _ss_child1(w) and _ss_last1(w, False)
+    alts = _ss_alts(w)
+    if not isinstance(alts, list):
+        lw = w.lower()
+        return "ettin" in lw and "laude" in lw
+    names = {i for i, a in enumerate(alts) if _ss_name1(a)}
+    if not names:
+        return False
+    if any(_ss_child1(alts[i]) for i in names):
+        return True
+    cds = {i for i, a in enumerate(alts) if _ss_cd1(a)}
+    return bool(cds) and not (len(names) == 1 and cds == names)
 
 
 def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
@@ -2234,13 +2385,16 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
             g += 1
         gid.append(g)
     sns = [[k for k, w in enumerate(v) if _ss_name(w)] for v in vals]
-    pair = {gid[si]: [False, False, False] for si in range(n) if sns[si]}   # per command line: [a .claude word, a renamer, a child of .claude]
+    pair = {gid[si]: [0, False, False] for si in range(n) if sns[si]}   # per command line: [how many .claude words, a renamer, a child of .claude]
+    cdset = set()   # 1.0.2: the (segment, word) of each .claude word: a settings word pairs with another word of the line, never with itself alone
     for si, v in enumerate(vals):
         c = pair.get(gid[si])
         if c is None:
             continue
-        if not c[0] and any(_ss_cdword(w) for w in v):
-            c[0] = True
+        for k, w in enumerate(v):
+            if _ss_cdword(w):
+                c[0] += 1
+                cdset.add((si, k))
         if any(base_name(w).lower() in SS_RENAME for w in v):
             c[1] = True
         if not c[2] and (any(_ss_child(w) for w in v) or (raws is not None and si < len(raws) and any(_ss_child(_unq(r.replace("\\", "/"))) for r in raws[si]))):
@@ -2250,8 +2404,10 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
         sn = sns[si]
         if sn:
             c = pair[gid[si]]
-            if c[0] or (c[1] and c[2]):
-                out.extend((si, k, False) for k in sn)
+            # 1.0.2 (audit finding 1): one word was both the settings name and the .claude word (`{print}`, `touch {a,b}`): a brace, glob or variable "could be"
+            # both. A word now pairs with itself only when its own parent is a .claude folder (`.claude/{settings.json,y}`); otherwise it needs another word.
+            ok = [k for k in sn if c[1] and c[2] or c[0] - ((si, k) in cdset) > 0 or _ss_self(v[k])]
+            out.extend((si, k, False) for k in ok)
             if state:
                 out.extend((si, k, True) for k in sn)
             if stop and out:
@@ -2275,12 +2431,11 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
                     out.append((si, i + 1, False))
                     if stop:
                         return out
-    if top:
-        for k, r in enumerate(redirs):
-            if _ss_name(r):
-                out.append((-1, k, True))
-                if stop:
-                    return out
+    for k, r in enumerate(redirs):   # a redirect target: after a folder change into .claude any settings name; 1.0.2 fix round: a brace word that is itself the file in a .claude folder (`> {y,.claude}/settings.json`) at any time
+        if (top and _ss_name(r)) or ("{" in r and _ss_name(r) and _ss_self(r)):
+            out.append((-1, k, True))
+            if stop:
+                return out
     return out
 
 
@@ -2302,6 +2457,130 @@ def ss_words_hit(text, ps, depth=0):
         segs, redirs = lex
     seps = list(seps) + [""]
     return bool(_ss_hits(segs, [command_start(v) for v in segs], True, redirs, depth, seps, raws))
+
+
+# ---- the command words of four old rules (1.0.2: audit findings 2, 4, 9, 10) -----------------------------------------------------------
+# rm-root, pipe-to-shell, fake-tty and chmod-open are RULES entries whose patterns read raw text. They stay byte for byte (r0 pins them: a widening is
+# never an edit of one of the first 20), and each has a second reading here, like owner-folder and settings-staged: the commands of the text, cut as
+# flex_split cuts them (quotes gone, a wrapper such as env, nohup, timeout or busybox skipped by command_start), and the command word and its arguments
+# judged. A hit of this reading is a real command, never text, so no waiver applies to it. Same rule name, same reason, same light switch. An error
+# in the reading denies. Linear: one pass over the words.
+WORD_RULES = frozenset(("rm-root", "pipe-to-shell", "fake-tty", "chmod-open"))
+WR_SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh", "rbash", "mksh", "yash"))
+WR_FAKE_TTY = re.compile(r"(?:/(?:usr/)?(?:local/)?bin/)?(?:unbuffer|expect|script)", re.I)
+# `. <(curl …)` is `source <(curl …)`: the dot command, at the start of a command
+WR_DOT_SOURCE = re.compile(r"(?:^|[;&|(){}\n])[ \t]*\.[ \t]+(?:-\S+[ \t]+)*[\"']?<\([ \t]*(?:curl|wget)\b", re.I)
+WR_MAX_DEPTH = 2
+_WR_CACHE = []
+
+
+def _wr_cmds(text):
+    """(segments, separators) of the text, cut once per text."""
+    if _WR_CACHE and _WR_CACHE[0] is text:
+        return _WR_CACHE[1], _WR_CACHE[2]
+    seps = []
+    segs = command_segments(text, seps)
+    _WR_CACHE[:] = [text, segs, seps]
+    return segs, seps
+
+
+def _wr_rm_root(w):
+    """Is this rm target a root (/ /* //), the home folder (~ ~/ ~/* $HOME ${HOME}, a trailing / or /* allowed), the current or parent folder (. ./ ./* .. ../) or `*`?"""
+    if w == "*":
+        return True
+    t = w[:-1] if w.endswith("/*") else w
+    core = t.rstrip("/")
+    if core == "":
+        return t.startswith("/")
+    return core in ("~", "$HOME", "${HOME}", ".", "..", "*")
+
+
+def _wr_rm(args):
+    """rm with a recursive and a force option (-r -R -f in any bundle, --recursive, --force, --no-preserve-root) and a target that _wr_rm_root reads as a root."""
+    rec = force = done = False
+    targets = []
+    for a in args:
+        if done:
+            targets.append(a)
+        elif a == "--":
+            done = True
+        elif a.startswith("--"):
+            n = a.split("=", 1)[0]
+            rec = rec or n == "--recursive"
+            force = force or n in ("--force", "--no-preserve-root")
+        elif a.startswith("-") and len(a) > 1:
+            rec = rec or any(c in "rR" for c in a[1:])
+            force = force or "f" in a[1:]
+        else:
+            targets.append(a)
+    return rec and force and any(_wr_rm_root(t) for t in targets)
+
+
+def _wr_mode_open(m):
+    """Does the chmod mode m give write to others: octal whose last digit has the write bit (a sticky 1xxx directory is not read as open), or a symbolic clause
+    that adds or sets w for o or a (o+w, a+w, ugo+rwx, a=rwx; u+w, g+w, +x, a+x are not)?"""
+    if re.fullmatch(r"[0-7]{3,4}", m):
+        return bool(int(m[-1]) & 2) and not (len(m) == 4 and int(m[0]) & 1)
+    for clause in m.split(","):
+        c = re.match(r"([ugoa]*)((?:[-+=][rwxXstugo]*)+)$", clause)
+        if c and ("a" in c.group(1) or "o" in c.group(1)):
+            if any(op in "+=" and "w" in perms for op, perms in re.findall(r"([-+=])([rwxXstugo]*)", c.group(2))):
+                return True
+    return False
+
+
+def _wr_chmod(args):
+    """chmod whose mode (the first word that is not an option) _wr_mode_open reads as world-writable."""
+    done = False
+    for a in args:
+        if not done and a == "--":
+            done = True
+        elif not done and a.startswith("-") and len(a) > 1:
+            continue
+        else:
+            return _wr_mode_open(a)
+    return False
+
+
+def word_hit(name, text, depth=0):
+    """True when the command words of `text` (the text main() runs RULES on) are a command of the rule `name` of WORD_RULES: rm -rf of a root as a word
+    (rm-root); a shell at the end of a pipeline that starts with curl or wget, whatever stands between (pipe-to-shell); unbuffer, expect or script as a
+    command word (fake-tty); chmod with a mode that gives write to others (chmod-open). A string a shell, eval or ssh is given is read in turn (two deep)."""
+    if name == "pipe-to-shell" and WR_DOT_SOURCE.search(text):
+        return True
+    segs, seps = _wr_cmds(text)
+    dl = False
+    for k, seg in enumerate(segs):
+        if k and (k > len(seps) or seps[k - 1] not in ("|", "|&")):
+            dl = False
+        seg = env_split_expand(seg)   # env -S 'bash -e': the string is the command and its words
+        i = command_start(seg)
+        if i >= len(seg):
+            continue
+        w = seg[i]
+        cmd = base_name(w).lower()
+        args = seg[i + 1:]
+        if name == "rm-root" and cmd == "rm" and _wr_rm(args):
+            return True
+        if name == "chmod-open" and cmd == "chmod" and _wr_chmod(args):
+            return True
+        if name == "fake-tty" and WR_FAKE_TTY.fullmatch(w):
+            return True
+        if name == "pipe-to-shell":
+            if dl and cmd in WR_SHELLS:
+                return True
+            if cmd in ("curl", "wget"):
+                dl = True
+        if depth < WR_MAX_DEPTH:
+            try:
+                inner = shell_string(seg[i:])
+            except ValueError:
+                inner = None
+            if inner is None and cmd == "ssh":
+                inner = next((a for a in args if " " in a and not a.startswith("-")), None)
+            if inner is not None and word_hit(name, inner, depth + 1):
+                return True
+    return False
 
 
 def _copy_lands(dest, src, pat, fold=False, ss=False):
@@ -4333,8 +4612,10 @@ def _main():
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except Exception:
-        return
-    if not isinstance(data, dict):
+        data = None
+    if not isinstance(data, dict):   # 1.0.2 (audit finding 18): an event that cannot be read (invalid JSON, a UTF-8 BOM before it, not an object): Strict denies, light lets it through as before
+        if options()[0]:
+            deny("the event could not be read (not JSON, or a BOM before it); strict guards fail closed. Retry, or ask the user.")
         return
     deadline = time.monotonic() + BUDGET_S   # the fresh-source check's deadline starts with the hook, before any scan of the command
     tool = data.get("tool_name")
@@ -4371,11 +4652,24 @@ def _main():
             return
     text = ps_text(pre) if ps else (pre if many_heredocs(pre) else strip_heredocs(pre))   # no heredocs in PowerShell
     strict, off = options()
+    over = len(text) > RULES_TEXT_MAX   # 1.0.2 (audit finding 8): the old patterns (not the floor's, which are bounded) are not run on a text this long: they cost time quadratic in a dense run
+    skipped = False
     for (pat, why), name in zip(RULES, RULE_NAMES):
         if not strict and name not in FLOOR and (name in LIGHT_OFF or name in off):
             continue
+        if over and (name not in FLOOR or name == "human-only"):   # a rule that is on is skipped, and the command is denied after the floor rules have read it (below). human-only is the one floor pattern that is quadratic in a dense run (50 KB of `cp` took 17 s), and the call is denied as too long anyway
+            skipped = True
+            continue
         # config-switch reads the command as typed: a heredoc written to a settings file carries the key in its body (stripped from `text`);
         # settings-file, owner-file and owner-folder read it as typed too, and their waiver is given `pre` to tell a data heredoc line from a command
+        if name in WORD_RULES:   # 1.0.2: the second reading of four old rules, by command word; a real command, so no waiver; an error in the reading denies
+            try:
+                hit = word_hit(name, text)
+            except Exception:
+                hit = True
+            if hit:
+                deny(why, name)
+                return
         found = re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged") and not ps else text, re.I | re.S)
         if not found and name in ("owner-folder", "settings-staged"):   # 0.7.8 R1: the same folder, read word by word (a quote, glob, brace, variable or short name in it); an error here denies. F2: the same for settings-staged (ss_words_hit)
             try:
@@ -4383,8 +4677,14 @@ def _main():
             except Exception:
                 found = True
         if found and not (name in WAIVABLE and not tag and waived(name, text, ps, pre)):
+            if name == "ps-download-exec" and not ps:   # 1.0.2 (finding 21): the pattern also reads Bash text; the pinned reason says "in PowerShell", which is wrong for a Bash call
+                why = why.replace("download then execute in PowerShell (", "download then execute (", 1)
             deny(why, name)
             return
+    if skipped:   # no level and no name switches this: a rule that is on could not read the text in time
+        deny("command too long to check (%d characters; the limit is %d): write it to a file with the Write tool and run the file, or split it into smaller commands" % (len(text), RULES_TEXT_MAX), "too-long")
+        leave()
+        return
     why = None if early else gate()
     if why:
         deny(why)

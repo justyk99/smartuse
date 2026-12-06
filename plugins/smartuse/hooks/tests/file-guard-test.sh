@@ -514,6 +514,15 @@ case "$OSTYPE" in   # a link that resolves to a transcript (the resolved path is
   *) T9=$(mktemp -d); mkdir -p "$T9/h/.claude/projects/p1" "$T9/docs"; : > "$T9/h/.claude/projects/p1/s1.jsonl"; ln -s "$T9/h/.claude/projects/p1/s1.jsonl" "$T9/docs/notes.md"
      chk deny "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$T9/docs/notes.md\",\"content\":\"x\"}}" "F9 Write through a link that resolves to a session transcript"; rm -rf "$T9";;
 esac
+# 1.0.2 (audit finding 18): an event the guard cannot read (a UTF-8 BOM before the JSON, invalid JSON, not an object) is denied at Strict and let through in light, as before
+FGBOM=$'\xef\xbb\xbf''{"tool_name":"Write","tool_input":{"file_path":"/repo/docs/a.md","content":"x"}}'
+chke CLAUDE_PLUGIN_OPTION_STRICT=true deny  "$FGBOM" "18 Strict: a UTF-8 BOM before the event JSON is denied"
+chke CLAUDE_PLUGIN_OPTION_STRICT=true deny  'not json' "18 Strict: an event that is not JSON is denied"
+chke CLAUDE_PLUGIN_OPTION_STRICT=true deny  '[]' "18 Strict: an event that is not an object is denied"
+chke CLAUDE_PLUGIN_OPTION_STRICT=true allow '{"tool_name":"Write","tool_input":{"file_path":"/repo/docs/a.md","content":"x"}}' "18 Strict: a readable event for an ordinary file is still allowed"
+chke CLAUDE_PLUGIN_OPTION_STRICT=      allow "$FGBOM" "18 light: a UTF-8 BOM before the event JSON goes through"
+chke CLAUDE_PLUGIN_OPTION_STRICT=      allow 'not json' "18 light: an event that is not JSON goes through"
+chke CLAUDE_PLUGIN_OPTION_STRICT=      allow '[]' "18 light: an event that is not an object goes through"
 # 0.8.2: the launcher's hint went into the temp HOME (the file a full run used to rewrite in the real one), and it holds one of the three exact words
 IH="$TH/home/.claude/smartuse/interpreter"; IW=$(head -c 16 "$IH" 2>/dev/null | tr -d '\r\n')
 case "$IW" in "python3 -I"|"python -I"|"py -3 -I") echo "PASS launcher hint written to the temp HOME, not the real one";; *) echo "FAIL launcher hint missing or odd in the temp HOME: '$IW'"; fail=1;; esac
