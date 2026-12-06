@@ -211,3 +211,4 @@ Tap: 1 yes · 2 send a reference · 3 no
 - Not run live: `/clear` and `/compact` showing a decided item (unit-tested only).
 - Cost (agent tokens): builder 331k, review 224k, fixes about 74k on the builder's own run (405k cumulative), so about 0.63M against the plan's 1.5–2.5M for small.
 - Release: manifests at 0.8.1, badge 6971 hook + 36 bench (track 215). CI is T2.
+- CI run 47638037773 at 3dd4ae6: macOS failed 2 cases (a HOME with `//` was not masked). Fixed in 081149a with a red-checked case. CI run 47640629715 at 081149a: 5 of 5. **0.8.1 released 2026-12-06: main ffc572f..081149a.**
