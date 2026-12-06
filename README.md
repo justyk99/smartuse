@@ -4,7 +4,7 @@
 <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 <img alt="Claude Code 2.1.332+" src="https://img.shields.io/badge/Claude%20Code-2.1.332%2B-black">
 <img alt="plugin evals 10/10 (0.5.0)" src="https://img.shields.io/badge/plugin%20evals-10%2F10%20%280.5.0%29-brightgreen">
-<img alt="tests 6974 hook + 36 bench cases" src="https://img.shields.io/badge/tests-6974%20hook%20%2B%2036%20bench-brightgreen">
+<img alt="tests 6995 hook + 36 bench cases" src="https://img.shields.io/badge/tests-6995%20hook%20%2B%2036%20bench-brightgreen">
 <a href=".github/workflows/ci.yml"><img alt="CI" src="https://github.com/justyk99/smartuse/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -63,13 +63,13 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 - *Capture.* Each message you send is stored word for word in `~/.claude/smartuse/projects/<key>/inbox.jsonl`, outside your repo and never in git.
 - *Filing.* The reply ends with lines such as `Filed: idea — yk wants the report exported as a PDF` (the message id is optional: without it the line files this turn's message). The hook writes them into `IDEAS.md`, `DECISIONS.md` and `TASKS.md` in your track folder. A turn that leaves a message unfiled is sent back, at most twice.
 - *Digest.* At session start Claude is told the asked decisions, open ideas, unfiled messages and tasks being done, plus a short list of decisions (0.8.1; a `picked` one carries its reason).
-- *Find.* `/smartuse:track find <words>` searches the record and every message you typed (at most 10 hits). `/smartuse:track show <id>` prints one message word for word and, since 1.0.3, the gist of Claude's reply to it.
-- *Both sides.* Since 1.0.3 the hook also keeps the first 600 characters of Claude's reply to each turn, next to your message in the state folder, masked like your text. Months later, `find` and `show` bring back what was said and decided, not only what you typed.
+- *Find.* `/smartuse:track find <words>` searches the record and every message you typed (at most 10 hits). `/smartuse:track show <id>` prints one message word for word and, since 1.0.2, the gist of Claude's reply to it.
+- *Both sides.* Since 1.0.2 the hook also keeps the first 600 characters of Claude's reply to each turn, next to your message in the state folder, masked like your text. Months later, `find` and `show` bring back what was said and decided, not only what you typed.
 - *Backfill.* `/smartuse:track backfill [days]` keeps your old messages from the transcripts Claude Code still holds for this repo, searchable only. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default), so run it before they go.
 - *Progress page.* `docs/track/PROGRESS.md` is one phone-sized page: what finished, now and next, and your ideas with their state.
 
 **Switch.** Off until you add one line, `track: docs/track`, to the adapter `.claude/smartuse.local.md` (only you can write that file; Claude cannot). `track: off` or no line means off. No second AI and no second session; 0 model tokens to compute.
-**Cost.** At each session start the digest adds up to 9,000 characters to the context (the Filed grammar, 761 characters, is printed at startup and clear only; resume and compact print a one-line pointer of 78). Since 1.0.3 a message costs one more model turn only when Claude did not file it in its reply: a reply with one `Filed:` line for each message of the turn passes with no extra turn (the usual turn has one message). A second item of one message, or a message of an earlier turn, needs its id in the line, so a reply that cannot name it yet can still be sent back once; a reply that leaves a message unfiled is sent back (a gate block, at most twice per turn). The reply gist adds at most 600 characters per turn to the inbox file on disk, and nothing to the context.
+**Cost.** At each session start the digest adds up to 9,000 characters to the context (the Filed grammar, 761 characters, is printed at startup and clear only; resume and compact print a one-line pointer of 78). Since 1.0.2 a message costs one more model turn only when Claude did not file it in its reply: a reply with one `Filed:` line for each message of the turn passes with no extra turn (the usual turn has one message). A second item of one message, or a message of an earlier turn, needs its id in the line, so a reply that cannot name it yet can still be sent back once; a reply that leaves a message unfiled is sent back (a gate block, at most twice per turn). The reply gist adds at most 600 characters per turn to the inbox file on disk, and nothing to the context.
 To switch it on, type this in your own terminal in the repo (no restart: capture starts with your next message, the digest at the next session start):
 ```bash
 mkdir -p .claude

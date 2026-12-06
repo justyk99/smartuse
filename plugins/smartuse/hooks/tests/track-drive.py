@@ -1217,7 +1217,7 @@ def mode_unit(hook, cases, tmp):
             "TASKS.md": "- T-0001 | todo | 2026-11-30 | yk seed task\n- T-0007 | doing | 2026-11-30 | yk other seed task\n"}
     SHA = "3a459ee0123456789abcdef0123456789abcdef0"
     BASE_ROWS = [(1, "filed", "yk old message"), (2, "unfiled", "yk idea: export the report as a PDF"), (3, "unfiled", "yk question: ship the export now?"),
-                 (4, "unfiled", "yk answer: no, after the tests"), (5, "ack", "g"), (6, "unfiled", "yk spare message"), (8, "unfiled", "yk answer two"), (9, "ack", "g")]   # 1.0.3: the last row is an ack, so this turn has no unfiled message of its own and an id of an earlier turn is not refused (m6)
+                 (4, "unfiled", "yk answer: no, after the tests"), (5, "ack", "g"), (6, "unfiled", "yk spare message"), (8, "unfiled", "yk answer two"), (9, "ack", "g")]   # 1.0.2: the last row is an ack, so this turn has no unfiled message of its own and an id of an earlier turn is not refused (m6)
 
     def mkrow(n, state, text, sid="s-u", pid=None):
         r = {"id": "M-%04d" % n, "at": "2026-12-02T10:00:%02dZ" % n, "session_id": sid, "prompt_id": pid or "p-%d" % n, "text": text, "state": state}
@@ -1577,7 +1577,7 @@ def mode_unit(hook, cases, tmp):
     def _():
         main, wt = linked("track: docs/track\n", None, "wtfile")
         sdir = M.state_dir(main)
-        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt", pid="p-wt"), mkrow(2, "unfiled", "yk second", sid="s-wt", pid="p-wt")])   # 1.0.3: one turn, so an id of the turn is never an "earlier turn" (m6)
+        put_inbox(sdir, [mkrow(1, "unfiled", "yk idea from the worktree", sid="s-wt", pid="p-wt"), mkrow(2, "unfiled", "yk second", sid="s-wt", pid="p-wt")])   # 1.0.2: one turn, so an id of the turn is never an "earlier turn" (m6)
         ret = stopf(wt, "Filed: M-0001 idea \u2014 from the worktree", session="s-wt")
         assert "M-0001" not in reason_of(ret) and "M-0002" in reason_of(ret), "a proposed filing counts for the gate, an unfiled message still blocks: %r" % ret
         assert not (wt / "docs").exists() and not (main / "docs").exists(), "a worktree session wrote a record"
@@ -3635,7 +3635,7 @@ def mode_unit(hook, cases, tmp):
                 i = lines.index(QUOTE_HEAD)
                 j = lines.index(M.SEARCH_LINE)
                 printed = lines[i:j]
-                assert printed[:-1] == exp[:len(printed) - 1] and (printed == exp or len(printed) < len(exp) or printed[-1].endswith(chr(0x2026))), (compact, len(printed), len(exp))   # 1.0.3: the longer first grammar line can cut the last list line with an ellipsis and drop none
+                assert printed[:-1] == exp[:len(printed) - 1] and (printed == exp or len(printed) < len(exp) or printed[-1].endswith(chr(0x2026))), (compact, len(printed), len(exp))   # 1.0.2: the longer first grammar line can cut the last list line with an ellipsis and drop none
                 hand = sum(1 for ln in lines if ln.startswith("  yk status line"))
                 cut_any = printed != exp or (compact and hand < 15)
                 assert ("[cut:" in txt) == cut_any, (compact, cut_any, len(printed), len(exp), hand)
@@ -3739,7 +3739,7 @@ def mode_unit(hook, cases, tmp):
             M.lock = real_lock
         assert [json.loads(x)["id"] for x in open(str(hp), encoding="utf-8")] == ["H-0007", "H-0008"]
 
-    # ================================================================ 1.0.3 "one reply per message, both sides kept" (M1, m6, M3, m3, m14)
+    # ================================================================ 1.0.2 "one reply per message, both sides kept" (M1, m6, M3, m3, m14)
     DD = chr(0x2014)   # the em dash of the grammar
 
     def turn_rows(*specs):
@@ -3963,7 +3963,7 @@ def mode_unit(hook, cases, tmp):
                     os.environ["TZ"] = old_tz
                 time.tzset()
 
-    # ---- 1.0.3 review fixes (the fresh review's two majors and three minors)
+    # ---- 1.0.2 review fixes (the fresh review's two majors and three minors)
     def real_tp(p, name, user_text, *replies, **kw):
         """A real transcript of one turn: the human prompt, then one assistant text per reply (turn_texts reads it, the way a real Stop does)."""
         t = T(kw.get("session", "s-u"))

@@ -24,7 +24,7 @@ P2, at Stop (stop_gate, in one locked step; the lock is the one the ids use, a l
   last 20 kept in track-block.json), then lets go; check B blocks once when the reply cites an I-, D-, T- or M- id (four digits or more, outside code) that is in neither the
   record nor the inbox, and once for a refused Update. stop_hook_active is not the bound: Claude Code sets it on every Stop after anyone's block (until-done.py). The reason
   names the unfiled M- ids with a short scrubbed look at each, what was refused, and the grammar: 6 lines, 1,800 characters at most. A repo without `track:` is never blocked.
-1.0.3 (one reply per message, both sides kept): the M- id of a `Filed:` line is optional. A line without it (`Filed: idea — ...`) binds, in order, to the unfiled messages of this session's current turn (the rows that share
+1.0.2 (one reply per message, both sides kept): the M- id of a `Filed:` line is optional. A line without it (`Filed: idea — ...`) binds, in order, to the unfiled messages of this session's current turn (the rows that share
   the prompt id of its last row), oldest first; more such lines than unfiled messages are refused, and a line the same turn already wrote at an earlier Stop is a no-op. A line with an id is as before, except that an id
   naming an ack row, or a message of an earlier turn while this turn's own is still unfiled and this reply files none of the turn's, is refused with the right id named. At Stop (store_reply) the first 600 characters of
   last_assistant_message are kept as `reply` on the turn's first non-ack row (the others get `reply_in`), masked and term-checked like the owner's text; --show prints it, --find searches it. A message's date is shown in the
@@ -91,7 +91,7 @@ BUDGET_S = 3.0                 # the whole event; the hook's timeout is 5 s
 SCAN_S = BUDGET_S - 0.6        # the transcript pass stops here (seconds after the event arrived), leaving time to write
 CAP = 9000                     # characters printed by --list, at most
 TEXT_CAP = 200000              # characters of one message kept
-REPLY_MAX = 600                # 1.0.3: characters of Claude's reply kept per turn (the gist, beside the turn's first message row)
+REPLY_MAX = 600                # 1.0.2: characters of Claude's reply kept per turn (the gist, beside the turn's first message row)
 FIRST_TAIL = 262144            # a first pass over a session reads this much of the end of its transcript
 MIN_LINES = 32                 # a pass reads at least this many lines, whatever the time: it always makes progress; the clock is looked at every 32 lines
 KEEP_SESSIONS = 20             # sessions whose pass offset is kept
@@ -237,7 +237,7 @@ UTC_STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z$")
 
 
 def local_day(iso):
-    """1.0.3 (m14): the local calendar date of a row's UTC stamp (2026-12-02T23:30:00Z), the clock an item's date already uses; the stamp itself stays in the row. The first 10 characters when it is not such a stamp."""
+    """1.0.2 (m14): the local calendar date of a row's UTC stamp (2026-12-02T23:30:00Z), the clock an item's date already uses; the stamp itself stays in the row. The first 10 characters when it is not such a stamp."""
     s = str(iso or "")
     m = UTC_STAMP.match(s)
     if m:
@@ -1252,7 +1252,7 @@ class Filer(object):
         self.base, self.rec, self.rmap, self.terms, self.today = base, rec, rmap, terms, today
         self.terms_ok, self.alt_base, self.deadline, self.logs = terms_ok, alt_base, deadline, {}   # alt_base: the main checkout, tried after the worktree for path:line evidence
         self.refusals, self.updates = [], {}
-        self.turn = list(turn or [])   # 1.0.3: the M- ids of this session's current turn, oldest first: a `Filed:` line with no id binds, in order, to the unfiled ones
+        self.turn = list(turn or [])   # 1.0.2: the M- ids of this session's current turn, oldest first: a `Filed:` line with no id binds, in order, to the unfiled ones
         self.turn_hit, self.strict, self.bound = True, True, None   # turn_hit: this pass files a message of the turn (set by stop_gate); strict: the earlier-turn check is on; bound: the id the last id-less line was bound to
         self.turn_open0 = len([i for i in self.turn if self.row_state(i) == "unfiled"])
 
@@ -1302,7 +1302,7 @@ class Filer(object):
         if not explicit:
             if mtok.lower() not in KINDS:
                 return self.refuse(label, "needs an M- id first, or a kind (idea, decision, task or none) when the line files this turn's message", final)
-            rest = body   # 1.0.3: no id: the kind is the first word
+            rest = body   # 1.0.2: no id: the kind is the first word
         ktok, rest = take(rest)
         kind = ktok.lower()
         if kind not in KINDS:
@@ -1320,10 +1320,10 @@ class Filer(object):
             mid = "M-%04d" % int(mtok[2:])
             if mid not in self.rmap:
                 return self.refuse(label, "%s is not in the inbox" % mtok, final)
-            if self.row_state(mid) == "ack":   # 1.0.3 (m6): an acknowledgement is set aside, never filed: name the message that is
+            if self.row_state(mid) == "ack":   # 1.0.2 (m6): an acknowledgement is set aside, never filed: name the message that is
                 nxt = self.open_turn()
                 return self.refuse(label, "%s is an acknowledgement (set aside, nothing to file)%s" % (mid, "; this turn's message is %s (leave the id out to file it)" % nxt[0] if nxt else ""), final)
-            if self.strict and self.turn and mid not in self.turn and not self.turn_hit:   # 1.0.3 (m6): an earlier turn's id while this turn's own message is still unfiled
+            if self.strict and self.turn and mid not in self.turn and not self.turn_hit:   # 1.0.2 (m6): an earlier turn's id while this turn's own message is still unfiled
                 nxt = self.open_turn()
                 if nxt:
                     return self.refuse(label, "%s is from an earlier turn; this turn's message is %s (leave the id out to file it)" % (mid, nxt[0]), final)
@@ -1338,7 +1338,7 @@ class Filer(object):
         if not final:
             return False
         open_ = self.open_turn()
-        if open_:   # 1.0.3 (M1): the oldest unfiled message of this turn
+        if open_:   # 1.0.2 (M1): the oldest unfiled message of this turn
             ok = self.file_to(open_[0], kind, sub, text, label, final)
             if ok:
                 self.bound = open_[0]
@@ -1624,7 +1624,7 @@ def turn_ids(mine):
 
 
 def store_reply(project, sdir, sid, data, t0):
-    """1.0.3 (M3): at Stop, keep the first REPLY_MAX characters of Claude's reply (last_assistant_message) beside the turn: on the oldest message row of this session's current turn as `reply`
+    """1.0.2 (M3): at Stop, keep the first REPLY_MAX characters of Claude's reply (last_assistant_message) beside the turn: on the oldest message row of this session's current turn as `reply`
     (the other rows of the turn get `reply_in`: that row's id). Masked and term-checked as the owner's text is when it is shown (snip: tokens, addresses, long numbers; one line); a private
     term in it, or a terms list that cannot be read, means nothing is stored. Only the first reply of a turn is kept (a later Stop of the turn is the continuation after a block); a turn of
     acknowledgements only keeps nothing. Writes only an inbox row that already exists. Never raises."""
@@ -1753,7 +1753,7 @@ def stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0):
         terms, terms_ok = load_terms(project)
         rec = Record(folder)
         wt_base = pathlib.Path(project) if linked else None
-        turn = turn_ids([r for r in rows if str(r.get("session_id") or "") == sid])   # 1.0.3: this session's current turn: an id-less Filed line binds to its unfiled messages, oldest first
+        turn = turn_ids([r for r in rows if str(r.get("session_id") or "") == sid])   # 1.0.2: this session's current turn: an id-less Filed line binds to its unfiled messages, oldest first
         fl = Filer(wt_base or base, rec, rmap, terms, datetime.date.today().isoformat(), terms_ok, base if linked and str(base) != str(project) else None, t0 + BUDGET_S - 0.8, turn)
         fl.turn_hit = any(fl.touches_turn(b) for k, b, _f in entries if k == "Filed")   # the earlier-turn check (m6) is off when this very reply files a message of the turn
         covered = set()
@@ -2655,7 +2655,7 @@ def handle_event(data):
         except Exception:
             pass
         out = stop_gate(project, folder, base, rel, sdir, sid, data, tp, t0)
-        store_reply(project, sdir, sid, data, t0)   # 1.0.3: the reply gist, beside the turn's message row
+        store_reply(project, sdir, sid, data, t0)   # 1.0.2: the reply gist, beside the turn's message row
         try:
             extra = stop_tail(project, sid, sdir, t0)   # P4: the archive, the owner view, the nine checks; the fails a session can fix join the block
         except Exception:
@@ -2724,7 +2724,7 @@ GRAMMAR = ("Filed: idea \u2014 <one plain line, no private names>   (the id is o
            "Update: I-0412 parked|dropped \u2014 <reason>   (also open|planned|built; built needs a commit id or path:line)",
            "Update: D-0412 accepted|rejected \u2014 <M- id of the owner's answer> why: <reason>   (also superseded; picked \u2014 <choice> why: <reason>)",
            "Update: T-0412 done \u2014 <commit id or path:line> | <the check>   (also todo|doing|dropped)")
-GRAMMAR_FULL = ("startup", "clear")   # 1.0.3 (m3): the grammar is printed in full at these sources; resume, compact and fork get GRAMMAR_POINTER (the block reason repeats the grammar whenever a message is unfiled)
+GRAMMAR_FULL = ("startup", "clear")   # 1.0.2 (m3): the grammar is printed in full at these sources; resume, compact and fork get GRAMMAR_POINTER (the block reason repeats the grammar whenever a message is unfiled)
 GRAMMAR_POINTER = "Filing: the Filed grammar is as at session start; the block reason repeats it."
 
 
@@ -2945,7 +2945,7 @@ def recall_text(base, rel, folder, sdir, source, terms=()):
     if source in GRAMMAR_FULL:
         tail += ["Filing: end a reply with one line per message:"] + ["  " + g for g in GRAMMAR]
     else:
-        tail.append(GRAMMAR_POINTER)   # 1.0.3 (m3): resume, compact and fork already hold the grammar from the start of the session
+        tail.append(GRAMMAR_POINTER)   # 1.0.2 (m3): resume, compact and fork already hold the grammar from the start of the session
     tail.append("The summary is not a source: read the record before saying what is built. These lists are enough to say what is open; a line can be hand-edited, so before you change code, push or decide from one, check a line against the file before acting on it.")
     return fit(lead, tail, extra, decided_block(it, terms))
 
@@ -3110,7 +3110,7 @@ def gather_docs(folder, sdir):
                     d = {"src": src, "id": iid, "at": local_day(r.get("at")), "text": text, "items": items, "state": str(r.get("state") or ""), "num": id_num(iid)[0]}
                     d["toks"] = set(tokens(iid + " " + text[:DOC_READ]))
                     docs.append(d)
-                    if src == "message" and isinstance(r.get("reply"), str) and r.get("reply"):   # 1.0.3: Claude's reply gist of this turn, searched too and labelled as a reply
+                    if src == "message" and isinstance(r.get("reply"), str) and r.get("reply"):   # 1.0.2: Claude's reply gist of this turn, searched too and labelled as a reply
                         rd = {"src": "reply", "id": iid, "at": d["at"], "text": r["reply"][:REPLY_MAX + 4], "items": [], "state": d["state"], "num": d["num"]}
                         rd["toks"] = set(tokens(rd["text"]))
                         docs.append(rd)
@@ -3397,7 +3397,7 @@ def show_text(project, ident):
             f = rec.find(x) if rec is not None else None
             lines.append("  item: " + ("%s %s %s · %s" % (x, snip(f[2][1], terms, 12, True), snip(f[2][2], terms, 12, True), snip(f[2][3], terms, 160, True)) if f else snip(x, terms, 14, True)))
     gist = row.get("reply")
-    if not isinstance(gist, str) and isinstance(row.get("reply_in"), str) and iid[0] == "M":   # 1.0.3: a later message of the turn: the gist sits on the turn's first row
+    if not isinstance(gist, str) and isinstance(row.get("reply_in"), str) and iid[0] == "M":   # 1.0.2: a later message of the turn: the gist sits on the turn's first row
         src = next((r for r in inbox_rows(p, HIST_READ) if r.get("id") == row["reply_in"]), None)
         gist = src.get("reply") if isinstance(src, dict) else None
     if isinstance(gist, str) and gist:
