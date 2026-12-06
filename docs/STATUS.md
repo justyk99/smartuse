@@ -5,7 +5,7 @@ Now: 0.8.1, "memory", was released 2026-12-06 (P1 to P3 of docs/plans/track-memo
 Next: 1 0.8.1 memory (docs/plans/track-memory-0.8.1.md): experiments first, then search, the backfill and decided recall, each with a review round · 2 P5 proof of claims after it · 3 the open carry items on docs/ROADMAP.md ("Next release") and recall.py's mid-turn `origin` note (recall's own release).
 NEEDS YOU (2): 1 a tag only if you want one · 2 leftovers you delete (the permission system refused Claude): old worktrees under `.claude/worktrees/` (all merged), `f2-074/scratch/`, `tmp.*` folders in the system temp folder from builders' suite runs, and scratch folders in this session's temp area
 ## Last 3 cards
-- 2026-12-06 0.8.1 released: memory (find/show, backfill, decided recall), track 214 PASS, one review fixed before release
+- 2026-12-06 0.8.1 released: memory (find/show, backfill, decided recall), track 215 PASS, one review fixed before release
 - 2026-12-05 0.8.0 released: track (P1 to P4), T2 13 suites 0 FAIL, T3 fixed before release, CHANGELOG dated, bare scan 0 private hits
 - 2026-12-02 0.7.9 released: main at 9abe24b, CHANGELOG dated, CI's five jobs green (one timing re-run)
 - 2026-11-29 0.7.8 released: CI green on the work branch, CHANGELOG dated, stale-wording grep clean, bare scan 0 private hits, main fast-forwarded and pushed

@@ -210,4 +210,4 @@ Tap: 1 yes · 2 send a reference · 3 no
 - Live run 2, with `--allowedTools Skill`: `find weekly totals chart` was the first tool. The answer quoted M-0036 word for word, separated it from the filed I-0036 line, and raised no prompt.
 - Not run live: `/clear` and `/compact` showing a decided item (unit-tested only).
 - Cost (agent tokens): builder 331k, review 224k, fixes about 74k on the builder's own run (405k cumulative), so about 0.63M against the plan's 1.5–2.5M for small.
-- Release: manifests at 0.8.1, badge 6970 hook + 36 bench (track 214). CI is T2.
+- Release: manifests at 0.8.1, badge 6971 hook + 36 bench (track 215). CI is T2.
