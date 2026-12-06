@@ -131,17 +131,34 @@ def dump(path, obj):
     return path
 
 
+def inbox_files(sdir):
+    """Every inbox file of a state folder, oldest first: an old single inbox.jsonl, then the monthly inbox-YYYY-MM.jsonl files (1.0.3)."""
+    try:
+        names = os.listdir(str(sdir))
+    except OSError:
+        return []
+    return [os.path.join(str(sdir), n) for n in sorted(names) if n == "inbox.jsonl" or (n.startswith("inbox-") and n.endswith(".jsonl"))]
+
+
+def inbox_blob(sdir):
+    out = b""
+    for f in inbox_files(sdir):
+        with open(f, "rb") as fh:
+            out += fh.read()
+    return out
+
+
 def read_rows(sdir):
     out = []
-    try:
-        with open(os.path.join(str(sdir), "inbox.jsonl"), "rb") as fh:
+    for f in inbox_files(sdir):
+        with open(f, "rb") as fh:
             for raw in fh:
                 try:
-                    out.append(json.loads(raw.decode("utf-8")))
+                    r = json.loads(raw.decode("utf-8"))
                 except Exception:
-                    pass
-    except OSError:
-        pass
+                    continue
+                if not (isinstance(r, dict) and r.get("floor")):   # the floor row of inbox.jsonl is no message
+                    out.append(r)
     return out
 
 
@@ -431,7 +448,8 @@ def mode_unit(hook, cases, tmp):
         assert st == "ok" and f is not None, (st, f)
         r = M.capture(sdir, f, [{"session_id": "s", "prompt_id": "p2", "text": "yk two"}])
         assert r[0]["id"] == "M-1204", r[0]["id"]
-        (sdir / "inbox.jsonl").write_text("", encoding="utf-8")   # an emptied inbox: the record files still hold the floor (they name M-1203, so the next is M-1204)
+        M.inbox_cur(sdir).write_text("", encoding="utf-8")   # an emptied inbox: the record files still hold the floor (they name M-1203, so the next is M-1204)
+        (sdir / "inbox.jsonl").write_text("", encoding="utf-8")   # (the floor row of inbox.jsonl goes with the inbox)
         r = M.capture(sdir, f, [{"session_id": "s", "prompt_id": "p3", "text": "yk three"}])
         assert r[0]["id"] == "M-1204", r[0]["id"]
 
@@ -503,7 +521,7 @@ def mode_unit(hook, cases, tmp):
         p = mkproj("row")
         text = 'yk: caf\u00e9 "quoted" back\\slash\nline two\t\u65e5\u672c\u8a9e \U0001f600 <b>&amp;</b> {"a": 1} M-0001'
         M.handle_event(event(p, text, session="s-row", pid="p-row"))
-        raw = (M.state_dir(p) / "inbox.jsonl").read_bytes()
+        raw = M.inbox_cur(M.state_dir(p)).read_bytes()
         assert raw.count(b"\n") == 1 and raw.endswith(b"\n"), raw[:80]
         r = json.loads(raw.decode("utf-8"))
         assert r["id"] == "M-0001" and r["text"] == text and r["state"] == "unfiled", r
@@ -919,7 +937,7 @@ def mode_unit(hook, cases, tmp):
         assert len(str(p.resolve())) > 200 and len(M.project_key(p)) <= 255, M.project_key(p)
         M.handle_event(event(p, "yk idea in a very long project path"))
         assert [r["text"] for r in state_rows(p)] == ["yk idea in a very long project path"]
-        assert len(str(M.state_dir(p) / "inbox.jsonl")) < 260 or os.name != "nt"
+        assert len(str(M.inbox_cur(M.state_dir(p)))) < 260 or os.name != "nt"
 
     @case("fit_key: the text equals recall.py's, byte for byte (the six hooks' copy, now seven)")
     def _():
@@ -1227,7 +1245,9 @@ def mode_unit(hook, cases, tmp):
 
     def put_inbox(sdir, rows):
         sdir.mkdir(parents=True, exist_ok=True)
-        with open(str(sdir / "inbox.jsonl"), "w", encoding="utf-8", newline="\n") as fh:
+        for f in inbox_files(sdir):
+            os.unlink(f)
+        with open(str(M.inbox_cur(sdir)), "w", encoding="utf-8", newline="\n") as fh:
             for r in rows:
                 fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
 
@@ -1371,9 +1391,9 @@ def mode_unit(hook, cases, tmp):
     @case("rows: a Filed line moves the inbox row from unfiled to filed (its items kept), none gives state none and its reason; the other rows are untouched, byte for byte")
     def _():
         p = fixture("rows")
-        raw = open(str(M.state_dir(p) / "inbox.jsonl"), "rb").read().split(b"\n")
+        raw = open(str(M.inbox_cur(M.state_dir(p))), "rb").read().split(b"\n")
         stopf(p, "Filed: M-0002 idea \u2014 x\nFiled: M-0006 none \u2014 chat")
-        now = open(str(M.state_dir(p) / "inbox.jsonl"), "rb").read().split(b"\n")
+        now = open(str(M.inbox_cur(M.state_dir(p))), "rb").read().split(b"\n")
         assert len(now) == len(raw)
         changed = [i for i, (a, b) in enumerate(zip(raw, now)) if a != b]
         assert [json.loads(now[i].decode("utf-8"))["id"] for i in changed] == ["M-0002", "M-0006"], changed
@@ -1431,7 +1451,7 @@ def mode_unit(hook, cases, tmp):
             for d, _ds, fs in os.walk(base):
                 for fn in fs:
                     data = open(os.path.join(d, fn), "rb").read().lower().replace("\u200b".encode("utf-8"), b"")
-                    if fn == "inbox.jsonl":
+                    if fn.startswith("inbox"):
                         continue   # the owner's own words are stored as typed (P1); everything the hook writes or prints is checked
                     assert b"zebrafish" not in data and b"okapi" not in data, "a term reached %s" % fn
         ret = stopf(p, "Filed: M-0003 idea \u2014 a clean line")
@@ -1892,7 +1912,7 @@ def mode_unit(hook, cases, tmp):
     def _():
         p = mkproj("rall", "track: docs/track\n")
         seed_rec(p, unfiled=12, other=8, ack=3)
-        rows = [json.loads(x) for x in open(str(M.state_dir(p) / "inbox.jsonl"), encoding="utf-8")]
+        rows = read_rows(M.state_dir(p))
         rows.append(mkrow(900, "filed", "yk already filed message"))
         put_inbox(M.state_dir(p), rows)
         out = M.handle_event(ssev(p, "resume"))
@@ -3117,7 +3137,7 @@ def mode_unit(hook, cases, tmp):
         assert M.show_text(q, "M-0001").startswith("track: off") and M.backfill_text(q, None, 5).startswith("track: off")
         r = mem_fixture("f6link")
         sd = M.state_dir(r)
-        real = sd / "inbox.jsonl"
+        real = M.inbox_cur(sd)
         keep = sd / "inbox.real"
         os.replace(str(real), str(keep))
         try:
@@ -3125,7 +3145,7 @@ def mode_unit(hook, cases, tmp):
         except (OSError, NotImplementedError, AttributeError):
             raise Skip("no symlink here")
         o = M.find_text(r, "export")
-        assert "inbox.jsonl is a link" in o and not [x for x in hits_of(o) if x.startswith("M-")] and "I-0412" in o, o
+        assert ".jsonl is a link" in o and not [x for x in hits_of(o) if x.startswith("M-")] and "I-0412" in o, o
 
     @case("mem P1 find: inside track.py the words are argv and plain text: main() with --find and the skill form give the same text, an unknown option prints nothing")
     def _():
@@ -3888,7 +3908,7 @@ def mode_unit(hook, cases, tmp):
             fh.write("zebrafish\n")
         stopf(b, "The zebrafish plan. Filed: none " + DD + " chat")
         assert "reply" not in rows_of(b)["M-0002"], "a reply with a private term was stored"
-        assert "zebrafish" not in open(str(M.state_dir(b) / "inbox.jsonl"), encoding="utf-8").read().lower().replace("yk", ""), "the term was written"
+        assert "zebrafish" not in inbox_blob(M.state_dir(b)).decode("utf-8").lower().replace("yk", ""), "the term was written"
         c = fixture("m3none3", rows=[mkrow(2, "unfiled", "yk")])
         os.mkdir(str(c / ".smartuse-terms.local"))   # a terms list that is not a plain file cannot be read: nothing is stored
         stopf(c, "A reply. Filed: none " + DD + " chat")
@@ -4055,6 +4075,398 @@ def mode_unit(hook, cases, tmp):
         lone = mkrow(2, "unfiled", "yk")
         lone["prompt_id"] = ""
         assert M.turn_ids([lone]) == ["M-0002"]
+
+    # ================================================================ 1.0.3: memory that holds up for months (M4 caps, M5 monthly inbox, m9 move)
+    def month_file(sdir, month, rows):
+        sdir.mkdir(parents=True, exist_ok=True)
+        with open(str(sdir / ("inbox-%s.jsonl" % month)), "w", encoding="utf-8", newline="\n") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    def mrow_at(n, month, state, text, sid="s-u"):
+        r = mkrow(n, state, text, sid=sid)
+        r["at"] = "%s-10T10:00:00Z" % month
+        return r
+
+    @case("104 M4a: a parked idea 14 days old moves to archive/ with the closed ones once the file passes 150 lines; a recent parked one and every open or planned one stay")
+    def _():
+        today = M.datetime.date.today().isoformat()
+        p = mkproj("p104a")
+        lines = old_lines(139, 1, 0) + ["- I-%04d | parked | 2026-10-02 | yk old parked %d | note later" % (200 + n, n) for n in range(1, 6)]
+        lines += ["- I-0300 | parked | %s | yk new parked | note later" % today] + ["- I-%04d | planned | 2026-10-01 | yk planned %d" % (400 + n, n) for n in range(1, 8)]
+        put_rec(p, lines)   # 139 open + 5 old parked + 1 new parked + 7 planned = 152 lines
+        put_inbox(M.state_dir(p), [mkrow(1, "filed", "yk")])
+        stopf(p, "yk reply")
+        f = p / "docs" / "track"
+        left = read_text(f / "IDEAS.md")
+        arch = read_text(f / "archive" / "2026-10.md")
+        assert all("- I-%04d | parked" % (200 + n) in arch and "- I-%04d |" % (200 + n) not in left for n in range(1, 6)), arch[:300]
+        assert "- I-0300 | parked" in left and left.count("| open |") == 139 and left.count("| planned |") == 7, "a line that must stay moved"
+        q = mkproj("p104a2")   # 150 lines: nothing moves, parked or not
+        put_rec(q, old_lines(145, 1, 0) + ["- I-%04d | parked | 2026-10-02 | yk old parked | note x" % (200 + n) for n in range(1, 6)])
+        put_inbox(M.state_dir(q), [mkrow(1, "filed", "yk")])
+        stopf(q, "yk reply")
+        assert not (q / "docs" / "track" / "archive").exists()
+
+    @case("104 M4b: a full record file refuses a new line and names what frees room: the oldest open items with their ids and the Update: line to send (an idea parks, a task drops, a decision is picked); one send of it parks the line and, 14 days old, frees its room")
+    def _():
+        p = mkproj("p104b")
+        put_rec(p, ["- I-%04d | open | 2026-11-05 | yk idea %d" % (100 + n, n) for n in range(1, 201)])
+        put_inbox(M.state_dir(p), [mkrow(2, "unfiled", "yk one too many")])
+        why = reason_of(stopf(p, "Filed: M-0002 idea " + DD + " one too many"))
+        assert "IDEAS.md is full (200 lines)" in why and "the oldest open: I-0101, I-0102, I-0103" in why and "Update: I-0101 parked|dropped " + DD + " <reason>" in why, repr(why)
+        q = mkproj("p104b2")
+        put_rec(q, decs=["- D-%04d | asked | 2026-11-01 | yk q %d | pick a, b" % (100 + n, n) for n in range(1, 201)], tasks=["- T-%04d | doing | 2026-11-01 | yk t %d | done when: x" % (100 + n, n) for n in range(1, 201)])
+        put_inbox(M.state_dir(q), [mkrow(2, "unfiled", "yk one too many")])
+        dwhy = reason_of(stopf(q, "Filed: M-0002 decision asked " + DD + " yk q? pick: a, b"))
+        assert "Update: D-0101 picked " + DD in dwhy, repr(dwhy)
+        fl = M.Filer(q, M.Record(q / "docs" / "track"), {}, [], "2026-12-07")
+        assert "the oldest open: T-0101, T-0102, T-0103" in fl.full_reason("TASKS.md", "T") and "Update: T-0101 dropped " + DD in fl.full_reason("TASKS.md", "T"), fl.full_reason("TASKS.md", "T")
+        stopf(p, "Update: I-0101 parked " + DD + " later")   # the line the reason gave: it parks, and the line is 14 days old, so the archive moves it at the same Stop
+        assert "- I-0101 |" not in rec(p)["IDEAS.md"] and "- I-0101 | parked | 2026-11-05" in read_text(p / "docs" / "track" / "archive" / "2026-11.md"), "the parked idea did not leave the file"
+        assert len([ln for ln in rec(p)["IDEAS.md"].split(chr(10)) if ln.startswith("- I-")]) == 199 and "full" not in reason_of(stopf(p, "Filed: M-0002 idea " + DD + " one too many")), "room was not freed"
+
+    @case("104 M4c: the digest warns from 180 item lines in a record file (`IDEAS.md 180 of 200: park or drop old items`), not at 179; PreCompact and a small record are unchanged")
+    def _():
+        p = mkproj("p104c")
+        put_rec(p, old_lines(180, 1, 0))
+        out = M.handle_event(ssev(p, "startup"))
+        assert "IDEAS.md 180 of 200: park or drop old items" in out, out[:400]
+        q = mkproj("p104c2")
+        put_rec(q, old_lines(179, 1, 0))
+        assert " of 200: " not in M.handle_event(ssev(q, "startup"))
+        assert " of 200: " not in (M.handle_event(ssev(p, None, name="PreCompact")) or "")
+
+    @case("104 M5a: rows go to this month's file; ids are global across the months; the digest, --list, the count and --check all read every month")
+    def _():
+        p = mkproj("p104m")
+        sd = M.state_dir(p)
+        month_file(sd, "2026-01", [mrow_at(7, "2026-01", "unfiled", "yk january unfiled")])
+        month_file(sd, "2026-02", [mrow_at(9, "2026-02", "unfiled", "yk february unfiled"), mrow_at(10, "2026-02", "ack", "g")])
+        r = M.capture(sd, None, [{"session_id": "s-u", "prompt_id": "p-new", "text": "yk now"}])
+        assert r[0]["id"] == "M-0011" and M.inbox_cur(sd).exists() and M.legacy_state(sd) == "floor", r
+        assert [x["id"] for x in M.inbox_rows(sd / "inbox.jsonl")] == ["M-0007", "M-0009", "M-0010", "M-0011"]
+        lt = M.list_text(p)
+        assert lt.startswith("track: 3 unfiled") and "M-0007 yk january unfiled" in lt and lt.endswith("ack: 1"), lt
+        assert M.count_unfiled(sd / "inbox.jsonl") == 3
+        out = M.handle_event(ssev(p, "startup"))
+        assert "M-0007" in out and "M-0011" in out and "3 unfiled" in out, out[-600:]
+        assert [x for x in M.check_results(p) if x["n"] == 3][0]["detail"] == "3 unfiled"
+
+    @case("104 M5b: an old unfiled row past the old 8 MB window is still listed and counted alike (lists and counts agree); a 9 MB inbox after it changes nothing")
+    def _():
+        p = mkproj("p104w")
+        sd = M.state_dir(p)
+        month_file(sd, "2026-01", [mrow_at(1, "2026-01", "unfiled", "yk the old unfiled one")])
+        filler = "z" * 4000
+        month_file(sd, "2026-03", [dict(mrow_at(100 + i, "2026-03", "filed", filler), items=["I-0001"]) for i in range(2300)])   # about 9 MB
+        assert M.count_unfiled(sd / "inbox.jsonl") == 1
+        lt = M.list_text(p)
+        assert lt.startswith("track: 1 unfiled\nM-0001 yk the old unfiled one"), lt[:120]
+        out = M.handle_event(ssev(p, "startup"))
+        assert "M-0001" in out and "1 unfiled" in out
+        gate = M.handle_event(stopev(p, "", session="s-u", last_assistant_message="yk reply with no line"))   # the Stop gate sees the old unfiled row of this session too
+        assert gate and "M-0001" in reason_of(gate), gate
+
+    @case("104 M5c: find reads the newest 3 months and says so; `find --all` reads every month; an M- id and `show` are found in any month; a note appears only when something was left out")
+    def _():
+        p = mkproj("p104f")
+        sd = M.state_dir(p)
+        for i, mo in enumerate(("2026-01", "2026-02", "2026-03", "2026-04", "2026-05")):
+            month_file(sd, mo, [mrow_at(10 * (i + 1), mo, "filed", "yk %s wombat topic" % ("ancient" if i == 0 else "later" + str(i)))])
+        out = M.find_text(p, "ancient wombat")
+        assert "M-0010" not in "\n".join(hits_of(out)) and "note: searched the last 3 months; `find --all` searches every month" in out, out
+        both = M.find_text(p, "--all ancient wombat")
+        assert "M-0010" in "\n".join(hits_of(both)) and "searched the last" not in both, both
+        assert "M-0010" in M.find_text(p, "M-0010") and "ancient" in M.show_text(p, "M-0010")
+        q = mkproj("p104f2")
+        month_file(M.state_dir(q), "2026-05", [mrow_at(1, "2026-05", "filed", "yk wombat only")])
+        assert "searched the last" not in M.find_text(q, "wombat")
+
+    @case("104 M5d: an old single inbox.jsonl is split into the months at the first write: every row kept (byte for byte), the old file kept as inbox.jsonl.migrated, ids go on; a half-done earlier split loses and doubles nothing")
+    def _():
+        p = mkproj("p104g")
+        sd = M.state_dir(p)
+        sd.mkdir(parents=True)
+        legacy = [mrow_at(1, "2026-01", "filed", "yk one"), mrow_at(2, "2026-01", "ack", "g"), mrow_at(3, "2026-02", "unfiled", "yk two"), mrow_at(4, "2026-04", "unfiled", "yk three")]
+        lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in legacy]
+        raw = ("\n".join(lines[:2]) + "\nnot json at all\n" + "\n".join(lines[2:]) + "\n").encode("utf-8")
+        (sd / "inbox.jsonl").write_bytes(raw)
+        assert M.list_text(p).startswith("track: 2 unfiled")   # an unsplit inbox is read in place, and a read splits nothing
+        assert (sd / "inbox.jsonl").exists() and not M.inbox_names(sd)
+        half = lines[0] + "\n"   # a split that stopped after its first month: the January file holds M-0001 only
+        (sd / "inbox-2026-01.jsonl").write_bytes(half.encode("utf-8"))
+        r = M.capture(sd, None, [{"session_id": "s-u", "prompt_id": "p-n", "text": "yk four"}])
+        assert r[0]["id"] == "M-0005", r
+        assert M.legacy_state(sd) == "floor" and (sd / "inbox.jsonl.migrated").read_bytes() == raw, "the old file was not kept whole"
+        names = M.inbox_names(sd)
+        assert names[:3] == ["inbox-2026-01.jsonl", "inbox-2026-02.jsonl", "inbox-2026-04.jsonl"], names
+        got = b"".join((sd / n).read_bytes() for n in names)
+        for ln in lines + ["not json at all"]:
+            assert got.count(ln.encode("utf-8") + b"\n") == 1, "a row is lost or doubled: " + ln[:40]
+        assert sorted(x["id"] for x in M.inbox_rows(sd / "inbox.jsonl")) == ["M-0001", "M-0002", "M-0003", "M-0004", "M-0005"]
+        before = {n: (sd / n).read_bytes() for n in M.inbox_names(sd)}
+        M.capture(sd, None, [{"session_id": "s-u", "prompt_id": "p-m", "text": "yk five"}])   # a second write splits nothing again
+        assert {n: (sd / n).read_bytes() for n in before if n != M.inbox_cur(sd).name} == dict((n, b) for n, b in before.items() if n != M.inbox_cur(sd).name)
+
+    @case("104 M5e: an update of an old row (a Filed line naming it) rewrites only the month file that holds it; the other files are untouched byte for byte")
+    def _():
+        p = mkproj("p104u")
+        sd = M.state_dir(p)
+        month_file(sd, "2026-01", [mrow_at(1, "2026-01", "unfiled", "yk old idea")])
+        month_file(sd, "2026-03", [mrow_at(5, "2026-03", "filed", "yk later")])
+        later = (sd / "inbox-2026-03.jsonl").read_bytes()
+        assert M.update_rows(sd / "inbox.jsonl", {"M-0001": {"state": "none"}}) is True
+        assert json.loads((sd / "inbox-2026-01.jsonl").read_text(encoding="utf-8"))["state"] == "none" and (sd / "inbox-2026-03.jsonl").read_bytes() == later
+        assert M.update_rows(sd / "inbox.jsonl", {}) is True and M.update_rows(p / "nope" / "inbox.jsonl", {"M-0001": {"state": "x"}}) is False
+
+    @case("104 m9: `track.py --move <old path>` copies the old state folder, checks it byte for byte, leaves <key>.moved; it refuses when the new folder holds an inbox, when <key>.moved exists, for the same place or no old folder; the skill form only prints the line the owner types")
+    def _():
+        old, new = mkproj("p104old"), mkproj("p104new")
+        so, sn = M.state_dir(old), M.state_dir(new)
+        month_file(so, "2026-01", [mrow_at(1, "2026-01", "unfiled", "yk moved message")])
+        month_file(so, "2026-02", [mrow_at(2, "2026-02", "filed", "yk second")])
+        (so / "history.jsonl").write_text('{"id":"H-0001","text":"yk old"}\n', encoding="utf-8")
+        (so / "track.json").write_text('{"v":1}', encoding="utf-8")
+        want = dict((n, (so / n).read_bytes()) for n in ("inbox-2026-01.jsonl", "inbox-2026-02.jsonl", "history.jsonl", "track.json"))
+        hint = M.skill_text(new, ["move", str(old)])
+        assert hint.startswith("track move: ") and "--move" in hint and str(old) in hint and so.exists() and not sn.exists(), hint   # the skill form moves nothing
+        assert "usage" in M.skill_text(new, ["move"])
+        assert "same place" in M.move_text(old, str(old)) and "no state folder" in M.move_text(new, str(new / "nowhere"))
+        out = M.move_text(new, str(old))
+        assert out.startswith("track move: copied 4 files (2 inbox rows") and not so.exists() and (so.parent / (so.name + ".moved")).is_dir(), out
+        assert dict((n, (sn / n).read_bytes()) for n in want) == want, "a copied file differs"
+        assert [x["id"] for x in M.inbox_rows(sn / "inbox.jsonl")] == ["M-0001", "M-0002"]
+        again = mkproj("p104new2")   # the old folder is now .moved: nothing to move
+        assert "no state folder" in M.move_text(again, str(old))
+        os.rename(str(so.parent / (so.name + ".moved")), str(so))   # put it back: the target now holds an inbox, so a second move is refused
+        assert "holds a filed message" in M.move_text(new, str(old)) and so.exists() and not (so.parent / (so.name + ".moved")).exists()   # the new folder holds the copied rows: older than the old folder's last, so a real clash
+        third = mkproj("p104new3")
+        (so.parent / (so.name + ".moved")).mkdir()
+        assert "already exists" in M.move_text(third, str(old)) and not M.state_dir(third).exists()
+
+    # ---- 1.0.3 review fixes
+    def old_write(sd, text, sid="s-old", pid="p-old"):
+        """What a session still on 1.0.2 does: the next id is one above the highest in inbox.jsonl alone (its inbox_max_id, no floor knowledge), and the row is appended to inbox.jsonl."""
+        n = M.file_max_id(sd / "inbox.jsonl") + 1
+        row = {"id": "M-%04d" % n, "at": "2026-12-07T10:00:00Z", "session_id": sid, "prompt_id": pid, "text": text, "state": "unfiled"}
+        with open(str(sd / "inbox.jsonl"), "ab") as fh:
+            fh.write((json.dumps(row, separators=(",", ":")) + chr(10)).encode("utf-8"))
+        return row["id"]
+
+    @case("104 R1: a session still on 1.0.2 that writes after the split keeps counting ids from the true highest (the floor row), and its message is listed, found and kept through the next split")
+    def _():
+        p = mkproj("p104r1")
+        sd = M.state_dir(p)
+        month_file(sd, "2026-12", [mrow_at(1, "2026-12", "filed", "yk one"), mrow_at(2, "2026-12", "filed", "yk two"), mrow_at(3, "2026-12", "filed", "yk three")])
+        M.capture(sd, None, [{"session_id": "s-new", "prompt_id": "q1", "text": "yk new session first prompt"}])
+        assert M.legacy_state(sd) == "floor" and M.file_max_id(sd / "inbox.jsonl") == 4, "no floor row after a write"
+        assert sorted(r["id"] for r in M.inbox_rows(sd / "inbox.jsonl")) == ["M-0001", "M-0002", "M-0003", "M-0004"], "a floor row is read as a message"
+        assert M.count_unfiled(sd / "inbox.jsonl") == 1
+        mid = old_write(sd, "yk SECRET old session message after the split")
+        assert mid == "M-0005", mid
+        assert "yk SECRET old session message" in M.list_text(p) and M.find_row(sd, mid)["text"].startswith("yk SECRET")
+        M.capture(sd, None, [{"session_id": "s-new", "prompt_id": "q2", "text": "yk new session second prompt"}])
+        by_id = dict((r["id"], r["text"]) for r in M.inbox_rows(sd / "inbox.jsonl"))
+        assert sorted(by_id) == ["M-0001", "M-0002", "M-0003", "M-0004", "M-0005", "M-0006"] and M.legacy_state(sd) == "floor", sorted(by_id)
+        assert by_id["M-0005"].startswith("yk SECRET") and by_id["M-0006"] == "yk new session second prompt"
+        q = mkproj("p104r1b")   # an old writer that restarted its ids before the floor existed: a different row with an id a month file holds is renumbered and appended, never skipped
+        sq = M.state_dir(q)
+        month_file(sq, "2026-12", [mrow_at(1, "2026-12", "filed", "yk first"), mrow_at(2, "2026-12", "filed", "yk second")])
+        clash = {"id": "M-0001", "at": "2026-12-06T09:00:00Z", "session_id": "s-old", "prompt_id": "p-x", "text": "yk restarted row", "state": "unfiled"}
+        same = dict(mrow_at(2, "2026-12", "unfiled", "yk second"))   # the same row as the month file's M-0002 (its state differs): a copy, not a new row
+        (sq / "inbox.jsonl").write_bytes((json.dumps(clash, separators=(",", ":")) + chr(10) + json.dumps(same, separators=(",", ":")) + chr(10)).encode("utf-8"))
+        M.capture(sq, None, [{"session_id": "s-new", "prompt_id": "q1", "text": "yk after"}])
+        rs = M.inbox_rows(sq / "inbox.jsonl")
+        assert sorted(r["text"] for r in rs) == ["yk after", "yk first", "yk restarted row", "yk second"], [r["text"] for r in rs]
+        assert len(set(r["id"] for r in rs)) == 4 and [r for r in rs if r["text"] == "yk restarted row"][0].get("renumbered_from") == "M-0001", rs
+
+    @case("104 R2: /smartuse:track move typed in the renamed repo (its acknowledgement row is stored first) moves: that row is given an id after the old folder's highest; a real clash is refused with nothing copied")
+    def _():
+        old, new = mkproj("p104mvo"), mkproj("p104mvn")
+        so, sn = M.state_dir(old), M.state_dir(new)
+        M.handle_event(event(old, "yk idea kept at the old path", session="s-a", pid="p-a1"))
+        M.handle_event(event(old, "yk second thought at the old path", session="s-a", pid="p-a2"))
+        M.handle_event(event(new, "/smartuse:track move " + str(old), session="s-b", pid="p-b1"))   # the real capture path: a slash command is acked, and still a row
+        assert [r["state"] for r in read_rows(sn)] == ["ack"] and inbox_files(sn), "the move command left no row in the new folder"
+        out = M.move_text(new, str(old))
+        assert out.startswith("track move: copied") and "given new ids after the old ones" in out and not so.exists(), out
+        rs = M.inbox_rows(sn / "inbox.jsonl")
+        assert [r["id"] for r in rs] == ["M-0001", "M-0002", "M-0003"] and rs[2]["text"].startswith("/smartuse:track move") and rs[2]["renumbered_from"] == "M-0001", rs
+        assert M.legacy_state(sn) == "floor" and M.file_max_id(sn / "inbox.jsonl") == 3 and M.list_text(new).startswith("track: 2 unfiled")
+        assert not [f for f in os.listdir(str(sn)) if f.endswith(".premove")]
+        r2 = M.capture(sn, None, [{"session_id": "s-b", "prompt_id": "p-b2", "text": "yk next after the move"}])
+        assert r2[0]["id"] == "M-0004", r2
+        o2, n2 = mkproj("p104mvo2"), mkproj("p104mvn2")   # a real clash: the new folder holds an unfiled message older than the old folder's last
+        month_file(M.state_dir(o2), "2026-12", [mrow_at(5, "2026-12", "filed", "yk old side")])
+        month_file(M.state_dir(n2), "2026-11", [mrow_at(1, "2026-11", "unfiled", "yk new side, older")])
+        before = dict((n, (M.state_dir(n2) / n).read_bytes()) for n in os.listdir(str(M.state_dir(n2))) if n != "inbox.lock")
+        why = M.move_text(n2, str(o2))
+        assert "refused" in why and "same time" in why and M.state_dir(o2).exists() and dict((n, (M.state_dir(n2) / n).read_bytes()) for n in os.listdir(str(M.state_dir(n2))) if n != "inbox.lock") == before, why
+
+    @case("104 R3: a move takes both locks (a held lock refuses it), and an inbox file that is already in the new folder at copy time is never kept: the copy is taken back")
+    def _():
+        old, new = mkproj("p104lko"), mkproj("p104lkn")
+        so, sn = M.state_dir(old), M.state_dir(new)
+        month_file(so, "2026-12", [mrow_at(1, "2026-12", "filed", "yk held")])
+        fd = M.lock(sn, 1.0)
+        try:
+            why = M.move_text(new, str(old))
+        finally:
+            M.unlock(fd)
+        assert "in use" in why and so.exists() and not [f for f in os.listdir(str(sn)) if f.startswith("inbox-")], why
+        real = M.path_kind
+        calls = [0]
+
+        def sly(path):   # an inbox file shows up in the new folder just as the copy looks at it
+            if os.path.basename(str(path)) == "inbox-2026-12.jsonl" and str(sn) in str(path):
+                calls[0] += 1
+                if calls[0] == 1:
+                    month_file(sn, "2026-12", [mrow_at(9, "2026-12", "filed", "yk appeared meanwhile")])
+                    return "missing"
+            return real(path)
+        M.path_kind = sly
+        try:
+            why = M.move_text(new, str(old))
+        finally:
+            M.path_kind = real
+        assert "failed" in why and "appeared" in why and so.exists() and not (so.parent / (so.name + ".moved")).exists(), why
+        assert [r["text"] for r in read_rows(sn)] == ["yk appeared meanwhile"], "the new folder's own file was lost or kept wrong"
+
+    @case("104 R4: a Stop reads a month file at most once; a file that did not change is not read again by the next Stop (the index file)")
+    def _():
+        p = mkproj("p104r4")
+        sd = M.state_dir(p)
+        for mo in ("2026-09", "2026-10", "2026-11"):
+            month_file(sd, mo, [mrow_at(int(mo[-2:]) * 10, mo, "filed", "yk old month " + mo)])
+        month_file(sd, "2026-10", [mrow_at(100, "2026-10", "unfiled", "yk old unfiled in october", sid="s-x")])
+        M.capture(sd, None, [{"session_id": "s-u", "prompt_id": "q1", "text": "yk now"}])
+        reads = collections.Counter()
+        real = M.read_inbox_file
+
+        def counting(path):
+            reads[os.path.basename(str(path))] += 1
+            return real(path)
+        M.read_inbox_file = counting
+        try:
+            stopf(p, "yk reply no line", session="s-other")
+            first = dict(reads)
+            reads.clear()
+            M._SCAN_MEMO.clear()   # a Stop is a new process: only the index file on disk carries over
+            M._ROWS_MEMO.clear()
+            stopf(p, "yk reply no line", session="s-other")
+        finally:
+            M.read_inbox_file = real
+        assert max(list(first.values()) or [0]) <= 1, first
+        assert not [n for n in reads if n != M.inbox_cur(sd).name], "an unchanged month file was read again: %r" % dict(reads)
+        assert json.loads(read_text(sd / "inbox-index.json"))["files"]["inbox-2026-10.jsonl"]["st"]["unfiled"] == 1
+        assert M.count_unfiled(sd / "inbox.jsonl") == 2
+
+    @case("104 R5: find --all reads every month, even past 32 MB of newer messages; the default 3 months does not")
+    def _():
+        p = mkproj("p104r5")
+        sd = M.state_dir(p)
+        month_file(sd, "2026-01", [mrow_at(1, "2026-01", "filed", "yk quokka in the oldest month")])
+        big = "y" * 800000
+        for i, mo in enumerate(("2026-02", "2026-03", "2026-04", "2026-05")):
+            month_file(sd, mo, [mrow_at(10 + 100 * i + k, mo, "filed", big) for k in range(10)])   # about 8 MB a month, 32 MB after the oldest
+        assert "M-0001" in "\n".join(hits_of(M.find_text(p, "--all quokka")))
+        assert "M-0001" not in "\n".join(hits_of(M.find_text(p, "quokka")))
+
+    @case("104 R6: the split has a time budget: a deadline already passed still stores the prompt first and leaves the old inbox.jsonl whole; later writes split it in steps, every row once, the old bytes kept")
+    def _():
+        p = mkproj("p104r6")
+        sd = M.state_dir(p)
+        sd.mkdir(parents=True)
+        legacy = [mrow_at(i + 1, "2026-%02d" % (1 + i % 3), "filed", "yk legacy row %d " % i + "w" * 100) for i in range(30)]
+        raw = "".join(json.dumps(r, separators=(",", ":")) + chr(10) for r in legacy).encode("utf-8")
+        (sd / "inbox.jsonl").write_bytes(raw)
+        r = M.capture(sd, None, [{"session_id": "s", "prompt_id": "p1", "text": "yk stored first"}], deadline=time.monotonic() - 1)
+        assert r and r[0]["id"] == "M-0031" and (sd / "inbox.jsonl").read_bytes().startswith(raw) and M.legacy_state(sd) == "live" and len(M.inbox_names(sd)) == 1, "the deadline was ignored or the prompt not stored"
+        assert len(M.inbox_rows(sd / "inbox.jsonl")) == 31
+        step = M.SPLIT_STEP
+        M.SPLIT_STEP = 2500   # about 14 rows a step
+        try:
+            for k in range(6):
+                M.capture(sd, None, [{"session_id": "s", "prompt_id": "p%d" % (k + 2), "text": "yk later %d" % k}], deadline=(time.monotonic() + 0.0001) if k < 2 else None)
+        finally:
+            M.SPLIT_STEP = step
+        assert M.legacy_state(sd) == "floor" and (sd / "inbox.jsonl.migrated").read_bytes().startswith(raw), "the old bytes were not all kept"   # (and the floor rows the writes added)
+        ids = [x["id"] for x in M.inbox_rows(sd / "inbox.jsonl")]
+        assert len(ids) == 37 and len(set(ids)) == 37, ids
+
+    @case("104 R7: an old inbox.jsonl beside month files that hold the same rows (a split that stopped half way) is counted once by the counters, the page stats and the lists")
+    def _():
+        p = mkproj("p104r7")
+        sd = M.state_dir(p)
+        rows = [mrow_at(1, "2026-11", "unfiled", "yk a"), mrow_at(2, "2026-11", "ack", "g"), mrow_at(3, "2026-11", "filed", "yk c")]
+        month_file(sd, "2026-11", rows)
+        (sd / "inbox.jsonl").write_bytes("".join(json.dumps(r, separators=(",", ":")) + chr(10) for r in rows).encode("utf-8"))
+        assert M.legacy_state(sd) == "live" and M.count_unfiled(sd / "inbox.jsonl") == 1
+        c = M.inbox_counts(sd)
+        assert c["captured"] == 3 and c["ack"] == 1 and c["filed"] == 1 and c["unfiled"] == 1, c
+        assert M.list_text(p).startswith("track: 1 unfiled") and M.list_text(p).endswith("ack: 1")
+
+    @case("104 R8: a split step that was killed after the month files were written re-runs in about a second, not minutes (the id map is built once); a step checks its deadline inside and leaves the old file whole")
+    def _():
+        p = mkproj("p104r8")
+        sd = M.state_dir(p)
+        sd.mkdir(parents=True)
+        n = 4000
+        lines = [json.dumps({"id": "M-%04d" % i, "at": "2026-%02d-10T00:00:00Z" % (1 + i * 11 // n), "session_id": "s", "prompt_id": "p%d" % i, "text": "yk row %d " % i + "x" * 300, "state": "filed"}, separators=(",", ":")) for i in range(1, n + 1)]
+        raw = ("\n".join(lines) + "\n").encode("utf-8")
+        (sd / "inbox.jsonl").write_bytes(raw)
+        assert M.split_inbox(sd) is True
+        (sd / "inbox.jsonl").write_bytes(raw)   # the same state a killed step leaves: month files written, old file not trimmed
+        os.unlink(str(sd / "inbox.jsonl.migrated"))
+        t = time.monotonic()
+        ok = M.split_inbox(sd)
+        took = time.monotonic() - t
+        print("INFO R8: a re-run of a killed split step on %.1f MB: %.2f s" % (len(raw) / 1e6, took))
+        assert ok is True and took < 3.0, "the re-run took %.1f s" % took
+        assert len(M.inbox_rows(sd / "inbox.jsonl")) == n and (sd / "inbox.jsonl.migrated").read_bytes() == raw and M.legacy_state(sd) == "floor"
+        (sd / "inbox.jsonl").write_bytes(raw)
+        assert M.split_step(sd, None, time.monotonic() - 1) is False and (sd / "inbox.jsonl").read_bytes() == raw, "a step past its deadline changed the old file"
+
+    @case("104 R9: a 1.0.2 writer's rows go through the split cycle after cycle with no floor row in a month file, no renumbered row and exact counts; while inbox.jsonl is live the last line stays a floor row, so 1.0.2 numbers above every 1.0.3 row")
+    def _():
+        p = mkproj("p104r9")
+        sd = M.state_dir(p)
+        M.capture(sd, None, [{"session_id": "B", "prompt_id": "q0", "text": "yk new first"}])
+        old_ids = []
+        for cyc in range(3):
+            old_ids.append(old_write(sd, "yk IMPORTANT 1.0.2 row %d" % cyc, pid="x%d" % cyc))
+            M.capture(sd, None, [{"session_id": "B", "prompt_id": "y%d" % cyc, "text": "yk new row %d" % cyc}])
+        raw = b"".join((sd / n).read_bytes() for n in M.inbox_names(sd))
+        assert raw.count(b'"floor"') == 0 and raw.count(b"renumbered_from") == 0, "a floor row or a renumbered row reached a month file"
+        rs = M.inbox_rows(sd / "inbox.jsonl")
+        assert len(rs) == 7 and len(set(r["id"] for r in rs)) == 7 and sum("IMPORTANT" in r["text"] for r in rs) == 3, [r["id"] for r in rs]
+        c = M.inbox_counts(sd)
+        assert c["captured"] == 7 and c["ack"] == 0 and c["unfiled"] == 7, c
+        top = max(int(r["id"][2:]) for r in rs)
+        old_write(sd, "yk IMPORTANT live row")
+        M.capture(sd, None, [{"session_id": "B", "prompt_id": "z", "text": "yk new while live"}], deadline=time.monotonic() - 1)   # no time to split: inbox.jsonl stays live
+        assert M.legacy_state(sd) == "live"
+        last = [x for x in (sd / "inbox.jsonl").read_bytes().split(chr(10).encode()) if x.strip()][-1]
+        floor = json.loads(last.decode("utf-8"))
+        highest = max(int(r["id"][2:]) for r in M.inbox_rows(sd / "inbox.jsonl"))
+        assert floor.get("floor") is True and int(floor["id"][2:]) == highest, (floor, highest)
+        assert old_write(sd, "yk IMPORTANT after the floor") == "M-%04d" % (highest + 1)
+
+    @case("104 R10: a move absorbs only acknowledgement and unfiled rows of the new folder; a filed row there (a record may cite it) refuses the move, naming it, with nothing copied")
+    def _():
+        o1, n1 = mkproj("p104fo"), mkproj("p104fn")
+        month_file(M.state_dir(o1), "2026-11", [mrow_at(1, "2026-11", "filed", "yk old side")])
+        month_file(M.state_dir(n1), "2026-12", [mrow_at(1, "2026-12", "filed", "yk filed in the new folder")])
+        before = dict((n, (M.state_dir(n1) / n).read_bytes()) for n in os.listdir(str(M.state_dir(n1))) if n != "inbox.lock")
+        why = M.move_text(n1, str(o1))
+        assert "refused" in why and "M-0001" in why and "filed" in why and M.state_dir(o1).exists(), why
+        assert dict((n, (M.state_dir(n1) / n).read_bytes()) for n in os.listdir(str(M.state_dir(n1))) if n != "inbox.lock") == before and not [f for f in os.listdir(str(M.state_dir(n1))) if f.endswith(".premove")]
+        o2, n2 = mkproj("p104fo2"), mkproj("p104fn2")
+        month_file(M.state_dir(o2), "2026-11", [mrow_at(1, "2026-11", "filed", "yk old side")])
+        month_file(M.state_dir(n2), "2026-12", [mrow_at(1, "2026-12", "unfiled", "yk unfiled in the new folder")])
+        assert M.move_text(n2, str(o2)).startswith("track move: copied")
+        assert [r["id"] for r in M.inbox_rows(M.state_dir(n2) / "inbox.jsonl")] == ["M-0001", "M-0002"]
 
     # ---- run
     fails = 0

@@ -60,12 +60,13 @@ smartuse is nine skills (commands you type, such as `/smartuse:status`) and eigh
 ### Memory that survives: `track` (opt-in)
 **Problem.** An idea you give in chat is lost when the session is compacted, cleared or resumed. A session can also say "recorded" and not have recorded it.
 **What you see.**
-- *Capture.* Each message you send is stored word for word in `~/.claude/smartuse/projects/<key>/inbox.jsonl`, outside your repo and never in git.
+- *Capture.* Each message you send is stored word for word in `~/.claude/smartuse/projects/<key>/inbox-YYYY-MM.jsonl` (one file a month since 1.0.3), outside your repo and never in git.
 - *Filing.* The reply ends with lines such as `Filed: idea — yk wants the report exported as a PDF` (the message id is optional: without it the line files this turn's message). The hook writes them into `IDEAS.md`, `DECISIONS.md` and `TASKS.md` in your track folder. A turn that leaves a message unfiled is sent back, at most twice.
 - *Digest.* At session start Claude is told the asked decisions, open ideas, unfiled messages and tasks being done, plus a short list of decisions (0.8.1; a `picked` one carries its reason).
-- *Find.* `/smartuse:track find <words>` searches the record and every message you typed (at most 10 hits). `/smartuse:track show <id>` prints one message word for word and, since 1.0.2, the gist of Claude's reply to it.
+- *Find.* `/smartuse:track find <words>` searches the record and the messages you typed in the newest 3 months (`find --all` reads every month; at most 10 hits). `/smartuse:track show <id>` prints one message word for word and, since 1.0.2, the gist of Claude's reply to it.
 - *Both sides.* Since 1.0.2 the hook also keeps the first 600 characters of Claude's reply to each turn, next to your message in the state folder, masked like your text. Months later, `find` and `show` bring back what was said and decided, not only what you typed.
 - *Backfill.* `/smartuse:track backfill [days]` keeps your old messages from the transcripts Claude Code still holds for this repo, searchable only. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default), so run it before they go.
+- *Caps (1.0.3).* A record file holds 200 lines. Once it passes 150, closed lines (built, parked, dropped, decided, done) 14 days old move to `archive/`; the digest warns from 180 lines; a full file's refusal names the oldest open items and the `Update:` line that frees room. `find` searches the newest 3 months of messages and says so; `find --all` searches every month. After a rename or on a new laptop, `/smartuse:track move <old path>` prints the one command you run yourself to bring the inbox along.
 - *Progress page.* `docs/track/PROGRESS.md` is one phone-sized page: what finished, now and next, and your ideas with their state.
 
 **Switch.** Off until you add one line, `track: docs/track`, to the adapter `.claude/smartuse.local.md` (only you can write that file; Claude cannot). `track: off` or no line means off. No second AI and no second session; 0 model tokens to compute.
