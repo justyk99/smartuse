@@ -1297,9 +1297,11 @@ same6 "b short path" "$SHORTP"
 if [ "$LONGK" -ge 20 ]; then same6 "b long path (key $LONGK, state folder $(( BL + 1 + LONGK )) characters)" "$(lp "$LONGK")"; else skip "b long path: HOME is $BL characters, too long to build a folder of 240"; fi
 same6 "b 300-character path" "$(lp 300)"
 # c: a short path, and a path at the edge of the limit, give today's key byte for byte (the suite's key() helper); one character more gives the short key
-for p in "$SHORTP" "$(wp "$D/keys/with space.v1/x y")" "$(lp "$FULLEDGE")"; do
+for p in "$SHORTP" "$(lp "$FULLEDGE")"; do
   [ "$(fname "$p")" = "$(key "$p")" ] && ok "c key unchanged for a ${#p}-character path: $(key "$p" | cut -c1-30)... (${#p}) = key() byte for byte" || ko "c key changed for '$p': ledger.py '$(fname "$p")', key() '$(key "$p")'"
 done
+# 1.0.6: a path with a space is the changed case: today's key, "-" and 8 hex of the sha256 of the path (no old folder exists here)
+p=$(wp "$D/keys/with space.v1/x y"); fk=$(fname "$p"); [ "${fk%-????????}" = "$(key "$p")" ] && [ "${fk##*-}" = "$(py -c "import hashlib,pathlib,sys; print(hashlib.sha256(str(pathlib.Path(sys.argv[1]).resolve()).encode()).hexdigest()[:8])" "$p")" ] && ok "c 1.0.6 a path with a space gets today's key plus -<8 hex of the sha256 of the path>" || ko "c 1.0.6 key of the space path: '$fk', old key '$(key "$p")'"
 EP=$(lp $(( FULLEDGE + 1 ))); EK=$(key "$EP"); EXP=$(py -c "import hashlib, sys; k = sys.argv[1]; sys.stdout.write(k[-40:].lstrip('-') + '-' + hashlib.sha1(k.encode()).hexdigest()[:12])" "$EK" </dev/null)
 [ "$(fname "$EP")" = "$EXP" ] && [ "$(fname "$EP")" != "$EK" ] && ok "c one character past the edge ($(( FULLEDGE + 1 )) -> ${#EXP}): the last 40 characters, -, 12 hex of the sha1 of the whole key" || ko "c past the edge: wanted '$EXP', ledger.py says '$(fname "$EP")'"
 # d: two long paths that differ only in the middle get two folders, each with its state
@@ -1586,4 +1588,6 @@ CI="$H/../../../.github/workflows/ci.yml"
 if [ -f "$CI" ]; then
   grep -q 'plugins/smartuse/hooks/wait-gate.py' "$CI" && grep -q 'bash plugins/smartuse/hooks/tests/wait-gate-test.sh' "$CI" && ok "ci.yml: wait-gate.py is in the py_compile step and this suite has a step of its own" || ko "ci.yml lacks wait-gate.py or the suite's step"
 fi
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" wait-gate.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, wait-gate.py: $KF";; *) echo "FAIL 1.0.6 state key, wait-gate.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

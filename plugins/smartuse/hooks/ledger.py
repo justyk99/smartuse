@@ -269,13 +269,34 @@ def fit_key(full, base, nt):
         return full
 
 
+def keyed_full(real, base, nt):
+    """The whole key of the project whose resolved path is `real`: every character outside [A-Za-z0-9._-] -> "-", a leading "-" dropped (the key of
+    1.0.5 and before). Separators and a drive colon do not count as changed: a path made only of them keeps that key. Any other changed character
+    (a space, "+", a non-ASCII letter) adds "-" and the first 8 hex of the sha256 of `real`, so two paths that clean to the same text get two keys
+    (1.0.6). The hash is in the key before fit_key cuts it, and sits in the last 40 characters fit_key keeps. A folder under `base` that the 1.0.5
+    key made, while the hashed one does not exist yet, is kept (nothing is moved or merged). Never raises: any error returns the old key.
+    The same text is copied into heartbeat.py, ledger.py, recall.py, until-done.py, wait-gate.py, track.py and bash-guard.py (the tests assert it equal)."""
+    old = re.sub(r"[^A-Za-z0-9._-]", "-", real).lstrip("-") or "root"
+    try:
+        if not re.sub(r"^[A-Za-z]:|[/\\]|[A-Za-z0-9._-]", "", real):
+            return old
+        import hashlib
+        new = old + "-" + hashlib.sha256(real.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+        if not os.path.isdir(base + os.sep + fit_key(new, base, nt)) and os.path.isdir(base + os.sep + fit_key(old, base, nt)):
+            return old
+        return new
+    except Exception:
+        return old
+
+
 def project_key(project):
     """The state-dir name of a project: its full resolved path with every character outside [A-Za-z0-9._-] replaced by "-"
     and a leading "-" dropped (/home/u/proj -> home-u-proj, C:/Users/u/proj -> C--Users-u-proj), the way Claude Code keys
     ~/.claude/projects/. Two repos that share a folder name get two state dirs. A path too long for a state folder to hold its files
     is shortened by fit_key() (0.7.1)."""
-    full = re.sub(r"[^A-Za-z0-9._-]", "-", str(pathlib.Path(project).resolve())).lstrip("-") or "root"
-    return fit_key(full, str(PROJECTS), os.name == "nt")
+    base = str(PROJECTS)
+    full = keyed_full(str(pathlib.Path(project).resolve()), base, os.name == "nt")
+    return fit_key(full, base, os.name == "nt")
 
 
 def state_dir(project, create=False):

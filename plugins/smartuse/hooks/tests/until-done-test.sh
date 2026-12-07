@@ -166,4 +166,6 @@ if [ "$IS_NT" = 1 ]; then printf '@"%s" "%%~dp0probe.py" %%*\r\n' "$REAL" > "$D/
 printf -- '---\ncheck: make test\n---\n' > "$D/proj/.claude/smartuse.local.md"; fresh
 out=$(echo "$IN" | env -u CI PATH="$D/mk:$PATH" PROBE_OUT="$(wp "$PROBE_OUT")" YK_KEEP=yk CLAUDE_PROJECT_DIR="$PW" bash "$H/py.sh" "$H/until-done.py")
 [ -z "$out" ] && [ "$(cat "$PROBE_OUT" 2>/dev/null)" = "CI=1 stdin=null keep=yk" ] && echo "PASS r105 f14 the check ran with CI=1, stdin on the null device, the rest of the environment kept" || { echo "FAIL r105 f14 the check saw: $(cat "$PROBE_OUT" 2>/dev/null) (hook said: $out)"; fail=1; }
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" until-done.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, until-done.py: $KF";; *) echo "FAIL 1.0.6 state key, until-done.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

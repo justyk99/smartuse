@@ -3308,13 +3308,34 @@ def fit_key(full, base, nt):
         return full
 
 
+def keyed_full(real, base, nt):
+    """The whole key of the project whose resolved path is `real`: every character outside [A-Za-z0-9._-] -> "-", a leading "-" dropped (the key of
+    1.0.5 and before). Separators and a drive colon do not count as changed: a path made only of them keeps that key. Any other changed character
+    (a space, "+", a non-ASCII letter) adds "-" and the first 8 hex of the sha256 of `real`, so two paths that clean to the same text get two keys
+    (1.0.6). The hash is in the key before fit_key cuts it, and sits in the last 40 characters fit_key keeps. A folder under `base` that the 1.0.5
+    key made, while the hashed one does not exist yet, is kept (nothing is moved or merged). Never raises: any error returns the old key.
+    The same text is copied into heartbeat.py, ledger.py, recall.py, until-done.py, wait-gate.py, track.py and bash-guard.py (the tests assert it equal)."""
+    old = re.sub(r"[^A-Za-z0-9._-]", "-", real).lstrip("-") or "root"
+    try:
+        if not re.sub(r"^[A-Za-z]:|[/\\]|[A-Za-z0-9._-]", "", real):
+            return old
+        import hashlib
+        new = old + "-" + hashlib.sha256(real.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+        if not os.path.isdir(base + os.sep + fit_key(new, base, nt)) and os.path.isdir(base + os.sep + fit_key(old, base, nt)):
+            return old
+        return new
+    except Exception:
+        return old
+
+
 def paid_project_key(project):
     """The state-dir name of a project (copy of ledger.py's rule, asserted equal by paid-guard-test.sh): the full resolved path,
     every character outside [A-Za-z0-9._-] -> "-", a leading "-" dropped, then shortened by fit_key() when the folder would not hold its files (0.7.1).
     This file imports no other hook."""
     import pathlib   # inside the paid path only (V9): no new top-level import
-    full = re.sub(r"[^A-Za-z0-9._-]", "-", str(pathlib.Path(project).resolve())).lstrip("-") or "root"
-    return fit_key(full, str(paid_home() / ".claude" / "smartuse" / "projects"), os.name == "nt")
+    base = str(paid_home() / ".claude" / "smartuse" / "projects")
+    full = keyed_full(str(pathlib.Path(project).resolve()), base, os.name == "nt")
+    return fit_key(full, base, os.name == "nt")
 
 
 def paid_write_json(path, obj, errs=None):
@@ -4199,8 +4220,8 @@ def paid_keys(project):
     as the real one, so the length test is the same and no folder is kept): it differs from the full key only when the key is too long for its
     folder (0.7.2 D9; not inside fit_key, whose text is one copy in six hooks). Reads no folder."""
     import pathlib   # inside the paid path only (V9): no new top-level import
-    full = re.sub(r"[^A-Za-z0-9._-]", "-", str(pathlib.Path(project).resolve())).lstrip("-") or "root"
     base = str(paid_home() / ".claude" / "smartuse" / "projects")
+    full = keyed_full(str(pathlib.Path(project).resolve()), base, os.name == "nt")
     return base, full, fit_key(full, "?" * len(base), os.name == "nt")
 
 

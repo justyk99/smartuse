@@ -2178,4 +2178,6 @@ SKS="$H/../skills/status/SKILL.md"
 grep -q 'statusline.sh' "$SKS" && ! grep -q '<abs path>/hooks/heartbeat.py' "$SKS" && echo "PASS r105 M7 the status skill prints the launcher line, not a version folder" || { echo "FAIL r105 M7 the status skill still pins a plugin folder"; fail=1; }
 grep -q -- '--line ${CLAUDE_SESSION_ID}' "$SKS" && echo "PASS r105 m1 the status skill passes its own session id to --line" || { echo "FAIL r105 m1 the status skill does not pass the session id"; fail=1; }
 
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" heartbeat.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, heartbeat.py: $KF";; *) echo "FAIL 1.0.6 state key, heartbeat.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

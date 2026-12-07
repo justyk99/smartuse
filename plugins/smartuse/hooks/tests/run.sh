@@ -826,6 +826,12 @@ check deny  'cp ../o/.claude/smartuse.local.md .claude'
 check deny  'cp /tmp/paid-runs.json ~/.claude/smartuse/projects/k/'
 check deny  'cp /tmp/paid-runs.json ~/.claude/smartuse/projects/k'
 check deny  'cp /tmp/paid-runs.json ~/.claude/smartuse/projects/k.1'
+# 1.0.6: a hashed state folder (<cleaned path>-<8 hex>, made when cleaning changed a character) is protected like any other key
+check deny  'cp /tmp/paid-runs.json ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d'
+check deny  'rm -f /home/yk/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/paid-runs.json'
+check deny  'cp -r /tmp/snap ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d'
+check deny  'rm -rf ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d'
+check allow 'echo x >> ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/receipts.jsonl'
 check deny  'cp /tmp/trusted-checks.json ~/.claude/smartuse/'
 pcheck deny 'Copy-Item ..\o\.claude\settings.json .claude\'
 pcheck deny 'Copy-Item ..\o\.claude\settings.json .claude'
@@ -1958,4 +1964,6 @@ done
 # 0.8.2: the launcher's hint went into the first temp HOME (the file a full run used to rewrite in the real one), and it holds one of the three exact words
 IH="$TH/home/.claude/smartuse/interpreter"; IW=$(head -c 16 "$IH" 2>/dev/null | tr -d '\r\n')
 case "$IW" in "python3 -I"|"python -I"|"py -3 -I") echo "PASS launcher hint written to the temp HOME, not the real one";; *) echo "FAIL launcher hint missing or odd in the temp HOME: '$IW'"; fail=1;; esac
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" bash-guard.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, bash-guard.py: $KF";; *) echo "FAIL 1.0.6 state key, bash-guard.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

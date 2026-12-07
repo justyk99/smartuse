@@ -255,4 +255,6 @@ case "$OUT" in 'track find: "export zz-glob-a.txt"'*) ok "a bare * in the words 
 # ===== 3. the files around the hook
 runpart pins "$(wp "$ROOT")"
 
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" track.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, track.py: $KF";; *) echo "FAIL 1.0.6 state key, track.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

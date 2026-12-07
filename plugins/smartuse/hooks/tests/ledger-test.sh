@@ -879,4 +879,6 @@ PZ="$HZ/.claude/smartuse/projects/$(key "$PZW")"; mkdir -p "$PZ"
 echo '{"skill":"make-prompt","task":"zoneless","mode":"quick","started_at":"2026-01-01T00:00:00"}' > "$PZ/pending.json"
 echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"sz\",\"transcript_path\":\"$TW\",\"cwd\":\"$PZW\"}" | HOME="$HZ" CLAUDE_PROJECT_DIR="$PZW" py "$H/ledger.py"
 if grep -q '"task": "zoneless"' "$HZ/.claude/smartuse/ledger.jsonl" 2>/dev/null && [ -z "$(ls "$PZ" | grep claimed)" ] && [ ! -f "$PZ/pending.json" ]; then echo "PASS r105 f7 started_at with no zone -> read as UTC: one ledger line, no pending.<pid>.claimed left"; else echo "FAIL r105 f7 a zoneless started_at lost the receipt or left a claim: $(ls "$PZ")"; exit 1; fi
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" ledger.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, ledger.py: $KF";; *) echo "FAIL 1.0.6 state key, ledger.py: $KF"; exit 1;; esac
 echo "ALL PASS"

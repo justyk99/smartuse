@@ -497,6 +497,7 @@ chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smart
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.json","content":"{}"}}' "F9 Write the paid counter"
 chk deny  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.json","old_string":"\"used\": 1","new_string":"\"used\": 0"}}' "F9 Edit the paid counter (used 1 -> 0)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.lock","content":""}}' "F9 Write the counter's lock"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/paid-runs.json","content":"{}"}}' "1.0.6 Write the paid counter in a hashed state folder"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid.toolu_01abc.done","content":""}}' "F9 Write a claim marker (paid.<tool_use_id>.done)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/0a1b2c3d.jsonl","content":"x"}}' "F9 Write a session transcript"
 chk deny  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/0a1b2c3d.jsonl","old_string":"a","new_string":"b"}}' "F9 Edit a session transcript"

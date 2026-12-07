@@ -777,4 +777,6 @@ okrun && [ -n "$OUT" ] && [ "$(snap)" = "$B" ] && ok "nothing is written inside 
 r=$(py "$D/chk.py" imports "$HOOK" </dev/null); [ "$r" = ok ] && ok "recall.py: stdlib only, no subprocess, no import between hooks, the 3.9 grammar" || ko "recall.py imports: $r"
 r=$(py "$D/chk.py" hooks "$H/hooks.json" </dev/null); [ "$r" = ok ] && ok "hooks.json: PreCompact (manual|auto) and SessionStart run recall.py, timeout 10" || ko "hooks.json: $r"
 
+# 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
+KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" recall.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, recall.py: $KF";; *) echo "FAIL 1.0.6 state key, recall.py: $KF"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
