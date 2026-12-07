@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.8 (unreleased)
+## 1.0.8 — 2026-12-07
 Easy mode: smartuse now tells you which skill to use. Touches `heartbeat.py`, the doctor skill, the README and the docs. The welcome costs 0 model tokens. Doctor's new lines are computed with 0 model tokens, but they are shown in the chat, so they cost about 500 characters of context when you run `/smartuse:doctor`.
 - **A "Which one do I use?" table in the README.** Nine plain situations, each with the exact command to type, and a last line for what runs on its own (the guards, `recall`, the heartbeat). It is also linked from the plugin's own README.
 - **Doctor ends with "try next".** `/smartuse:doctor` prints up to three `try next:` lines, one for each thing not set up yet: no smartuse status line in your settings, `track` off in this repo, no `make-prompt` run in the ledger yet. Each line has its exact command. When all three are set up, nothing is printed. It only reads; it makes no file, and the lines are computed with 0 model tokens. They reach the chat through the skill's `!` line and Claude copies them, so up to about 500 characters join the context of a doctor run. The doctor skill tells Claude to copy these lines as they are; they are not one of the five checks, and a `try next:` line is a suggestion, not a failure. The `track` line is not printed when the adapter already has a `track:` line, even `track: off`; its command is for Git Bash or another bash shell. The status line is judged from the one Claude Code uses (project local settings, then project, then user).
