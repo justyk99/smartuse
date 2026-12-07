@@ -33,6 +33,7 @@ trap 'case "$D" in */smartuse-paid-guard.*) rm -rf "$D" 2>/dev/null;; esac' EXIT
 unset CLAUDE_PROJECT_DIR
 REAL_HOME="${HOME:-}"; export HOME="$D/home"; mkdir -p "$HOME/.claude/smartuse" "$D/proj"   # ~/.claude/smartuse exists, so py.sh remembers the interpreter: one start per call
 py() { bash "$H/py.sh" "$@"; }   # the plugin's launcher: python3, else python, else py -3 (on stock Windows python3 is only the Store stub)
+nt() { grep -v "^try next:" || true; }   # 1.0.8: doctor ends with up to three `try next:` lines; the doctor cases below count the other lines
 wp() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }   # a path as the interpreter must see it (cygpath -m -> C:/Users/...); elsewhere unchanged
 key() { py -c "import re,sys,pathlib; print(re.sub(r'[^A-Za-z0-9._-]','-',str(pathlib.Path(sys.argv[1]).resolve())).lstrip('-'))" "$1"; }   # the hooks' state-dir rule: the full resolved path, every character outside [A-Za-z0-9._-] -> "-", no leading "-"
 jstr() { local s=$1; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; printf '%s' "$s"; }   # a JSON string body
@@ -2487,7 +2488,7 @@ except Exception:
     case "$OUT" in *'could not verify the go (the paid counter is in a state folder that is no longer used); run /smartuse:doctor. Nothing was spent.'*) ok "39f the paid call is refused: the paid counter is in a state folder that is no longer used (0.7.4 F3 r6), the reason names /smartuse:doctor";; *) ko "39f paid call: stdout '${OUT:0:400}' stderr '$ERR'";; esac
     endrule "39f the left-behind reason is one ASCII line and ends Nothing was spent. [rule paid]" noadapter
     [ "$(cat "$FR" 2>/dev/null)" = '{}' ] && [ "$(ls -A "$FP" | tr '\n' ' ')" = "paid-runs.json " ] && [ -z "$(ls -A "$PR/$LNAME" 2>/dev/null)" ] && ok "39f nothing was counted: the counter's bytes are unchanged, no marker, the short-key folder holds nothing" || ko "39f state: full $(ls -A "$FP" 2>&1 | tr '\n' ' ') counter '$(cat "$FR" 2>&1)' short '$(ls -A "$PR/$LNAME" 2>&1 | tr '\n' ' ')'"
-    DOUT=$(CLAUDE_PROJECT_DIR="$LPW" py "$H/heartbeat.py" --doctor </dev/null); DN=$(printf '%s\n' "$DOUT" | wc -l)
+    DOUT=$(CLAUDE_PROJECT_DIR="$LPW" py "$H/heartbeat.py" --doctor </dev/null | nt); DN=$(printf '%s\n' "$DOUT" | wc -l)
     case "$DOUT" in *"state folder: FAIL"*"$LKEY"*"(240 characters)"*"$LNAME"*) [ "$DN" -le 8 ] && ok "39f doctor for the same project names the same two folders and 240 characters ($DN lines)" || ko "39f doctor has $DN lines (limit 8)";; *) ko "39f doctor: $(printf '%s' "$DOUT" | grep 'state folder')";; esac
     [ "$(cat "$FR" 2>/dev/null)" = '{}' ] && [ "$(ls -A "$FP" | tr '\n' ' ')" = "paid-runs.json " ] && [ -z "$(ls -A "$PR/$LNAME" 2>/dev/null)" ] && ok "39f doctor left both folders as they were" || ko "39f doctor touched the folders: full $(ls -A "$FP" 2>&1 | tr '\n' ' ') short '$(ls -A "$PR/$LNAME" 2>&1 | tr '\n' ' ')'"
     [ "$(ls "$REAL_HOME/.claude/smartuse/projects" 2>/dev/null | grep -c 'aaaaaaaa')" = 0 ] && ok "39f the real ~/.claude/smartuse gained no folder from these cases" || ko "39f a test folder reached the real ~/.claude/smartuse/projects"
@@ -2520,7 +2521,7 @@ except Exception:
       case "$OUT" in *"$GLEFT"*) ok "39g $T the paid call is refused at $GL characters: the paid counter is in a state folder that is no longer used (0.7.4 F3 r6), the reason names /smartuse:doctor";; *) ko "39g $T paid call at $GL: stdout '${OUT:0:400}' stderr '$ERR'";; esac
       [ "$(cat "$FR" 2>/dev/null)" = '{"yk":1}' ] && [ "$(ls -A "$FP" | tr '\n' ' ')" = "paid-runs.json " ] && [ -z "$(ls -A "$PR/$LNAME" 2>/dev/null)" ] && ok "39g $T nothing was counted: the counter's bytes are unchanged, no marker, the short-key folder holds no counter and no marker" || ko "39g $T state: full $(ls -A "$FP" 2>&1 | tr '\n' ' ') counter '$(cat "$FR" 2>&1)' short '$(ls -A "$PR/$LNAME" 2>&1 | tr '\n' ' ')'"
       if [ "$GL" = 250 ]; then   # 0.7.4 F2, the doctor half of g1: heartbeat.py --doctor for the same project names the same two folders the refusal is about, 250 characters, and the way out E1e proved (it said "writable" only)
-        DOUT=$(CLAUDE_PROJECT_DIR="$LPW" py "$H/heartbeat.py" --doctor </dev/null); DN=$(printf '%s
+        DOUT=$(CLAUDE_PROJECT_DIR="$LPW" py "$H/heartbeat.py" --doctor </dev/null | nt); DN=$(printf '%s
 ' "$DOUT" | wc -l)
         case "$DOUT" in *"state folder: FAIL"*"$LKEY (250 characters)"*"$LNAME"*"delete ~/.claude/smartuse/projects/$LKEY with rm -rf in Git Bash"*) [ "$DN" -le 8 ] && ok "39g g1 doctor for the same project names the same two folders, 250 characters and rm -rf in Git Bash ($DN lines)" || ko "39g g1 doctor has $DN lines (limit 8)";; *) ko "39g g1 doctor: $(printf '%s' "$DOUT" | grep 'state folder')";; esac
         [ "$(cat "$FR" 2>/dev/null)" = '{"yk":1}' ] && [ "$(ls -A "$FP" | tr '

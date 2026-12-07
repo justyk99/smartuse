@@ -10,6 +10,8 @@ wp() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf 
 key() { py -c "import re,sys,pathlib; print(re.sub(r'[^A-Za-z0-9._-]','-',str(pathlib.Path(sys.argv[1]).resolve())).lstrip('-'))" "$1"; }   # the hooks' state-dir rule: the full resolved path, every character outside [A-Za-z0-9._-] -> "-", no leading "-" (~/.claude/smartuse/projects/<key>/)
 PW=$(wp "$D/proj")   # the project path as it goes into the event JSON and CLAUDE_PROJECT_DIR
 K=$(key "$PW"); P="$HOME/.claude/smartuse/projects/$K"; S="$P/status.json"; R="$P/routing.json"; fail=0
+nt() { grep -v "^try next:" || true; }   # 1.0.8: doctor ends with up to three `try next:` lines; the old doctor cases count and order the other lines, so they read the output through this
+mkdir -p "$HOME/.claude/smartuse"; echo "shown by the suite" > "$HOME/.claude/smartuse/welcome-shown"   # 1.0.8: the one-time welcome is already shown in this HOME, so every `ev` SessionStart prints nothing
 ev() { # $1 = event JSON -> the hook prints nothing and exits 0
   out=$(printf '%s' "$1" | CLAUDE_PROJECT_DIR="$PW" py "$H/heartbeat.py"; echo "rc=$?")
   [ "$out" = "rc=0" ] || { echo "FAIL hook printed or failed: $1 -> $out"; fail=1; }
@@ -825,7 +827,7 @@ done
 # --- 0.6.1 F7: --doctor, the read-only renderer behind /smartuse:doctor. At most eight lines: the Python, the plugin version, the events hooks.json
 # registers, the age of the last heartbeat event, the level + rules off + any unknown name (from the stored `config`), whether the state folder
 # can be written. A failing line carries its fix. It never creates the state folder.
-doc() { CLAUDE_PROJECT_DIR="$1" py "$H/heartbeat.py" --doctor; }   # $1 = the project dir
+doc() { CLAUDE_PROJECT_DIR="$1" py "$H/heartbeat.py" --doctor | nt; }   # $1 = the project dir
 ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"d1\",\"source\":\"startup\",$C}"; ev "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"d1\",$C}"
 OUT=$(doc "$PW"); N=$(printf '%s\n' "$OUT" | wc -l)
 case "$OUT" in *"python: "*"plugin: smartuse "*"hooks registered: "*"SessionStart"*"heartbeat: live · last event "*"s ago"*"level: light · rules off: none"*"state folder: writable"*) [ "$N" -le 8 ] && echo "PASS F7 --doctor, a fresh event: python, plugin, hooks, heartbeat live, level light, state folder writable ($N lines)" || { echo "FAIL F7 --doctor has $N lines (limit 8): $OUT"; fail=1; };; *) echo "FAIL F7 --doctor, a fresh event: $OUT"; fail=1;; esac
@@ -893,7 +895,7 @@ SK="$H/../skills/doctor/SKILL.md"
 # by the real interpreter with no flag ends with the not-isolated tail, and is still no FAIL (the hooks run). d3 (pins): at most eight lines, the F7 order check above passes unedited on both, no FAIL on the line.
 PL1=$(printf '%s\n' "$OUT" | head -1); PL1=${PL1%$'\r'}
 case "$PL1" in "python: FAIL"*) echo "FAIL F4 d1 doctor's python line is a FAIL through the launcher: $PL1"; fail=1;; *" · isolated") echo "PASS F4 d1 doctor through the launcher: the python line ends '· isolated' ($PL1)";; *) echo "FAIL F4 d1 doctor through the launcher: the python line has no '· isolated' tail: $PL1"; fail=1;; esac
-OUT2=$(CLAUDE_PROJECT_DIR="$PW" PYTHONUTF8=1 "$REAL" "$H/heartbeat.py" --doctor </dev/null); N2=$(printf '%s\n' "$OUT2" | wc -l)
+OUT2=$(CLAUDE_PROJECT_DIR="$PW" PYTHONUTF8=1 "$REAL" "$H/heartbeat.py" --doctor </dev/null | nt); N2=$(printf '%s\n' "$OUT2" | wc -l)
 PL2=$(printf '%s\n' "$OUT2" | head -1); PL2=${PL2%$'\r'}
 case "$PL2" in *" · not isolated (this Python did not start with -I -S: its site folders are read, and any PYTHON* variable that reaches it; the hooks still run)") echo "PASS F4 d2 doctor, started with no flag: the python line ends with the not-isolated tail";; *) echo "FAIL F4 d2 doctor, started with no flag: the python line has no not-isolated tail: $PL2"; fail=1;; esac
 case "$OUT2" in *"python: "*"plugin: smartuse "*"hooks registered: "*"SessionStart"*"heartbeat: live · last event "*"s ago"*"level: light · rules off: none"*"state folder: writable"*) ok3=1;; *) ok3=0;; esac
@@ -1789,7 +1791,7 @@ except Exception:
     rm -rf "$H2/.claude/smartuse/projects"
     for L in 225 215 200; do   # 215: a single-script run still fits (40-character marker), only a two-script command fails: the line says "some paid runs"
       pw=$(lpath $(( L - 1 - BL2 ))); fk=$(key "$pw"); sf="$H2/.claude/smartuse/projects/$fk"; mkdir -p "$sf"
-      OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+      OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
       if [ "$L" = 215 ]; then
         case "$OUT" in *"state folder: FAIL · some paid runs (two scripts in one command) cannot be counted here: its path is 215 characters"*"Windows long paths"*"delete"*"paid-runs.json"*) [ "$N" -le 8 ] && echo "PASS F3 doctor, a kept state folder of 215 characters (long paths off): FAIL says some paid runs (two scripts in one command), with its length and both ways out ($N lines)" || { echo "FAIL F3 doctor has $N lines (limit 8): $OUT"; fail=1; };; *) echo "FAIL F3 doctor, a kept state folder of 215 characters: $(printf '%s' "$OUT" | grep 'state folder')"; fail=1;; esac
       elif [ "$L" != 200 ]; then
@@ -1852,7 +1854,7 @@ def case(have_full, have_short, in_use):   # have_*: None (no folder) | "empty" 
             if have == "counter":
                 open(os.path.join(base, name, "paid-runs.json"), "w").write("{}")
     before = tree(base)
-    lines = ns["doctor_lines"](pathlib.Path(base) / in_use)
+    lines = [l for l in ns["doctor_lines"](pathlib.Path(base) / in_use) if not l.startswith("try next:")]   # 1.0.8: the try-next lines are counted apart
     return base, lines, tree(base) == before
 
 def fails(lines):
@@ -1890,10 +1892,10 @@ if [ "$NT" = 1 ]; then
     pw=$(lpath $(( 205 - 1 - BL2 ))); fk=$(key "$pw"); pr="$H2/.claude/smartuse/projects"
     sk=$(py -c "import hashlib, sys; k = sys.argv[1]; sys.stdout.write((k[-40:] + '-' + hashlib.sha1(k.encode()).hexdigest()[:12]).lstrip('-'))" "$fk" </dev/null)
     mkdir -p "$pr/$fk" "$pr/$sk"; printf '{}' > "$pr/$fk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL"*"two state folders hold"*"$fk"*"$sk"*) echo "FAIL D9 doctor named two folders with only one counter: $OUT"; fail=1;; *) echo "PASS D9 doctor, a counter in the full-key folder only: no two-counters line";; esac
     printf '{}' > "$pr/$sk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL · two state folders hold a paid counter: $fk and $sk"*"delete"*) [ "$N" -le 8 ] && echo "PASS D9 doctor, a counter in both folders: one FAIL line names both folders and the way out ($N lines)" || { echo "FAIL D9 doctor has $N lines (limit 8): $OUT"; fail=1; };; *) echo "FAIL D9 doctor, a counter in both folders: $(printf '%s' "$OUT" | grep 'state folder')"; fail=1;; esac
     [ "$(ls -A "$pr/$fk" | tr '\n' ' ')" = "paid-runs.json " ] && [ "$(ls -A "$pr/$sk" | tr '\n' ' ')" = "paid-runs.json " ] && echo "PASS D9 doctor left both folders as they were (read-only)" || { echo "FAIL D9 doctor touched the folders: $(ls -A "$pr/$fk" "$pr/$sk" | tr '\n' ' ')"; fail=1; }
     rm -rf "$H2/.claude/smartuse/projects"
@@ -1908,7 +1910,7 @@ if [ "$NT" = 1 ]; then
     rm -rf "$H2/.claude/smartuse/projects"
     pw=$(lpath $(( 239 - BL2 ))); fk=$(key "$pw"); pr="$H2/.claude/smartuse/projects"
     mkdir -p "$pr/$fk"; printf '{}' > "$pr/$fk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL"*"$fk"*"(240 characters)"*"long paths"*"delete"*) [ "$N" -le 8 ] && echo "PASS F2 h4 doctor, a real 240-character full-key folder holding a counter (long paths off): its own FAIL line names the folders, 240 characters and both ways out ($N lines)" || { echo "FAIL F2 h4 doctor has $N lines (limit 8): $OUT"; fail=1; };; *) echo "FAIL F2 h4 doctor, a counter left in a 240-character folder: $(printf '%s' "$OUT" | grep 'state folder')"; fail=1;; esac
     [ "$(ls -A "$pr" | tr '\n' ' ')" = "$fk " ] && [ "$(ls -A "$pr/$fk" | tr '\n' ' ')" = "paid-runs.json " ] && [ "$(cat "$pr/$fk/paid-runs.json")" = "{}" ] && echo "PASS F2 h4 doctor left the folders as they were (no short-key folder made, the counter untouched)" || { echo "FAIL F2 h4 doctor touched the folders: $(ls -A "$pr" "$pr/$fk" | tr '\n' ' ')"; fail=1; }
     rm -rf "$H2/.claude/smartuse/projects"
@@ -1929,14 +1931,14 @@ if [ "$NT" = 1 ]; then
     rm -rf "$pr"
     pw=$(lpath $(( 249 - BL2 ))); fk=$(key "$pw")   # h5: the full-key folder is 250 characters, its counter's path 265
     mkdir -p "$pr/$fk"; printf '{}' > "$pr/$fk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL · the paid counter is in $fk (250 characters)"*"turn Windows long paths back on"*"delete ~/.claude/smartuse/projects/$fk with rm -rf in Git Bash (Windows PowerShell 5.1 and rd left a folder that long in place)"*)
         [ "$N" -le 8 ] && echo "PASS F2 h5 doctor, a real 250-character full-key folder holding a counter (long paths off): the left-behind line names (250 characters), both ways out and rm -rf in Git Bash ($N lines)" || { echo "FAIL F2 h5 doctor has $N lines (limit 8): $OUT"; fail=1; };;
       *) echo "FAIL F2 h5 doctor, a counter left in a 250-character folder: $(printf '%s' "$OUT" | grep 'state folder')"; fail=1;; esac
     [ "$(ls -A "$pr" | tr '\n' ' ')" = "$fk " ] && [ "$(ls -A "$pr/$fk" | tr '\n' ' ')" = "paid-runs.json " ] && [ "$(cat "$pr/$fk/paid-runs.json")" = "{}" ] && echo "PASS F2 h5 doctor left the folders as they were (no short-key folder made, the counter untouched)" || { echo "FAIL F2 h5 doctor touched the folders: $(ls -A "$pr" "$pr/$fk" | tr '\n' ' ')"; fail=1; }
     sk=$(py -c "import hashlib, sys; k = sys.argv[1]; sys.stdout.write((k[-40:] + '-' + hashlib.sha1(k.encode()).hexdigest()[:12]).lstrip('-'))" "$fk" </dev/null)   # h6: the same project with a counter in the short-key folder too
     mkdir -p "$pr/$sk"; printf '{}' > "$pr/$sk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL · two state folders hold a paid counter: $fk and $sk: the paid check refuses every paid run until you delete the one that is wrong (its count and receipts go with it)"*)
         case "$OUT" in *"the paid counter is in"*) echo "FAIL F2 h6 doctor printed the left-behind line beside the two-counters line: $OUT"; fail=1;;
           *) [ "$N" -le 8 ] && echo "PASS F2 h6 doctor, a counter in both folders at 250 characters (long paths off): the two-counters line names both folders, not the left-behind one ($N lines)" || { echo "FAIL F2 h6 doctor has $N lines (limit 8): $OUT"; fail=1; };; esac;;
@@ -1945,7 +1947,7 @@ if [ "$NT" = 1 ]; then
     rm -rf "$pr"
     pw=$(lpath 255); fk=$(key "$pw"); FL=$(( BL2 + 1 + 255 ))   # h7: a 255-character key, the longest name a folder can have
     mkdir -p "$pr/$fk"; printf '{}' > "$pr/$fk/paid-runs.json"
-    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null); N=$(printf '%s\n' "$OUT" | wc -l)
+    OUT=$(HOME="$H2" CLAUDE_PROJECT_DIR="$pw" py "$H/heartbeat.py" --doctor </dev/null | nt); N=$(printf '%s\n' "$OUT" | wc -l)
     case "$OUT" in *"state folder: FAIL · the paid counter is in $fk ($FL characters)"*"delete ~/.claude/smartuse/projects/$fk with rm -rf in Git Bash"*)
         [ "${#fk}" = 255 ] && [ "$N" -le 8 ] && echo "PASS F2 h7 doctor, the longest folder that can exist (a 255-character key, $FL characters) holding a counter: the left-behind line ($N lines)" || { echo "FAIL F2 h7 key ${#fk} (wanted 255), $N lines (limit 8): $OUT"; fail=1; };;
       *) echo "FAIL F2 h7 doctor, a counter left in a 255-character-key folder: $(printf '%s' "$OUT" | grep 'state folder')"; fail=1;; esac
@@ -2167,7 +2169,7 @@ rm -f "$HOME/.claude/smartuse/plugin-root"
 LO=$(printf '{"session_id":"%s",%s}' $SA "$CMW" | bash "$LSH" 2>&1); LR=$?
 [ -z "$LO" ] && [ "$LR" = 0 ] && echo "PASS r105 M7 no plugin root found: an empty line and exit 0" || { echo "FAIL r105 M7 launcher with no root: '$LO' rc $LR"; fail=1; }
 # the doctor warns when the owner's status line still names a plugin folder, and says nothing for the launcher or no status line
-DOCM() { CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --doctor; }
+DOCM() { CLAUDE_PROJECT_DIR="$PMW" py "$H/heartbeat.py" --doctor | nt; }
 case "$(DOCM)" in *"statusline:"*) echo "FAIL r105 M7 doctor names a status line with no settings file: $(DOCM)"; fail=1;; *) echo "PASS r105 M7 doctor: no settings file, no statusline line";; esac
 printf '{"statusLine":{"type":"command","command":"bash \\"C:/x/plugins/cache/mk/smartuse/1.0.2/hooks/py.sh\\" \\"C:/x/plugins/cache/mk/smartuse/1.0.2/hooks/heartbeat.py\\" --statusline"}}' > "$HOME/.claude/settings.json"
 DM=$(DOCM); case "$DM" in *$'\n'"statusline: WARN"*"/smartuse:status install"*$'\n'"tracking: "*) [ "$(printf '%s\n' "$DM" | wc -l)" -le 8 ] && echo "PASS r105 M7 doctor warns that the status line names one plugin folder, before the tracking line, within eight lines" || { echo "FAIL r105 M7 doctor over eight lines: $DM"; fail=1; };; *) echo "FAIL r105 M7 doctor did not warn on a pinned status line: $DM"; fail=1;; esac
@@ -2204,4 +2206,115 @@ assert len(ns["state_family"](clean, base)) == 1 and ns["key_variants"](str(path
 print("ok")
 PY
 FAMR=$(bash "$H/py.sh" "$D/fam.py" "$H" "$D" </dev/null 2>&1); [ "$FAMR" = ok ] && echo "PASS 1.0.6 held-release fix: doctor's two_counters and counter_left read the 1.0.5 and the hashed folder" || { echo "FAIL 1.0.6 doctor family: $FAMR"; fail=1; }
+# ===== 1.0.8 easy mode, part 3: the one-time welcome. The first SessionStart with source "startup" after install prints ONE systemMessage (the field the user sees; additionalContext would
+# reach the model, so the model gets 0 extra tokens), four lines. A marker `welcome-shown` in the state folder is written after it went out. resume, clear, compact and fork print nothing and
+# write nothing. A state folder that cannot be written means no welcome, no crash, and never a second one.
+WSS() { # $1 = a HOME, $2 = the source -> the hook's stdout and rc, one string (HOME on the command line: this suite's own HOME is not touched)
+  printf '%s' "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"w-$2\",\"source\":\"$2\",$C}" | HOME="$1" CLAUDE_PROJECT_DIR="$PW" py "$H/heartbeat.py"; echo "rc=$?"
+}
+W1="$D/w1"; mkdir -p "$W1"
+O1=$(WSS "$W1" startup)
+case "$O1" in '{"systemMessage": "smartuse is on. '*'/smartuse:make-prompt'*'/smartuse:reply-style'*'/smartuse:doctor'*'"}'*"rc=0") echo "PASS 1.0.8 welcome: the first startup prints one systemMessage (what it does on its own, two commands, doctor), exit 0";; *) echo "FAIL 1.0.8 welcome first startup: $O1"; fail=1;; esac
+printf '%s' "$O1" | sed '$d' | py -c "import json,sys; d=json.loads(sys.stdin.read()); assert list(d)==['systemMessage'], d; m=d['systemMessage']; assert len(m.split(chr(10)))==4, m; assert all(len(s.split())<=20 for s in m.split(chr(10))), m" && echo "PASS 1.0.8 welcome: only the systemMessage field (nothing for the model), four lines, each 20 words or fewer" || { echo "FAIL 1.0.8 welcome shape: $O1"; fail=1; }
+[ -f "$W1/.claude/smartuse/welcome-shown" ] && echo "PASS 1.0.8 welcome: the marker is written after it was printed" || { echo "FAIL 1.0.8 welcome: no marker"; fail=1; }
+O1b=$(WSS "$W1" startup); O1c=$(WSS "$W1" startup)
+[ "$O1b" = "rc=0" ] && [ "$O1c" = "rc=0" ] && echo "PASS 1.0.8 welcome: every later startup prints nothing" || { echo "FAIL 1.0.8 welcome again: $O1b / $O1c"; fail=1; }
+W2="$D/w2"; mkdir -p "$W2"; bad=""
+for s in resume clear compact fork; do o=$(WSS "$W2" $s); [ "$o" = "rc=0" ] || bad="$bad $s:'$o'"; done
+[ -z "$bad" ] && [ ! -e "$W2/.claude/smartuse/welcome-shown" ] && echo "PASS 1.0.8 welcome: resume, clear, compact and fork print nothing and write no marker" || { echo "FAIL 1.0.8 welcome on other sources:$bad"; fail=1; }
+O2=$(WSS "$W2" startup); case "$O2" in '{"systemMessage": "smartuse is on. '*"rc=0") echo "PASS 1.0.8 welcome: a startup after those still gets it (they did not use it up)";; *) echo "FAIL 1.0.8 welcome after resume: $O2"; fail=1;; esac
+W3="$D/w3"; mkdir -p "$W3/.claude"; echo "x" > "$W3/.claude/smartuse"   # the state folder is a file: nothing can be written
+O3=$(WSS "$W3" startup); O3b=$(WSS "$W3" startup)
+[ "$O3" = "rc=0" ] && [ "$O3b" = "rc=0" ] && [ -f "$W3/.claude/smartuse" ] && echo "PASS 1.0.8 welcome: a state folder that cannot be written means no output, exit 0, twice in a row" || { echo "FAIL 1.0.8 welcome, unwritable: $O3 / $O3b"; fail=1; }
+W4="$D/w4"; mkdir -p "$W4/.claude/smartuse/welcome-shown"   # something already stands at the marker's path: counts as shown
+O4=$(WSS "$W4" startup); O4b=$(WSS "$W4" startup)
+[ "$O4" = "rc=0" ] && [ "$O4b" = "rc=0" ] && [ -d "$W4/.claude/smartuse/welcome-shown" ] && echo "PASS 1.0.8 welcome: a marker path that is a folder counts as shown, nothing printed, nothing replaced" || { echo "FAIL 1.0.8 welcome, marker is a folder: $O4 / $O4b"; fail=1; }
+W5="$D/w5"; mkdir -p "$W5"
+O5=$(printf '%s' "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"w-r\",\"source\":\"startup\",$C}" | HOME="$W5" CLAUDE_PLUGIN_OPTION_RULES_OFF="force-push" CLAUDE_PROJECT_DIR="$PW" py "$H/heartbeat.py"; echo "rc=$?")
+case "$O5" in '{"systemMessage": "smartuse is on. '*'\nsmartuse: rules off: force-push"}'*"rc=0") echo "PASS 1.0.8 welcome: with a rule off the one message carries both, the welcome first";; *) echo "FAIL 1.0.8 welcome + rules off: $O5"; fail=1;; esac
+# the probe: welcome_due / welcome_mark / try_next_lines called on their own, over stand-in HOMEs
+cat > "$D/wl.py" <<'PY'
+import json, os, pathlib, sys, tempfile
+src = open(os.path.join(sys.argv[1], "heartbeat.py"), encoding="utf-8").read()
+tmp = tempfile.mkdtemp(dir=sys.argv[2])
+proj = os.path.join(tmp, "proj"); os.makedirs(os.path.join(proj, ".claude"))
+os.environ["CLAUDE_PROJECT_DIR"] = proj
+ns = {"__name__": "welcome_probe", "__file__": os.path.join(sys.argv[1], "heartbeat.py")}
+exec(compile(src[:src.index("\ntry:\n    main()")], "heartbeat", "exec"), ns)
+def home(name):
+    h = os.path.join(tmp, name); os.makedirs(h); ns["HOME"] = pathlib.Path(h); return h
+def tree(h):
+    return sorted(os.path.relpath(os.path.join(r, f), h) for r, ds, fs in os.walk(h) for f in fs + ds)
+res = []
+def check(label, cond):
+    if not cond: res.append(label)
+# welcome_due and welcome_mark
+h = home("fresh"); os.makedirs(os.path.join(h, ".claude", "smartuse"))
+check("due on a fresh writable folder", ns["welcome_due"]() is True)
+check("the probe leaves nothing behind", tree(h) == [".claude", os.path.join(".claude", "smartuse")])
+ns["welcome_mark"](); m = os.path.join(h, ".claude", "smartuse", "welcome-shown")
+check("marker written", os.path.isfile(m) and open(m).read().startswith("shown "))
+first = open(m).read(); ns["welcome_mark"]()
+check("a second mark neither raises nor rewrites", open(m).read() == first and ns["welcome_due"]() is False)
+h = home("file"); os.makedirs(os.path.join(h, ".claude")); open(os.path.join(h, ".claude", "smartuse"), "w").write("x")
+check("a state folder that is a file: not due", ns["welcome_due"]() is False)
+ns["welcome_mark"](); check("and marking it does not raise", tree(h) == [".claude", os.path.join(".claude", "smartuse")])
+h = home("none")
+check("no ~/.claude at all: due is False or True without raising", ns["welcome_due"]() in (True, False))
+# try_next_lines
+S, T, M = "/smartuse:status install", "track: docs/track", "/smartuse:make-prompt"
+def want(lines, *keys):
+    return len(lines) == len(keys) and all(k in l and l.startswith("try next: ") for l, k in zip(lines, keys))
+h = home("empty"); before = tree(h)
+lines = ns["try_next_lines"](proj)
+check("nothing set up: three lines, status line, track, make-prompt, in that order: %s" % lines, want(lines, S, T, M))
+check("read only: the HOME is as it was", tree(h) == before)
+check("the track line says it is typed in the user's own terminal", "your own terminal" in lines[1])
+os.makedirs(os.path.join(h, ".claude"))
+json.dump({"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh"}}, open(os.path.join(h, ".claude", "settings.json"), "w"))
+lines = ns["try_next_lines"](proj); check("status line set (the launcher): only track and make-prompt: %s" % lines, want(lines, T, M))
+for other in ("echo hi", "bash ~/.claude/statusline.sh"):
+    json.dump({"statusLine": {"type": "command", "command": other}}, open(os.path.join(h, ".claude", "settings.json"), "w"))
+    lines = ns["try_next_lines"](proj); check("another tool's status line (%s) does not count: %s" % (other, lines), want(lines, S, T, M))
+os.remove(os.path.join(h, ".claude", "settings.json"))
+json.dump({"statusLine": {"type": "command", "command": "bash -p /x/hooks/heartbeat.py --statusline"}}, open(os.path.join(proj, ".claude", "settings.json"), "w"))
+lines = ns["try_next_lines"](proj); check("a status line in the project's settings counts: %s" % lines, want(lines, T, M))
+os.remove(os.path.join(proj, ".claude", "settings.json"))
+open(os.path.join(proj, ".claude", "smartuse.local.md"), "w").write("track: docs/track\n")
+lines = ns["try_next_lines"](proj); check("track on in the adapter: no track line: %s" % lines, want(lines, S, M))
+os.remove(os.path.join(proj, ".claude", "smartuse.local.md"))
+os.makedirs(os.path.join(h, ".claude", "smartuse"))
+led = os.path.join(h, ".claude", "smartuse", "ledger.jsonl")
+open(led, "w").write(json.dumps({"skill": "run-plan", "task": "make-prompt notes"}) + "\nnot json make-prompt\n")
+lines = ns["try_next_lines"](proj); check("a ledger with only other skills (and a bad line that names it): make-prompt line stays: %s" % lines, want(lines, S, T, M))
+open(led, "a").write(json.dumps({"skill": "make-prompt", "task": "x", "mode": "quick"}) + "\n")
+lines = ns["try_next_lines"](proj); check("one make-prompt run in the ledger: no make-prompt line: %s" % lines, want(lines, S, T))
+# everything set up
+json.dump({"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh"}}, open(os.path.join(h, ".claude", "settings.json"), "w"))
+open(os.path.join(proj, ".claude", "smartuse.local.md"), "w").write("track: docs/track\n")
+before = tree(h)
+check("everything set up: no line at all", ns["try_next_lines"](proj) == [])
+check("doctor_lines then holds no try next line, and the home is as it was", not [l for l in ns["doctor_lines"](pathlib.Path(h) / ".claude" / "smartuse" / "projects" / "k", project=proj) if l.startswith("try next:")] and tree(h) == before)
+print("ok" if not res else "; ".join(res))
+PY
+WLR=$(py "$D/wl.py" "$H" "$D" </dev/null 2>&1 | tail -3); [ "$WLR" = ok ] && echo "PASS 1.0.8 welcome_due, welcome_mark and try_next_lines: each case (unwritable, marker, order, each thing set, all set, read only)" || { echo "FAIL 1.0.8 probe: $WLR"; fail=1; }
+# ===== 1.0.8 easy mode, part 2: doctor ends with up to three `try next:` lines, one per thing not set up yet, each with its exact command, and none when all is set. Read only.
+W6="$D/w6"; mkdir -p "$W6"; P6="$D/proj6"; mkdir -p "$P6"
+DOC6=$(HOME="$W6" CLAUDE_PROJECT_DIR="$(wp "$P6")" py "$H/heartbeat.py" --doctor </dev/null); TN6=$(printf '%s\n' "$DOC6" | grep -c '^try next:')
+case "$DOC6" in *$'\n'"try next: no smartuse status line yet. Type /smartuse:status install"*$'\n'"try next: track is off in this repo"*"mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md"*$'\n'"try next: no make-prompt run yet. Type /smartuse:make-prompt <one line about the work>") [ "$TN6" = 3 ] && [ "$(printf '%s\n' "$DOC6" | tail -3 | grep -c '^try next:')" = 3 ] && echo "PASS 1.0.8 doctor: nothing set up: three try-next lines, last, in order, each with its command" || { echo "FAIL 1.0.8 doctor try-next count: $TN6"; fail=1; };; *) echo "FAIL 1.0.8 doctor try-next text: $DOC6"; fail=1;; esac
+[ ! -e "$W6/.claude" ] && echo "PASS 1.0.8 doctor stays read only: it made no ~/.claude folder and no file" || { echo "FAIL 1.0.8 doctor made files: $(find "$W6" | head)"; fail=1; }
+W7="$D/w7"; mkdir -p "$W7/.claude/smartuse" "$P6/.claude"
+printf '%s\n' '{"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh"}}' > "$W7/.claude/settings.json"
+printf '%s\n' '{"skill": "make-prompt", "task": "yk", "mode": "quick"}' > "$W7/.claude/smartuse/ledger.jsonl"
+printf '%s\n' 'track: docs/track' > "$P6/.claude/smartuse.local.md"
+HOME="$W7" py -c "pass" </dev/null   # the launcher remembers its interpreter in an existing ~/.claude/smartuse on its first start: let it, so the snapshot below is of doctor's own doing
+SN7=$(cd "$W7" && find . | sort | tr '\n' ' ')
+DOC7=$(HOME="$W7" CLAUDE_PROJECT_DIR="$(wp "$P6")" py "$H/heartbeat.py" --doctor </dev/null)
+case "$DOC7" in *"try next:"*) echo "FAIL 1.0.8 doctor, all set up, still a try-next line: $DOC7"; fail=1;; *"python: "*"tracking: "*) echo "PASS 1.0.8 doctor: status line, track and a make-prompt run all set: no try-next line";; *) echo "FAIL 1.0.8 doctor all set: $DOC7"; fail=1;; esac
+[ "$(cd "$W7" && find . | sort | tr '\n' ' ')" = "$SN7" ] && echo "PASS 1.0.8 doctor, all set: the HOME holds the same files after the run (read only)" || { echo "FAIL 1.0.8 doctor changed the HOME: was $SN7, now $(cd "$W7" && find . | sort | tr '\n' ' ')"; fail=1; }
+printf '%s\n' '{"skill": "run-plan", "task": "yk"}' > "$W7/.claude/smartuse/ledger.jsonl"
+DOC8=$(HOME="$W7" CLAUDE_PROJECT_DIR="$(wp "$P6")" py "$H/heartbeat.py" --doctor </dev/null)
+[ "$(printf '%s\n' "$DOC8" | grep -c '^try next:')" = 1 ] && case "$DOC8" in *$'\n'"try next: no make-prompt run yet."*) echo "PASS 1.0.8 doctor: only the make-prompt line when only that is missing";; *) echo "FAIL 1.0.8 doctor one line: $DOC8"; fail=1;; esac || { echo "FAIL 1.0.8 doctor one line count: $DOC8"; fail=1; }
+SK="$H/../skills/doctor/SKILL.md"
+grep -q 'try next:' "$SK" && grep -q 'not one of the five' "$SK" && echo "PASS 1.0.8 doctor skill: tells Claude to copy the try next: lines as they are, not counted in the five" || { echo "FAIL 1.0.8 doctor skill text"; fail=1; }
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

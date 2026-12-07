@@ -16,6 +16,22 @@
 - **A heartbeat.** One line says whether Claude is working, waiting on an agent, waiting on you, or stalled (`status`).
 - **Nothing lost to a compaction.** After a long chat is shrunk to a summary, the job's files are reopened before anything is sent (`recall`). If you switch it on, every idea you give is kept and filed (`track`).
 
+## Which one do I use?
+
+| You want… | Type this |
+| --- | --- |
+| A big job turned into a ready kickoff from one rough line | `/smartuse:make-prompt <one line about the work>` |
+| A written plan run, with a model chosen for each step | `/smartuse:run-plan <task.md> --routing safe` |
+| To know if Claude is still working, waiting or stuck | `/smartuse:status` (and `/smartuse:status install` for the status line) |
+| To check that smartuse is working | `/smartuse:doctor` |
+| Replies that are shorter, simpler or more technical | `/smartuse:reply-style` |
+| What a run cost, and each plan step's model and tokens | `/smartuse:ledger`, then `/smartuse:receipts` |
+| Every idea you give kept and filed | In your own terminal in the repo: `mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md` (see [Memory that survives](#memory-that-survives-track-opt-in)) |
+| Feature docs updated after your own commit | `/smartuse:living-docs <task-folder> <commit>` |
+| A command a guard blocked, and you want it to run | `! <command>` in the chat, or `/plugin configure smartuse@smartuse` and add the rule to Rules off |
+
+Nothing to type for the rest: the guards, `recall` and the heartbeat run on their own.
+
 ![demo: one line in, kickoff out, the receipts table](docs/media/demo.gif)
 <p align="center"><sub>Replay of the real 2026-10-21 bench run (<code>bench/results-example/2026-10-21-csv-export/</code>); rendered from the captured output by <code>scripts/render-demo.py</code>, nothing mocked.</sub></p>
 
@@ -106,7 +122,7 @@ echo '.claude/*.local.md' >> .gitignore
 
 ### Proof it is on: `doctor`
 **Problem.** "Is smartuse working?"
-**What you see.** `/smartuse:doctor` checks Python, the registered hooks, the heartbeat, `bash-guard` and `file-guard`, each PASS or FAIL with the fix, plus the guard level and any rules switched off. Claude tries one harmless canary per guard; a live guard denies it. Since 0.7.9 a last line `!-line guard:` says whether a skill's `!` lines reach the guard (`live`, `not live` or `unclear`). Since 0.8.0 a `tracking:` line says `off`, `on`, `PASS` or `FAIL`. 0 model tokens to compute; it makes two harmless denied calls, which show as denials in logs.
+**What you see.** `/smartuse:doctor` checks Python, the registered hooks, the heartbeat, `bash-guard` and `file-guard`, each PASS or FAIL with the fix, plus the guard level and any rules switched off. Claude tries one harmless canary per guard; a live guard denies it. Since 0.7.9 a last line `!-line guard:` says whether a skill's `!` lines reach the guard (`live`, `not live` or `unclear`). Since 0.8.0 a `tracking:` line says `off`, `on`, `PASS` or `FAIL`. Since 1.0.8 it ends with up to three `try next:` lines, one for each thing not set up yet (the status line, `track`, a first `make-prompt`), each with its command. 0 model tokens to compute; it makes two harmless denied calls, which show as denials in logs.
 **Switch.** Run it whenever nothing seems to happen.
 
 ## Honest limits

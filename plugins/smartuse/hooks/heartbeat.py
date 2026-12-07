@@ -72,6 +72,8 @@ The owner's switches (0.6.1 F5b): SessionStart stores `config` {strict, rules_of
 texts as this hook sees them (None = not set). While valid rule names are off and strict is not on (a strict text that is not off /
 false / no / 0 counts as strict), --line ends " · N rule(s) off" and SessionStart prints one {"systemMessage": "smartuse: rules off: a, b"}
 (not for source "compact"). Unknown names and the floor rules do not count. This is the one thing a hook run prints.
+1.0.8: the first SessionStart with source "startup" after install also prints a four-line welcome in that same systemMessage (shown to the user, never
+to the model), once ever: the marker ~/.claude/smartuse/welcome-shown is written after the text went out; a folder that cannot be written skips it.
 Never blocks a turn. Any error -> exit 0 silently (a heartbeat must never stop the work).
 """
 import json, os, sys, re, time, datetime, pathlib, posixpath, stat
@@ -613,8 +615,41 @@ def on_event():
                     msg = ("smartuse: rules off: " + ", ".join(off)) if off else ""
         finally:
             unlock(fd)
+        shown = False
+        if ev == "SessionStart" and data.get("source") == "startup" and welcome_due():   # 1.0.8: once ever, on a new session only
+            msg, shown = WELCOME + ("\n" + msg if msg else ""), True
         if msg:
             print(json.dumps({"systemMessage": msg}))
+            sys.stdout.flush()
+        if shown:
+            welcome_mark()   # only after the text went out
+    except Exception:
+        pass
+
+
+# 1.0.8: the one-time welcome. `systemMessage` is shown to the user and never reaches the model (additionalContext does), so it costs 0 model tokens.
+WELCOME = ("smartuse is on. It denies dangerous shell commands and has Claude reopen your job's files after a compaction.\n"
+           "Type /smartuse:make-prompt <one line> when you have a big job and want a ready kickoff.\n"
+           "Type /smartuse:reply-style when Claude's replies are too long or too technical.\n"
+           "Type /smartuse:doctor to check that smartuse is working.")
+WELCOME_MARK = "welcome-shown"
+
+
+def welcome_due():
+    """True when the welcome has never been shown: no marker in ~/.claude/smartuse and the folder can take one (a probe file is made and removed).
+    A folder that cannot be written, or a marker path that exists as anything at all, says False: no welcome, never a second one."""
+    try:
+        base = HOME / ".claude" / "smartuse"
+        return not os.path.lexists(base / WELCOME_MARK) and can_write(base)[0]
+    except Exception:
+        return False
+
+
+def welcome_mark():
+    """Write the marker, after the welcome was printed; exclusive create, so two sessions starting together cannot both write it. Never raises."""
+    try:
+        with open(HOME / ".claude" / "smartuse" / WELCOME_MARK, "x", encoding="utf-8") as fh:
+            fh.write("shown " + iso(utcnow()) + "\n")
     except Exception:
         pass
 
@@ -1051,7 +1086,8 @@ def can_write(d):
 def doctor_lines(sdir, now=None, project=None):
     """--doctor: at most eight lines, read-only (the one write is the throwaway file of can_write). A failing line says FAIL and carries its fix.
     python · plugin (plugin.json beside this file's folder, no import) · hooks registered (hooks.json) · heartbeat (age of status.json's
-    `updated`) · level, rules off and unknown names (status.json's stored `config`) · state folder."""
+    `updated`) · level, rules off and unknown names (status.json's stored `config`) · state folder. 1.0.8: then up to three `try next:` lines (try_next_lines),
+    on top of the eight, for what is not set up yet."""
     now = now or utcnow()
     out = []
     v = sys.version_info
@@ -1101,7 +1137,59 @@ def doctor_lines(sdir, now=None, project=None):
     if sl:
         out.append(sl)
     out.append(tracking_line(track_sdir(project)))
+    out.extend(try_next_lines(project))
     return out
+
+
+def has_statusline(project):
+    """1.0.8: True when the user settings file, or the project's settings.json / settings.local.json, has a statusLine command that runs smartuse
+    (the launcher statusline.sh, or heartbeat.py named directly). Read only."""
+    files = [HOME / ".claude" / "settings.json"]
+    if project is not None:
+        files += [pathlib.Path(project) / ".claude" / "settings.json", pathlib.Path(project) / ".claude" / "settings.local.json"]
+    for f in files:
+        sl = (read_dict(f) or {}).get("statusLine")
+        cmd = sl.get("command") if isinstance(sl, dict) else None
+        if isinstance(cmd, str) and ("smartuse/statusline.sh" in cmd.replace("\\", "/") or "heartbeat.py" in cmd):
+            return True
+    return False
+
+
+def ran_skill(skill):
+    """1.0.8: True when ledger.jsonl (one JSON object a line, `skill` = the skill's name, see ledger.py) holds a run of `skill`. Read only. A ledger that cannot be
+    read counts as yes (unknown is not a nag); no ledger yet counts as no."""
+    try:
+        with open(HOME / ".claude" / "smartuse" / "ledger.jsonl", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if skill in line:
+                    try:
+                        d = json.loads(line)
+                    except Exception:
+                        continue
+                    if isinstance(d, dict) and d.get("skill") == skill:
+                        return True
+        return False
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True
+
+
+def try_next_lines(project):
+    """1.0.8: up to three `try next:` lines, one for each of these not set up yet, each with its exact command: the status line, track in this repo, a
+    first make-prompt run. Read only, 0 model tokens; nothing when all three are set up. Not one of doctor's five checks."""
+    out = []
+    try:
+        if not has_statusline(project):
+            out.append("try next: no smartuse status line yet. Type /smartuse:status install and paste the line it prints into your settings")
+        if track_sdir(project) is None:
+            out.append("try next: track is off in this repo (it keeps every idea you give; its digest adds up to 9,000 characters at each session start). Type in your own terminal: "
+                       "mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md && echo '.claude/*.local.md' >> .gitignore")
+        if not ran_skill("make-prompt"):
+            out.append("try next: no make-prompt run yet. Type /smartuse:make-prompt <one line about the work>")
+    except Exception:
+        pass
+    return out[:3]
 
 
 def statusline_warn():
