@@ -486,14 +486,14 @@ out=$(printf '%s' "$ERR" | env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" "$
 out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/repo/docs/x.md","content":"x"}}' | env CLAUDE_PLUGIN_OPTION_STRICT=true bash "$H/py.sh" "$H/file-guard.py" 2>/dev/null)
 [ -z "$out" ] && echo "PASS F6 strict: an ordinary write is still allowed, nothing printed" || { echo "FAIL F6 strict ordinary write: '${out:0:200}'"; fail=1; }
 # --- 0.6.1 F7: the doctor's canary. A write to ~/.claude/smartuse/doctor-canary is denied with a reason that says the guard is live and the level;
-# a sibling file is not (the same folder is otherwise open: only the adapter, the pins and the launcher's file are human-only).
+# a sibling file is not the canary (since 1.0.7 the whole state tree is closed to tools, see the 1.0.7 block below).
 out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/doctor-canary","content":"canary"}}' | env -u CLAUDE_PLUGIN_OPTION_STRICT bash "$H/py.sh" "$H/file-guard.py")
 case "$out" in *'"permissionDecision": "deny"'*"file-guard: doctor canary"*"the guard is live"*"light"*) echo "PASS F7 the canary file is denied: doctor canary, the guard is live, the level (light)";; *) echo "FAIL F7 canary deny: '${out:0:200}'"; fail=1;; esac
-chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/doctor-canary2","content":"x"}}' "F7 a sibling of the canary file (doctor-canary2) is not the canary"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/doctor-canary2","content":"x"}}' "F7 a sibling of the canary file (doctor-canary2) is denied as a record of the hooks (1.0.7), not as the canary"
 # --- 0.7.0 F9: the paid counter and the session transcripts are the owner's. The counter (~/.claude/smartuse/projects/<key>/paid-runs.json), its lock
 # (paid-runs.lock) and its claim markers (paid.<tool_use_id>.done) decide how many paid runs are left; a transcript (~/.claude/projects/**/*.jsonl, a
 # subagent's included) is what the paid check reads to find the owner's "go" and "test ok". Claude may not write either. Not caught: a memory .md
-# beside the transcripts, receipts.jsonl and the ledger's receipt.<agent>.done markers in the state folder.
+# beside the transcripts (receipts.jsonl and the receipt.<agent>.done markers were not caught before 1.0.7; they are now, see below).
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.json","content":"{}"}}' "F9 Write the paid counter"
 chk deny  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.json","old_string":"\"used\": 1","new_string":"\"used\": 0"}}' "F9 Edit the paid counter (used 1 -> 0)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.lock","content":""}}' "F9 Write the counter's lock"
@@ -509,8 +509,26 @@ chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/proje
 chk allow '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/memory/MEMORY.md","old_string":"a","new_string":"b"}}' "F9 Edit MEMORY.md beside the transcripts"
 # 1.0.6: a tool writes only into a state folder that exists (these two use a real folder under the temp HOME; ~ is that HOME); it never makes one
 mkdir -p "$HOME/.claude/smartuse/projects/k1"
-chk allow '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipts.jsonl","content":"x"}}' "F9 Write receipts.jsonl in the state folder"
-chk allow '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipt.agent1.done","content":""}}' "F9 Write the ledger's receipt.<agent>.done marker"
+# 1.0.7 (audit finding 12): the hooks' own records are closed to tools too (they were open before): receipts.jsonl and the ledger's receipt.<agent>.done marker flip from allow to deny
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipts.jsonl","content":"x"}}' "1.0.7 Write receipts.jsonl in the state folder"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipt.agent1.done","content":""}}' "1.0.7 Write the ledger's receipt.<agent>.done marker"
+# 1.0.7: every record the hooks keep, by Write, Edit and MultiEdit; and what stays open
+for f in routing.json pending.json pending.123.claimed receipts.jsonl inbox-2026-12.jsonl inbox.jsonl inbox-index.json inbox.lock track.json track-block.json track-pass.json status.json status-abc.json status.lock wait.json wait-block.json recall.json proposed.jsonl runs/r1/units.json; do
+  for t in Write Edit MultiEdit; do
+    chk deny '{"tool_name":"'$t'","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/'$f'","content":"x","old_string":"a","new_string":"b"}}' "1.0.7 $t $f in the state folder"
+  done
+done
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/ledger.jsonl","content":"x"}}' "1.0.7 Write the ledger"
+chk deny  '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/smartuse/statusline.sh","old_string":"a","new_string":"b"}}' "1.0.7 Edit the status-line launcher"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"C:\\Users\\u\\.claude\\smartuse\\projects\\k1\\receipts.jsonl","content":"x"}}' "1.0.7 Write receipts.jsonl with backslashes"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"C:\\Users\\u\\.Claude\\SmartUse\\Projects\\k1\\ROUTING.JSON","content":"x"}}' "1.0.7 Write routing.json in mixed case"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/x/../routing.json","content":"x"}}' "1.0.7 Write routing.json through x/.."
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude./smartuse /projects/k1/routing.json","content":"x"}}' "1.0.7 Write routing.json with Windows trailing dot and space on the folders"
+chk allow '{"tool_name":"Write","tool_input":{"file_path":"/repo/docs/smartuse/routing.json","content":"x"}}' "1.0.7 a routing.json under a repo folder named smartuse is not the state tree"
+chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse-backup/receipts.jsonl","content":"x"}}' "1.0.7 a folder that only starts with smartuse is not the state tree"
+chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/proj/receipts.jsonl","content":"x"}}' "1.0.7 receipts.jsonl outside the state tree"
+out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/routing.json","content":"x"}}' | bash "$H/py.sh" "$H/file-guard.py")
+case "$out" in *"hooks' own records"*"ledger.py --put"*) echo "PASS 1.0.7 the deny names the safe route (ledger.py --put)";; *) echo "FAIL 1.0.7 deny reason: '${out:0:200}'"; fail=1;; esac
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/x","content":"x"}}' "1.0.6 Write into a hashed state folder that does not exist (would make it)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app/x","content":"x"}}' "1.0.6 Write into a new key folder that does not exist (would make it)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~\\.claude\\smartuse\\projects\\home-yk-my-app\\x","content":"x"}}' "1.0.6 the same with backslashes"

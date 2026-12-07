@@ -53,6 +53,9 @@ HEREDOC_DELIM_MAX = 64   # longest heredoc delimiter the opener scan is run on: 
 # the heads of the rules that were split out of a parent rule in 0.6.1 (the parent's own pattern is unchanged but for the moved alternative)
 _READER = (r"\b(cat|less|more|head|tail|sed|awk|grep|strings|base64|xxd|cp|scp|rsync|curl|python3?|node|tee|jq|find|type)\b[^;&|]*")
 _GIT_PUSH = r"\bgit\b(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b[^;&|]*"
+# 1.0.7 git-discard: `git`, at most 6 options before the subcommand (-C dir, -c k=v), the blank before it; and a lone `.` word (the whole tree), as the last thing a command names
+_GD = r"(?<![\w.-])git(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?){0,6}\s+"
+_GD_DOT = r"\s\./?(?=[\s;&|)\"']|$)"
 # 0.7.0 F7: the download cmdlets, their aliases and the .NET download methods, as a word (ps-download-exec). Every gap after them is bounded, so a dense run of them costs linear time.
 _PS_DL = r"(?<![\w-])(?:invoke-webrequest|invoke-restmethod|start-bitstransfer|iwr|irm|curl|wget|downloadstring|downloaddata)(?![\w-])"
 
@@ -173,14 +176,19 @@ RULES = [
      r"[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s/\\;&|\"'<>),]{0,200}\*[^\s/\\;&|\"'<>),]{0,200}(?=[\s\"';&|<>),]|$))"
-     r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$))"
+     r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$)"
+     # 1.0.7 (audit finding 12): anything below the folder: the hooks' own records (routing.json, receipts.jsonl, the inbox files, ledger.jsonl, track.json,
+     # status*.json, wait.json, the pending claims, runs/, statusline.sh) are written by the hooks and the skills' own commands (ledger.py --put), never by a
+     # shell word that names them by path. A reader (cat, ls, jq, grep, a copy FROM it) is still waived. The bare names stay free: `--put routing.json` names no path.
+     r"|[/\\]+[^\s;&|\"'<>),])"
      # 1.0.6: a command that MAKES a folder (mkdir, md, install, New-Item, ni, or cp / rsync with --parents / --mkpath) and names a path below a key under
      # projects (…/projects/<key>/x) would make a new key folder: a made folder beside the one that holds the paid-run count restarts the count. The key
      # folder is never made by the shell; the hooks make it. A file written into a folder that exists is not matched.
      r"|(?<![\w.-])(?:mkdir|md|install|new-item|ni)(?![\w-])[^;&|\n]{0,400}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]"
      r"|(?<![\w.-])(?:cp|rsync|ditto)(?![\w-])[^;&|\n]{0,200}?--(?:parents|mkpath)(?![\w-])[^;&|\n]{0,200}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]",
      "owner-only folder (a smartuse state folder holds the paid-run count): the shell may list it, read it and copy from it, nothing else. "
-     "Anything else is the owner's: they type ! <command>, or run it in their own terminal."),
+     "Anything else is the owner's: they type ! <command>, or run it in their own terminal. "
+     "The hooks' own records (routing, receipts, inbox, status, counters) are written by the skills' own command (ledger.py --put / --unit / --run), never by hand."),
     # settings-staged (0.7.8 F2): a file named settings.json or settings.local.json put into a .claude folder without writing the two as one path (`cp
     # /tmp/settings.json .claude/`) replaces the settings file, and with it the guards' switches; settings-file needs `.claude/` written before the name. A
     # new entry, appended: the 21 above are not edited. Three alternatives, read as typed, each ending in a lookahead so that the match is one word and the
@@ -196,11 +204,24 @@ RULES = [
      r"(?=[\s\S]{0,400}?(?P<sc>(?<![\w.-])settings(?:\.local)?\.json(?![\w-]|\.\w)))",
      "a Claude Code settings file is not copied, moved or linked into a .claude folder from the shell: use the Edit tool on .claude/settings.json, which is checked value by value. "
      "Anything else is the owner's: they type ! <command>, or run it in their own terminal. To read one after a folder change, name it by its path."),
+    # git-discard (1.0.7): the git twin of svn-revert, a new entry appended (the 20 above are not edited). The commands that throw away uncommitted work: reset --hard
+    # (any ref), clean with -f and -d or -x (any spelling: -fd, -df, -fdx, -f -d, --force; a dry run, -n / --dry-run, is not), checkout . / checkout -- . (a ref
+    # may stand before), restore . (not --staged alone: that only unstages; --staged with --worktree is a discard), stash drop and stash clear. Read as typed,
+    # like svn-revert: the text of a message that names one is denied too. git options before the subcommand (-C dir, -c k=v) are read, at most 6. Every gap is bounded: linear.
+    (_GD + r"reset(?![\w-])[^;&|\n]{0,300}?\s--hard(?![\w-])"
+     r"|" + _GD + r"clean(?![\w-])(?![^;&|\n]{0,300}?\s(?:--dry-run|-[a-z]*n[a-z]*)(?![\w-]))"
+     r"(?=[^;&|\n]{0,300}?\s(?:--force|-[a-z]*f[a-z]*)(?![\w-]))(?=[^;&|\n]{0,300}?\s-[a-z]*[dx][a-z]*(?![\w-]))"
+     r"|" + _GD + r"checkout(?![\w-])(?:\s+[^\s;&|]+){0,3}?" + _GD_DOT +
+     r"|" + _GD + r"restore(?![\w-])(?=[^;&|\n]{0,300}?" + _GD_DOT + r")(?:(?![^;&|\n]{0,300}?\s(?:--staged|-[a-z]*(?-i:S))(?![\w-]))"
+     r"|(?=[^;&|\n]{0,300}?\s(?:--worktree|-[a-z]*(?-i:W))(?![\w-])))"
+     r"|" + _GD + r"stash\s+(?:drop|clear)(?![\w-])",
+     "git reset --hard / clean -fd / checkout . / restore . / stash drop / stash clear — uncommitted work would be lost: `git stash` first, "
+     "or the owner types ! <command>"),
 ]
 # One name per rule, same length and same order as RULES (a test pins it). A rule is changed by its name, never by its position.
 RULE_NAMES = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open", "credential-file", "secrets-dir", "claude-json",
               "sql-destructive", "force-push", "force-with-lease", "human-only", "fake-tty", "trust-pin", "svn-revert", "config-switch",
-              "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder", "settings-staged")
+              "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder", "settings-staged", "git-discard")
 # 0.7.0 F3: the checks that are not RULES entries, one name each (V4). `paid` runs last in _main(); light can name it in Rules off (it is
 # not on the FLOOR); every reason of it ends [rule paid]. RULE_NAMES keeps the length of RULES.
 GATE_NAMES = ("paid",)
@@ -1946,13 +1967,10 @@ def _of_chain(parts):
         if dots[i] or dots[s] or not _of_could(inf[i], ".claude") or not _of_could(inf[s], "smartuse"):
             continue
         cnt = (not _of_weak(inf[i])) + (not _of_weak(inf[s]))
-        if suf[s + 1] or s + 1 == n:
-            if cnt == 2:
-                return True
-        elif _of_could(inf[s + 1], "projects"):
-            cnt += not _of_weak(inf[s + 1])
-            if cnt >= 2 and (n - s - 1 <= 2 or _OF_WILD.search(parts[s + 3])):
-                return True
+        if cnt == 2:   # 1.0.7: .claude and smartuse both named: whatever follows (nothing, projects, a key, a record file, a folder of it) is in the state tree
+            return True
+        if not suf[s + 1] and s + 1 < n and _of_could(inf[s + 1], "projects") and cnt + (not _of_weak(inf[s + 1])) >= 2:   # one of the two is a variable: projects must be a name of its own
+            return True
     return False
 
 
@@ -2174,6 +2192,7 @@ def _ss_part(p):
 SS_ALT_MAX = 32      # 1.0.4 fix round: the alternatives a word's brace expansion may have (more: the word is read by its fragments, see _ss_over)
 SS_ALT_LEN = 400     # and the longest word that is expanded at all (longer: read by its fragments, like too many)
 _SS_ALT_CACHE = {}
+_SS_GLOB = re.compile(r"[*?\[]")   # 1.0.7: a glob character of a word (see _ss_self)
 _SS_SEQ = re.compile(r"[^,{}]*\.\.[^,{}]*")   # a sequence ({1..3}, {s..t}): any text
 
 
@@ -2408,7 +2427,9 @@ def _ss_self(w, strict=False):
     (`{settings.json,.claude}`). Held before release by a security review: also (not `strict`) a group with an unknown alternative (`{$D,b}`, `{*,b}`) or one that could be
     a .claude folder (`{.claude,y}`), as 1.0.0 read every brace group."""
     if "{" not in w:
-        return _ss_child1(w) and _ss_last1(w, False)
+        # 1.0.7: a glob (`*`, `?`, `[..]`) in a word whose parent could be .claude and whose last part could be a settings name (`.claud?/settings.json`, `.claude/sett*`,
+        # `.cl*/settings.local.json`, `[.]claude/settings.json`, `.claude/settings.?son`): the shell may expand it to the settings file. A literal path is settings-file's.
+        return _ss_child1(w) and (_ss_last1(w, False) or _SS_GLOB.search(w) is not None)
     alts = _ss_alts(w)
     if not isinstance(alts, list):
         lw = w.lower()
@@ -2506,7 +2527,7 @@ def _ss_hits(vals, first, stop=False, redirs=(), depth=0, ends=None, raws=None):
                     if stop:
                         return out
     for k, r in enumerate(redirs):   # a redirect target: after a folder change into .claude any settings name; 1.0.4 fix round: a brace word that is itself the file in a .claude folder (`> {y,.claude}/settings.json`) at any time
-        if (top and _ss_name(r)) or ("{" in r and _ss_name(r, True) and _ss_self(r, True)):
+        if (top and _ss_name(r)) or (("{" in r or _SS_GLOB.search(r)) and _ss_name(r, True) and _ss_self(r, True)):   # 1.0.7: a glob target (`> .claud?/settings.json`) too
             out.append((-1, k, True))
             if stop:
                 return out

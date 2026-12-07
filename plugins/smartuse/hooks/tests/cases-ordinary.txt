@@ -179,3 +179,10 @@ allow|||B|||coproc JOB { git status; }
 allow|||B|||x=$(ls); { echo "$x"; }
 allow|||B|||if [ -f a ]; then { cat a; }; fi
 allow|||B|||{ npm test || true; } 2>&1 | tail -5
+# 1.0.7: everyday git that the new git-discard rule must leave alone (reset to a commit and keep the files, one file back, a restore of one file, a dry run, a stash)
+allow|||B|||git reset HEAD~1
+allow|||B|||git checkout -- src/app.py
+allow|||B|||git restore README.md
+allow|||B|||git clean -n
+allow|||B|||git stash
+allow|||B|||git stash pop

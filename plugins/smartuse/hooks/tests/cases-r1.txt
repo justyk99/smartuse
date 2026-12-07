@@ -194,8 +194,8 @@ allow|||B|||cd ~/.claude && ls smartuse/projects/k
 allow|||B|||cd ~/.claude && cat settings.local.md
 allow|||B|||cd ~/.claude && ls
 allow|||B|||cd ~/.claude && cp x.md output-styles/
-allow|||B|||cd ~/.claude/smartuse/projects/k/runs && ls
-allow|||B|||cd ~/.claude/smartuse/projects/k/runs && cat a.json
+deny|||B|||cd ~/.claude/smartuse/projects/k/runs && ls
+deny|||B|||cd ~/.claude/smartuse/projects/k/runs && cat a.json
 allow|||B|||cp -r ~/.claude /tmp/backup/
 allow|||B|||cp -r ~/.claude/skills /tmp/backup/
 allow|||B|||mv x.md ~/.claude/output-styles/
@@ -228,7 +228,7 @@ deny|||P|||Copy-Item -LiteralPath C:\tmp\snap\smartuse -Destination $HOME\.claud
 deny|||P|||Copy-Item -Path C:\tmp\snap\smartuse -Destination $HOME\.claude\CLAUDE~1 -Recurse
 deny|||BM|||ls ~/.claude/smartuse/projects/k; cp -r /tmp/snap ~/.claude/smart"use"/projects/k
 deny|||BM|||ls ~/.claude/smartuse > ~/.claude/smart*/projects/k
-allow|||B|||echo x | tee ~/.claude/smartuse/projects/{p..p}/k
+deny|||B|||echo x | tee ~/.claude/smartuse/projects/{p..p}/k
 deny|||BM|||cd ~/.claude/smartuse/projects/k/runs && echo x > ../paid-runs.json
 deny|||BM|||pushd ~/.claude/ ; cp -r /tmp/snap smartuse/projects/k
 deny|||BM|||cd "$HOME/.claude" && cp -r /tmp/snap ./smartuse/projects/k

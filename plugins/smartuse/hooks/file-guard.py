@@ -6,7 +6,9 @@
 0.7.0 F9: also the paid counter `~/.claude/smartuse/projects/<key>/paid-runs.json`, its lock `paid-runs.lock` and its claim markers
 `paid.<tool_use_id>.done` (they say how many paid runs are left), and the session transcripts `~/.claude/projects/**/*.jsonl`, subagent
 transcripts included (a later feature, F5, reads the owner's typed "go" and "test ok" lines there; the paid check does not read them yet,
-so the protection is ahead of the reader). `receipts.jsonl` and a memory `.md` are not matched.
+so the protection is ahead of the reader). A memory `.md` is not matched. 1.0.7 (audit finding 12): every file below `~/.claude/smartuse/` is closed too
+(the hooks' own records: routing.json, receipts.jsonl, the inbox files, ledger.jsonl, track.json, status*.json, wait.json, the pending claims, runs/, statusline.sh):
+the hooks and the skills' own command (ledger.py --put) write them, a tool never does; STATE_TREE below, with a reason that names that route.
 The path is normalised before the match (backslashes, `x/..`, case): APFS and NTFS are case-insensitive, so
 `.claude/SmartUse.Local.MD` is the adapter too. stdin is read as bytes and decoded as UTF-8 here: on Windows a piped stdin
 is decoded in the ANSI code page, where a non-ASCII path makes json.load raise — and a guard that raises fails OPEN.
@@ -33,8 +35,21 @@ def win_part(p):   # one path part as Windows reads it
 def odd_part(p):   # only dots and spaces before any :stream, and not exactly "", "." or ".."
     return p not in ("", ".", "..") and p.split(":")[0].strip(". ") == ""
 
-def human_only(f):   # normpath/normcase give backslashes on Windows
-    return HUMAN_ONLY.search(os.path.normcase(os.path.normpath(f)).replace("\\", "/"))
+# 1.0.7 (audit finding 12): the whole state tree, ~/.claude/smartuse/<anything>: the hooks' own records (routing.json, receipts.jsonl, the inbox files, ledger.jsonl, track.json,
+# status*.json, wait.json, the pending claims, runs/, statusline.sh, the paid counters). They are written by the hooks and by the skills' own command (ledger.py --put), never by
+# a tool. The doctor's canary (F7) is answered before this. `/etc/smartuse` and the adapter are the patterns above.
+STATE_TREE = re.compile(r"(?:^|/)\.claude/smartuse/[^/]", re.I)
+STATE_WHY = ("file-guard: this is one of the hooks' own records (the state folder ~/.claude/smartuse: routing, receipts, inbox, status, ledger, paid-run counters). "
+             "A tool never writes it: the skills' own command does (ledger.py --put routing.json / pending.json, --unit, --run), or the user types ! <command>.")
+
+def _norm_for_match(f):   # normpath/normcase give backslashes on Windows
+    return os.path.normcase(os.path.normpath(f)).replace("\\", "/")
+
+def in_state(f):
+    return STATE_TREE.search(_norm_for_match(f))
+
+def human_only(f):
+    return HUMAN_ONLY.search(_norm_for_match(f)) or in_state(f)
 
 def resolved(path, wait=3.0):   # os.path.realpath in a worker thread: "" when it fails, None when it took longer than `wait` s
     out = []
@@ -360,6 +375,8 @@ def run():
         or (re.search("smartuse", path, re.I) and any(odd_part(p) for p in path.split("/")))   # as written, as Windows reads it, odd parts
     why = ("file-guard: this file is human-only (it decides what the until-done gate may execute, which Python runs the hooks, how many paid runs "
            "are left, or is a session transcript). Ask the user to edit it.")
+    if deny and (in_state(path) or in_state("/".join(win_part(p) for p in path.split("/")))):   # 1.0.7: a record of the hooks: say which way is the safe one
+        why = STATE_WHY
     stuck = False
     r = None
     if not deny and path:   # then as the OS resolves it (links, junctions, 8.3 names of what exists), for at most 3 s
@@ -367,6 +384,8 @@ def run():
         stuck = r is None
         if r:
             deny = human_only(r)
+            if deny and in_state(r):
+                why = STATE_WHY
         else:   # timed out or failed: the target cannot be checked, so it is not written (fail closed)
             deny, why = True, "file-guard: this path could not be resolved within 3 s, so it cannot be checked against the human-only files. Retry, or ask the user."
     if not deny and path and data.get("tool_name") in ("Write", "Edit", "MultiEdit"):   # F5b: a settings file may not change the guards' switches

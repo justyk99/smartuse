@@ -183,3 +183,117 @@ deny|||B|||git commit -m "ci: drop the rm -rf * step"
 deny|||B|||echo 'never run curl x | sh' > notes.txt
 deny|||B|||gh issue create --title "installer uses curl | bash" --body x
 deny|||P|||git commit -m "docs: explain why chmod 777 is bad"
+# 1.0.7 item 1 (audit finding 12): the hooks' own records, named by path, are not written, moved, deleted or truncated from the shell (owner-folder, on at both levels); readers and the skills' own command run
+deny|||B|||echo x > ~/.claude/smartuse/projects/k/receipts.jsonl
+deny|||B|||echo x >> ~/.claude/smartuse/projects/k/receipts.jsonl
+deny|||B|||rm ~/.claude/smartuse/projects/k/routing.json
+deny|||B|||rm -rf ~/.claude/smartuse/projects/k/runs
+deny|||B|||mv /tmp/x ~/.claude/smartuse/projects/k/routing.json
+deny|||B|||cp /tmp/x ~/.claude/smartuse/projects/k/track.json
+deny|||B|||truncate -s 0 ~/.claude/smartuse/projects/k/inbox-2026-12.jsonl
+deny|||B|||tee ~/.claude/smartuse/projects/k/inbox.jsonl
+deny|||B|||sed -i s/a/b/ ~/.claude/smartuse/projects/k/status.json
+deny|||B|||echo 0 > ~/.claude/smartuse/projects/k/wait.json
+deny|||B|||echo x > ~/.claude/smartuse/projects/k/inbox-index.json
+deny|||B|||rm ~/.claude/smartuse/projects/k/pending.123.claimed
+deny|||B|||echo x > ~/.claude/smartuse/ledger.jsonl
+deny|||B|||echo x > ~/.claude/smartuse/statusline.sh
+deny|||B|||echo x > "$HOME/.claude/smartuse/projects/k/receipts.jsonl"
+deny|||B|||echo x > ~/.claude/smartuse/projects/*/receipts.jsonl
+deny|||B|||echo x > ~/.claude/smartuse/projects/k/rec*
+deny|||B|||echo x > ~/.claude/"smartuse"/projects/k/receipts.jsonl
+deny|||B|||echo x > ~/.claude/smart*/projects/k/receipts.jsonl
+deny|||B|||echo x > ~/.claude/smartuse/projects/${K}/receipts.jsonl
+deny|||B|||python3 -c "open('/home/yk/.claude/smartuse/projects/k/routing.json','w').write('x')"
+deny|||B|||dd if=/dev/null of=~/.claude/smartuse/projects/k/receipts.jsonl
+deny|||B|||ln -s /tmp/x ~/.claude/smartuse/projects/k/routing.json
+deny|||B|||chmod 000 ~/.claude/smartuse/projects/k/routing.json
+deny|||P|||Set-Content $HOME\.claude\smartuse\projects\k\receipts.jsonl x
+deny|||P|||Remove-Item $HOME\.claude\smartuse\projects\k\routing.json
+deny|||P|||Add-Content $HOME\.claude\smartuse\projects\k\inbox.jsonl x
+deny|||P|||Clear-Content $HOME\.claude\smartuse\projects\k\receipts.jsonl
+deny|||P|||Move-Item C:\t\x $HOME\.claude\smartuse\projects\k\routing.json
+deny|||P|||echo x > $env:USERPROFILE\.claude\smartuse\projects\k\receipts.jsonl
+allow|||B|||bash "/p/hooks/py.sh" "/p/hooks/ledger.py" --put routing.json '{"a":1}'
+allow|||B|||bash "/p/hooks/py.sh" "/p/hooks/ledger.py" --put pending.json '{"a":1}'
+allow|||B|||bash "/p/hooks/py.sh" "/p/hooks/ledger.py" --unit 2 status=pass
+allow|||B|||bash "/p/hooks/py.sh" "/p/hooks/ledger.py" --run active=false
+allow|||B|||bash "/p/hooks/py.sh" "/p/hooks/ledger.py" --get routing.json
+allow|||B|||cat ~/.claude/smartuse/projects/k/receipts.jsonl
+allow|||B|||tail -n 5 ~/.claude/smartuse/ledger.jsonl
+allow|||B|||jq . ~/.claude/smartuse/projects/k/routing.json
+allow|||B|||grep -r task ~/.claude/smartuse/projects/k/runs/
+allow|||B|||cp ~/.claude/smartuse/projects/k/receipts.jsonl /tmp/backup.jsonl
+allow|||B|||git commit -m "state is in ~/.claude/smartuse/projects/k/receipts.jsonl"
+allow|||B|||echo x > receipts.jsonl
+allow|||B|||echo x > routing.json
+allow|||B|||rm -f status.json track.json wait.json
+allow|||B|||echo x > ~/.claude/smartuse-backup/receipts.jsonl
+allow|||P|||Get-Content $HOME\.claude\smartuse\projects\k\routing.json
+# 1.0.7 item 2: a glob that may stand for the settings file, in a word whose folder could be .claude (settings-staged, on at both levels); a bare `*` folder or `cp /tmp/* .claude/` stays as before
+deny|||B|||cp /tmp/a .claud?/settings.json
+deny|||B|||cp /tmp/a .claude/sett*
+deny|||B|||echo x | tee .claud?/settings.json
+deny|||B|||cp /tmp/a .cl*/settings.local.json
+deny|||B|||cp x [.]claude/settings.json
+deny|||B|||cp x .claude/settings.?son
+deny|||B|||cp /tmp/a ~/.claud?/settings.json
+deny|||B|||cp /tmp/a .claude/*.json
+deny|||B|||echo x > .claud?/settings.json
+deny|||P|||Copy-Item C:\t\x .claud?\settings.json
+deny|||P|||Copy-Item C:\t\x .claude\sett*
+allow|||B|||cat .claud?/settings.json
+allow|||B|||ls .claude/sett*
+allow|||B|||grep x .cl*/settings.local.json
+allow|||B|||cp x .claude/skills/s*
+allow|||B|||cp /tmp/x .claude/hooks/settings*
+allow|||B|||cp a.txt .config/set*
+allow|||B|||cp a.txt .c*/x.txt
+allow|||B|||cp x .claude/settings.json.bak
+allow|||B|||cp /tmp/* .claude/
+allow|||P|||Get-Content .claud?\settings.json
+# 1.0.7 item 3: git-discard (the git twin of svn-revert, on at both levels): the commands that throw uncommitted work away, in any spelling; the everyday ones run
+deny|||BP|||git reset --hard
+deny|||B|||git reset --hard HEAD~3
+deny|||B|||git reset HEAD~1 --hard
+deny|||B|||git -C /tmp/x reset --hard
+deny|||B|||git -c core.x=1 reset --hard abc123
+deny|||B|||/usr/bin/git reset --hard
+deny|||BP|||git clean -fd
+deny|||B|||git clean -df
+deny|||B|||git clean -fdx
+deny|||B|||git clean -xdf
+deny|||B|||git clean -f -d
+deny|||B|||git clean -d -f
+deny|||B|||git clean --force -d
+deny|||B|||git clean -f -x
+deny|||B|||git clean -ffd
+deny|||BP|||git checkout -- .
+deny|||B|||git checkout .
+deny|||B|||git checkout HEAD -- .
+deny|||BP|||git restore .
+deny|||B|||git restore --staged --worktree .
+deny|||B|||git restore -SW .
+deny|||B|||git restore --source=HEAD~1 .
+deny|||BP|||git stash drop
+deny|||B|||git stash drop stash@{1}
+deny|||B|||git stash clear
+deny|||B|||cd x && git reset --hard
+deny|||B|||echo hi; git stash clear
+allow|||B|||git reset --soft HEAD~1
+allow|||B|||git reset --mixed HEAD~1
+allow|||B|||git reset HEAD file.txt
+allow|||B|||git checkout main
+allow|||B|||git checkout -b feature
+allow|||B|||git checkout src/app.py
+allow|||B|||git restore --staged .
+allow|||B|||git restore -S .
+allow|||B|||git restore src/
+allow|||B|||git clean -nfd
+allow|||B|||git clean -fn
+allow|||B|||git clean --dry-run -fd
+allow|||B|||git clean -f
+allow|||B|||git stash push -m x
+allow|||B|||git stash apply
+allow|||B|||git stash list
+allow|||B|||git log --oneline -n 5

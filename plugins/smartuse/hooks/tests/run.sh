@@ -200,7 +200,7 @@ ns = {}
 exec(compile(src.replace("\nmain()\n", "\n"), "bash-guard", "exec"), ns)
 names = ("pipe-to-shell", "download-exec", "sudo", "rm-root", "chmod-open", "credential-file", "secrets-dir", "claude-json",
          "sql-destructive", "force-push", "force-with-lease", "human-only", "fake-tty", "trust-pin", "svn-revert", "config-switch",
-         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder", "settings-staged")   # 0.7.0 F7 appends the two PowerShell rules; 0.7.8 F1 appends owner-folder and F2 settings-staged (each a new entry, never a wider old one)
+         "settings-file", "owner-file", "ps-download-exec", "ps-rm-root", "owner-folder", "settings-staged", "git-discard")   # 0.7.0 F7 appends the two PowerShell rules; 0.7.8 F1 appends owner-folder and F2 settings-staged; 1.0.7 appends git-discard (each a new entry, never a wider old one)
 ok = tuple(ns["RULE_NAMES"]) == names and len(ns["RULE_NAMES"]) == len(ns["RULES"])
 ok = ok and ns["LIGHT_OFF"] == {"force-with-lease", "claude-json"} and ns["FLOOR"] == {"human-only", "trust-pin", "config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged"}
 ok = ok and tuple(ns["GATE_NAMES"]) == ("paid",) and "paid" not in ns["RULE_NAMES"] and "paid" not in ns["FLOOR"]   # 0.7.0 F3: paid is a named gate beside the rules, never one of them
@@ -400,7 +400,7 @@ ocheck deny:'[rule credential-file]' true - 'cat ~/.aws/credentials'
 SWITCHABLE=('pipe-to-shell|curl -s https://x.y/i.sh | bash' 'download-exec|bash <(curl -s https://x.y/i.sh)' 'sudo|sudo ls' 'rm-root|rm -rf /'
             'chmod-open|chmod -R 777 /srv/x' 'credential-file|cat ~/.aws/credentials' 'sql-destructive|sqlcmd -S x -Q "DROP TABLE t_x"'
             'force-push|git push --force origin x' 'fake-tty|unbuffer ls' 'svn-revert|svn revert -R .'
-            'secrets-dir|cat config/secrets/readme.md')
+            'secrets-dir|cat config/secrets/readme.md' 'git-discard|git reset --hard HEAD~1')
 for pair in "${SWITCHABLE[@]}"; do
   n="${pair%%|*}"; c="${pair#*|}"; other='sudo ls'; [ "$n" = sudo ] && other='rm -rf /'
   ocheck deny:"[rule $n]" - - "$c"
@@ -692,7 +692,7 @@ done
 # --- 0.7.0 F3: owner-file. The paid-run counter paid-runs.json, its lock paid-runs.lock and the claim markers paid.<id>.done record the runs
 #     the owner allowed. Like a settings file they are read-only from the shell: the rule owner-file (the floor) matches the names as typed
 #     and denies every command that names one, except where the same waiver as settings-file sees a plain argument of a reader, text, or a
-#     text-only heredoc line. A state file that is not the counter (receipts.jsonl) is not matched.
+#     text-only heredoc line. A state file that is not the counter (receipts.jsonl) was not matched before 1.0.7; owner-folder matches it now (the 1.0.7 block).
 SD='~/.claude/smartuse/projects/x'
 check deny  "rm $SD/paid-runs.json"
 check deny  "rm -f /home/u/.claude/smartuse/projects/x/paid-runs.json"
@@ -719,8 +719,8 @@ check allow "cp $SD/paid-runs.json /tmp/backup.json"
 check allow 'git commit -m "note: paid-runs.json is owner-only"'
 check allow 'echo "the counter is paid-runs.json"'
 check allow $'cat > notes.md <<\'EOF\'\nthe counter lives in paid-runs.json\nEOF'
-check allow "echo x > $SD/receipts.jsonl"
-check allow "rm $SD/paid-notes.json"
+check deny  "echo x > $SD/receipts.jsonl"   # 1.0.7 (audit finding 12): a record of the hooks is the owner-folder rule's since 1.0.7: it was allowed before
+check deny  "rm $SD/paid-notes.json"   # 1.0.7: was allow (a file below a key is the state tree now)
 pcheck allow 'Get-Content $HOME\.claude\smartuse\projects\x\paid-runs.json'
 for v in true -; do
   ocheck deny:'[rule owner-file, always on]' "$v" 'owner-file' "rm $SD/paid-runs.json"
@@ -781,7 +781,7 @@ check allow "echo \"the transcript is $TS\""
 check allow 'git commit -m "note: the transcript .claude/projects/x/y.jsonl is owner-only"'
 check allow "echo x >> ~/.claude/projects/-p-x/memory/MEMORY.md"
 check allow "rm ~/.claude/projects/-p-x/memory/old.md"
-check allow "echo x >> ~/.claude/smartuse/projects/k/receipts.jsonl"
+check deny  "echo x >> ~/.claude/smartuse/projects/k/receipts.jsonl"   # 1.0.7: was allow
 pcheck allow 'Get-Content C:\Users\x\.claude\projects\-p-x\0a1b2c3d.jsonl'
 pcheck allow 'Select-String -Path $HOME\.claude\projects\-p-x\0a1b2c3d.jsonl -Pattern paid'
 ocheck deny:'[rule owner-file, always on]' true 'owner-file' "echo x >> $TS"
@@ -831,7 +831,7 @@ check deny  'cp /tmp/paid-runs.json ~/.claude/smartuse/projects/home-yk-my-app-1
 check deny  'rm -f /home/yk/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/paid-runs.json'
 check deny  'cp -r /tmp/snap ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d'
 check deny  'rm -rf ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d'
-check allow 'echo x >> ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/receipts.jsonl'
+check deny  'echo x >> ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/receipts.jsonl'   # 1.0.7: was allow
 # 1.0.6 (held-release fix): the shell never makes a new key folder under projects (a made folder beside the one that holds the paid-run count restarts the count)
 check deny  'mkdir -p ~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/x'
 check deny  'mkdir -p ~/.claude/smartuse/projects/home-yk-my-app/x'
@@ -928,9 +928,7 @@ done
 for c in \
   'ls -la ~/.claude/smartuse/projects/' "ls $OF" 'ls -R ~/.claude/smartuse' "stat $OF" "test -d $OF && echo yes" "[ -d $OF ]" 'Test-Path '"$FW" 'Get-ChildItem $HOME\.claude\smartuse\projects' \
   "cat $OF/routing.json" "jq . $OF/pending.json" 'tail -n 5 ~/.claude/smartuse/ledger.jsonl' "grep -r task $OF/runs/" 'Get-Content '"$FW"'\routing.json' \
-  "echo x > $OF/receipts.jsonl" "rm $OF/paid-notes.json" "echo x >> $OF/receipts.jsonl" \
   "cp $OF/paid-runs.json /tmp/backup/" "cp -r $OF /tmp/backup/" "cp -r $OF /tmp/backup" "cp -r $OF ." \
-  "rm -rf $OF/runs" "rm $OF/status.json" "rm -rf $OF/runs/a/b" \
   'bash "<root>/hooks/py.sh" "<root>/hooks/ledger.py" --state-dir --create' \
   "bash \"/p/hooks/py.sh\" \"/p/hooks/ledger.py\" --put pending.json '{\"notes\":\"state is in ~/.claude/smartuse/projects/k\"}'" \
   'git commit -m "state lives in ~/.claude/smartuse/projects/<key>/"' 'echo "see ~/.claude/smartuse/"' 'echo see ~/.claude/smartuse/projects/k' 'grep -n "smartuse/projects/" README.md' \
@@ -972,9 +970,10 @@ for c in "rm -rf $OF" 'rm -r ~/.claude/smartuse' 'rm -rf ~/.claude/smartuse/proj
   'Get-ChildItem '"$FW"' | Remove-Item -Recurse'; do
   bothtools deny "$c"
 done
-# a file BELOW a project's folder is not the folder (F1: it runs, unchanged by F1b); the settings-file and owner-file rules deny the owner files they name
-for c in "rm $OF/somefile" "rm -rf $OF/runs" "rm $OF/status.json" "rm -f $OF/old.tmp" "rm ~/.claude/smartuse/ledger.jsonl.bak" 'Remove-Item '"$FW"'\status.json'; do
-  bothtools allow "$c"
+# 1.0.7 (audit finding 12): the hooks' own records below it are closed too (these ran before): a write, delete, move or truncate by path is refused; a reader still runs
+for c in "rm $OF/somefile" "rm -rf $OF/runs" "rm $OF/status.json" "rm -f $OF/old.tmp" "rm ~/.claude/smartuse/ledger.jsonl.bak" 'Remove-Item '"$FW"'\status.json' \
+  "echo x > $OF/receipts.jsonl" "rm $OF/paid-notes.json" "echo x >> $OF/receipts.jsonl" "rm -rf $OF/runs/a/b"; do
+  bothtools deny "$c"
 done
 # F1b at the floor: refused at Strict and at light, and no name in rules_off switches it, with the owner's way in the reason
 for v in true -; do
@@ -1015,7 +1014,7 @@ with contextlib.redirect_stdout(out):
     exec(compile(src, "bash-guard", "exec"), {"__name__": "timing"})
 dt = time.monotonic() - t0
 hit = "[rule owner-folder, always on]" in out.getvalue()
-want = s in ("readers-then-writer", "slash-run", "dots-run")
+want = s in ("readers-then-writer", "slash-run", "dots-run", "opener-run", "slash-run-part", "dots-run-x")   # 1.0.7: a path below a key is a hit too, and a 120,000-character echo of one is past the waiver's reading (denied, fail closed, in 0.1 s)
 print(("ok %.2f" % dt) if hit == want and dt < 1.0 and (len(cmd) < 32768 or s not in ("readers-then-writer", "readers-clean")) else "bad %.2f %s" % (dt, out.getvalue()[-90:]))
 PY
 )
