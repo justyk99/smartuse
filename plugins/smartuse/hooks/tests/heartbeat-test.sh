@@ -3,7 +3,7 @@
 # the until-done exception on Stop (stop_hook_active ignored, max_blocks honoured), session reset, the three renderers (--line /
 # --statusline / --subagent-statusline), the state dir keyed by the full path (never the 0.3.0 folder-name dir), a failed os.replace,
 # non-ASCII events under cp1252, garbage input -> silent exit 0. Every hook invocation must print nothing. Exit 1 on failure.
-REAL_HOME="${HOME:-}"; set -e; D=$(mktemp -d); H="$(cd "$(dirname "$0")/.." && pwd)"; export HOME="$D/home"; mkdir -p "$HOME" "$D/proj"
+REAL_HOME="${HOME:-}"; set -e; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; H="$(cd "$(dirname "$0")/.." && pwd)"; export HOME="$D/home"; mkdir -p "$HOME" "$D/proj"
 py() { bash "$H/py.sh" "$@"; }   # the plugin's launcher: python3, else python, else py -3 (on stock Windows python3 is only the Store stub)
 REAL=$(bash "$H/py.sh" -c "import sys; sys.stdout.write(sys.executable)")   # the interpreter the launcher itself found: the cp1252 case below starts it directly (the launcher ignores PYTHONIOENCODING since 0.7.5), and the launcher cases further down reuse it
 wp() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }   # a path as the interpreter must see it: Git Bash converts POSIX paths in arguments and environment variables for a Windows program, not inside JSON strings (cygpath -m -> C:/Users/...); elsewhere unchanged
@@ -2223,7 +2223,7 @@ W2="$D/w2"; mkdir -p "$W2"; bad=""
 for s in resume clear compact fork; do o=$(WSS "$W2" $s); [ "$o" = "rc=0" ] || bad="$bad $s:'$o'"; done
 [ -z "$bad" ] && [ ! -e "$W2/.claude/smartuse/welcome-shown" ] && echo "PASS 1.0.8 welcome: resume, clear, compact and fork print nothing and write no marker" || { echo "FAIL 1.0.8 welcome on other sources:$bad"; fail=1; }
 O2=$(WSS "$W2" startup); case "$O2" in '{"systemMessage": "smartuse is on. '*"rc=0") echo "PASS 1.0.8 welcome: a startup after those still gets it (they did not use it up)";; *) echo "FAIL 1.0.8 welcome after resume: $O2"; fail=1;; esac
-W3="$D/w3"; mkdir -p "$W3/.claude"; echo "x" > "$W3/.claude/smartuse"   # the state folder is a file: nothing can be written
+W3="$D/w3"; mkdir -p "$W3/.claude"; echo "x" > "$W3/.claude/smartuse"   # the state folder is a file: the hook stops at its state folder, before the welcome code (the probe below reaches the welcome code with a refused create, a failed writable probe and a print that raises)
 O3=$(WSS "$W3" startup); O3b=$(WSS "$W3" startup)
 [ "$O3" = "rc=0" ] && [ "$O3b" = "rc=0" ] && [ -f "$W3/.claude/smartuse" ] && echo "PASS 1.0.8 welcome: a state folder that cannot be written means no output, exit 0, twice in a row" || { echo "FAIL 1.0.8 welcome, unwritable: $O3 / $O3b"; fail=1; }
 W4="$D/w4"; mkdir -p "$W4/.claude/smartuse/welcome-shown"   # something already stands at the marker's path: counts as shown
@@ -2232,7 +2232,19 @@ O4=$(WSS "$W4" startup); O4b=$(WSS "$W4" startup)
 W5="$D/w5"; mkdir -p "$W5"
 O5=$(printf '%s' "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"w-r\",\"source\":\"startup\",$C}" | HOME="$W5" CLAUDE_PLUGIN_OPTION_RULES_OFF="force-push" CLAUDE_PROJECT_DIR="$PW" py "$H/heartbeat.py"; echo "rc=$?")
 case "$O5" in '{"systemMessage": "smartuse is on. '*'\nsmartuse: rules off: force-push"}'*"rc=0") echo "PASS 1.0.8 welcome: with a rule off the one message carries both, the welcome first";; *) echo "FAIL 1.0.8 welcome + rules off: $O5"; fail=1;; esac
-# the probe: welcome_due / welcome_mark / try_next_lines called on their own, over stand-in HOMEs
+# two first startups at once, in two repos, on one fresh HOME (the review's race: both printed the welcome): exactly one of them may, three times in a row
+RACE=""
+for t in 1 2 3; do
+  RH="$D/race$t"; mkdir -p "$RH" "$D/rp$t-a" "$D/rp$t-b"
+  for s in a b; do
+    ( printf '%s' "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"race-$t$s\",\"source\":\"startup\",\"cwd\":\"$(wp "$D/rp$t-$s")\"}" | HOME="$RH" CLAUDE_PROJECT_DIR="$(wp "$D/rp$t-$s")" py "$H/heartbeat.py" > "$D/race$t.$s" 2>&1 ) &
+  done
+  wait
+  n=$(cat "$D/race$t.a" "$D/race$t.b" | grep -c 'smartuse is on\.' || true)
+  [ "$n" = 1 ] || RACE="$RACE trial$t:$n"
+done
+[ -z "$RACE" ] && echo "PASS 1.0.8 welcome: two first startups at once (three trials): exactly one prints it" || { echo "FAIL 1.0.8 welcome race, welcomes printed:$RACE"; fail=1; }
+# the probe: on_event, try_next_lines and doctor_lines called on their own, over stand-in HOMEs
 cat > "$D/wl.py" <<'PY'
 import json, os, pathlib, sys, tempfile
 src = open(os.path.join(sys.argv[1], "heartbeat.py"), encoding="utf-8").read()
@@ -2248,19 +2260,45 @@ def tree(h):
 res = []
 def check(label, cond):
     if not cond: res.append(label)
-# welcome_due and welcome_mark
-h = home("fresh"); os.makedirs(os.path.join(h, ".claude", "smartuse"))
-check("due on a fresh writable folder", ns["welcome_due"]() is True)
-check("the probe leaves nothing behind", tree(h) == [".claude", os.path.join(".claude", "smartuse")])
-ns["welcome_mark"](); m = os.path.join(h, ".claude", "smartuse", "welcome-shown")
-check("marker written", os.path.isfile(m) and open(m).read().startswith("shown "))
-first = open(m).read(); ns["welcome_mark"]()
-check("a second mark neither raises nor rewrites", open(m).read() == first and ns["welcome_due"]() is False)
+# the welcome through on_event itself (stdin and stdout stood in), so each case reaches the welcome code
+import io
+def startup(source="startup", sid="p1"):
+    sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"hook_event_name": "SessionStart", "session_id": sid, "source": source, "cwd": proj}).encode()), encoding="utf-8")
+    old, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        ns["on_event"]()
+    finally:
+        out, sys.stdout = sys.stdout.getvalue(), old
+    return out
+def marker(h): return os.path.join(h, ".claude", "smartuse", "welcome-shown")
+h = home("fresh")
+o = startup(); check("a fresh writable home: the first startup prints the welcome: %r" % o, o.startswith('{"systemMessage": "smartuse is on. '))
+check("the marker is written, and the probe file left nothing else in the state root", os.path.isfile(marker(h)) and open(marker(h)).read().startswith("shown ") and sorted(os.listdir(os.path.join(h, ".claude", "smartuse"))) == sorted(["projects", "welcome-shown", "statusline.sh", "plugin-root"]))
+first = open(marker(h)).read(); o = startup(sid="p2")
+check("the second startup prints nothing and does not rewrite the marker", o == "" and open(marker(h)).read() == first)
 h = home("file"); os.makedirs(os.path.join(h, ".claude")); open(os.path.join(h, ".claude", "smartuse"), "w").write("x")
-check("a state folder that is a file: not due", ns["welcome_due"]() is False)
-ns["welcome_mark"](); check("and marking it does not raise", tree(h) == [".claude", os.path.join(".claude", "smartuse")])
-h = home("none")
-check("no ~/.claude at all: due is False or True without raising", ns["welcome_due"]() in (True, False))
+check("a state folder that is a file: nothing printed, nothing raised", startup() == "" and tree(h) == [".claude", os.path.join(".claude", "smartuse")])
+h = home("probe"); os.makedirs(os.path.join(h, ".claude", "smartuse"))   # the folder is there; the claim itself fails (its create is refused), after the folder passed the writable probe
+real_open = os.open
+def refuse(path, *a, **k):
+    if "welcome-shown" in str(path): raise PermissionError("refused")
+    return real_open(path, *a, **k)
+os.open = refuse
+try: a, b = startup(), startup(sid="p2")
+finally: os.open = real_open
+check("a marker that cannot be created: no welcome, twice in a row, no marker (no loop)", a == "" and b == "" and not os.path.exists(marker(h)))
+h = home("nowrite"); os.makedirs(os.path.join(h, ".claude", "smartuse"))
+real_cw = ns["can_write"]; ns["can_write"] = lambda d: (False, "stood in")
+try: a = startup()
+finally: ns["can_write"] = real_cw
+check("a folder that fails the writable probe: no welcome, no marker", a == "" and not os.path.exists(marker(h)))
+h = home("printfail"); os.makedirs(os.path.join(h, ".claude", "smartuse"))
+def broken(*a, **k): raise OSError("stdout closed")
+ns["print"] = broken
+try: a = startup()
+finally: del ns["print"]
+check("a print that raises leaves no marker, so the welcome is not lost: %r" % a, a == "" and not os.path.exists(marker(h)))
+a = startup(sid="p2"); check("and the next startup shows it after all", a.startswith('{"systemMessage": "smartuse is on. ') and os.path.isfile(marker(h)))
 # try_next_lines
 S, T, M = "/smartuse:status install", "track: docs/track", "/smartuse:make-prompt"
 def want(lines, *keys):
@@ -2280,15 +2318,54 @@ os.remove(os.path.join(h, ".claude", "settings.json"))
 json.dump({"statusLine": {"type": "command", "command": "bash -p /x/hooks/heartbeat.py --statusline"}}, open(os.path.join(proj, ".claude", "settings.json"), "w"))
 lines = ns["try_next_lines"](proj); check("a status line in the project's settings counts: %s" % lines, want(lines, T, M))
 os.remove(os.path.join(proj, ".claude", "settings.json"))
-open(os.path.join(proj, ".claude", "smartuse.local.md"), "w").write("track: docs/track\n")
-lines = ns["try_next_lines"](proj); check("track on in the adapter: no track line: %s" % lines, want(lines, S, M))
-os.remove(os.path.join(proj, ".claude", "smartuse.local.md"))
+# settings files: a BOM, bad JSON, a statusLine that is not an object, and the order Claude Code uses (project local, then project, then user: the first file that sets statusLine is the one in effect)
+SMART = {"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh"}}
+OTHER = {"statusLine": {"type": "command", "command": "echo hi"}}
+us, ps, pl = (os.path.join(d, ".claude", n) for d, n in ((h, "settings.json"), (proj, "settings.json"), (proj, "settings.local.json")))
+def put(path, obj, raw=None, bom=False):
+    if obj is None and raw is None:
+        if os.path.exists(path): os.remove(path)
+        return
+    data = raw if raw is not None else json.dumps(obj)
+    open(path, "wb").write((b"\xef\xbb\xbf" if bom else b"") + data.encode("utf-8"))
+put(us, SMART, bom=True)
+lines = ns["try_next_lines"](proj); check("a settings file with a BOM is read: %s" % lines, want(lines, T, M))
+put(us, None, raw="{ not json")
+lines = ns["try_next_lines"](proj); check("a settings file that is not JSON counts as no status line, no crash: %s" % lines, want(lines, S, T, M))
+for odd in ('"bash ~/.claude/smartuse/statusline.sh"', "[1]", "null", "5", '{"command": 5}'):
+    put(us, None, raw='{"statusLine": %s}' % odd)
+    lines = ns["try_next_lines"](proj); check("statusLine %s is not a smartuse status line, no crash: %s" % (odd, lines), want(lines, S, T, M))
+put(us, SMART); put(ps, None); put(pl, OTHER)
+lines = ns["try_next_lines"](proj); check("project local sets another status line over the user's smartuse one: it is the one in effect: %s" % lines, want(lines, S, T, M))
+put(pl, SMART); put(ps, OTHER); put(us, OTHER)
+lines = ns["try_next_lines"](proj); check("project local smartuse beats a project and a user one that are not: %s" % lines, want(lines, T, M))
+put(pl, None); put(ps, SMART); put(us, OTHER)
+lines = ns["try_next_lines"](proj); check("project smartuse beats a user one that is not: %s" % lines, want(lines, T, M))
+put(ps, OTHER); put(us, SMART)
+lines = ns["try_next_lines"](proj); check("project other beats a user smartuse one: %s" % lines, want(lines, S, T, M))
+put(ps, {"model": "x"}); put(pl, {"model": "y"})
+lines = ns["try_next_lines"](proj); check("project files without a statusLine key do not hide the user's: %s" % lines, want(lines, T, M))
+put(ps, None); put(pl, None); put(us, None)
+ADAPT = os.path.join(proj, ".claude", "smartuse.local.md")
+for text, label in (("track: docs/track\n", "on"), ("track: off\n", "off"), ("track: ../outside\n", "a folder outside the repo"), ("x: 1\ntrack: no\ntrack: docs/track\n", "off first, on later")):
+    open(ADAPT, "w").write(text)
+    lines = ns["try_next_lines"](proj); check("a `track:` line (%s): no track line, the owner has said something: %s" % (label, lines), want(lines, S, M))
+open(ADAPT, "w").write("paid: x\n")
+lines = ns["try_next_lines"](proj); check("an adapter with no `track:` line: the track line stays: %s" % lines, want(lines, S, T, M))
+os.remove(ADAPT)
+check("the track line names a bash shell, and the 9,000 characters", "Git Bash or another bash shell" in lines[1] and "9,000" in lines[1])
 os.makedirs(os.path.join(h, ".claude", "smartuse"))
 led = os.path.join(h, ".claude", "smartuse", "ledger.jsonl")
 open(led, "w").write(json.dumps({"skill": "run-plan", "task": "make-prompt notes"}) + "\nnot json make-prompt\n")
 lines = ns["try_next_lines"](proj); check("a ledger with only other skills (and a bad line that names it): make-prompt line stays: %s" % lines, want(lines, S, T, M))
 open(led, "a").write(json.dumps({"skill": "make-prompt", "task": "x", "mode": "quick"}) + "\n")
 lines = ns["try_next_lines"](proj); check("one make-prompt run in the ledger: no make-prompt line: %s" % lines, want(lines, S, T))
+keep = open(led).read(); os.remove(led); os.makedirs(led)   # a folder where the ledger should be: it cannot be read
+lines = ns["try_next_lines"](proj); check("a ledger that cannot be read: unknown is not a nag, no make-prompt line: %s" % lines, want(lines, S, T))
+os.rmdir(led); open(led, "w").write(keep)
+open(led, "wb").write(b"\xff\xfe not utf-8 \n" + keep.encode())
+lines = ns["try_next_lines"](proj); check("a bad byte in the ledger does not hide a later make-prompt run: %s" % lines, want(lines, S, T))
+open(led, "w").write(keep)
 # everything set up
 json.dump({"statusLine": {"type": "command", "command": "bash ~/.claude/smartuse/statusline.sh"}}, open(os.path.join(h, ".claude", "settings.json"), "w"))
 open(os.path.join(proj, ".claude", "smartuse.local.md"), "w").write("track: docs/track\n")
@@ -2297,7 +2374,7 @@ check("everything set up: no line at all", ns["try_next_lines"](proj) == [])
 check("doctor_lines then holds no try next line, and the home is as it was", not [l for l in ns["doctor_lines"](pathlib.Path(h) / ".claude" / "smartuse" / "projects" / "k", project=proj) if l.startswith("try next:")] and tree(h) == before)
 print("ok" if not res else "; ".join(res))
 PY
-WLR=$(py "$D/wl.py" "$H" "$D" </dev/null 2>&1 | tail -3); [ "$WLR" = ok ] && echo "PASS 1.0.8 welcome_due, welcome_mark and try_next_lines: each case (unwritable, marker, order, each thing set, all set, read only)" || { echo "FAIL 1.0.8 probe: $WLR"; fail=1; }
+WLR=$(py "$D/wl.py" "$H" "$D" </dev/null 2>&1 | tail -3); [ "$WLR" = ok ] && echo "PASS 1.0.8 the welcome through on_event (marker, refused create, failed probe, failed print) and try_next_lines (order, each thing set, settings order, BOM, odd files, track off, unreadable ledger, all set, read only)" || { echo "FAIL 1.0.8 probe: $WLR"; fail=1; }
 # ===== 1.0.8 easy mode, part 2: doctor ends with up to three `try next:` lines, one per thing not set up yet, each with its exact command, and none when all is set. Read only.
 W6="$D/w6"; mkdir -p "$W6"; P6="$D/proj6"; mkdir -p "$P6"
 DOC6=$(HOME="$W6" CLAUDE_PROJECT_DIR="$(wp "$P6")" py "$H/heartbeat.py" --doctor </dev/null); TN6=$(printf '%s\n' "$DOC6" | grep -c '^try next:')

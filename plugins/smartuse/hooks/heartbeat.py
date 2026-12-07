@@ -56,11 +56,12 @@ Render (no model tokens):
                          (a dict with a readable "at" and a whole "unfiled"; any other file is ignored). A repo without `track:` has no such file: the line is byte for byte as before.
   --json                 status.json + "project" (folder name), "project_path", "state_dir", the derived "state" (needs_human |
                          ended | waiting_on_you | waiting_on_agent | working | stopped | waiting_on_handoff | stalled | none) and "line".
-  --doctor               (0.6.1 F7, /smartuse:doctor) at most eight lines, read-only: the Python it runs on · the plugin version (plugin.json) · the
+  --doctor               (0.6.1 F7, /smartuse:doctor) eight lines or so, read-only, then up to three `try next:` lines (1.0.8): the Python it runs on · the plugin version (plugin.json) · the
                          events hooks.json registers · the age of this repo's last event ("no event: the hooks are not firing, restart Claude
                          Code") · the level, the rules off and any unknown name (the stored `config`) · whether the state folder can be
-                         written. A failing line says FAIL and carries its fix. It never creates the state folder. A last line `tracking: off | on | PASS | FAIL`
+                         written. A failing line says FAIL and carries its fix. It never creates the state folder. A `tracking: off | on | PASS | FAIL` line
                          (0.8.0) is read from track.json as above: the summary of track.py's nine checks; it is not one of the five checks of /smartuse:doctor.
+                         1.0.8: after it, up to three `try next:` lines, one for each of the status line, track and a first make-prompt run not set up yet.
   --statusline           for ~/.claude/settings.json statusLine: reads Claude Code's status JSON on stdin and prints
                          "[<model>] ctx <used>% · $<cost> · <line without the smartuse prefix>".
   --subagent-statusline  for the plugin's subagentStatusLine: one JSON line per task {"id", "content"}.
@@ -615,14 +616,17 @@ def on_event():
                     msg = ("smartuse: rules off: " + ", ".join(off)) if off else ""
         finally:
             unlock(fd)
-        shown = False
-        if ev == "SessionStart" and data.get("source") == "startup" and welcome_due():   # 1.0.8: once ever, on a new session only
-            msg, shown = WELCOME + ("\n" + msg if msg else ""), True
+        claimed = False
+        if ev == "SessionStart" and data.get("source") == "startup" and welcome_claim():   # 1.0.8: once ever, on a new session only; the claim comes first
+            msg, claimed = WELCOME + ("\n" + msg if msg else ""), True
         if msg:
-            print(json.dumps({"systemMessage": msg}))
-            sys.stdout.flush()
-        if shown:
-            welcome_mark()   # only after the text went out
+            try:
+                print(json.dumps({"systemMessage": msg}))
+                sys.stdout.flush()
+            except Exception:
+                if claimed:
+                    welcome_release()   # the text did not go out: the next startup may show it
+                raise
     except Exception:
         pass
 
@@ -635,21 +639,28 @@ WELCOME = ("smartuse is on. It denies dangerous shell commands and has Claude re
 WELCOME_MARK = "welcome-shown"
 
 
-def welcome_due():
-    """True when the welcome has never been shown: no marker in ~/.claude/smartuse and the folder can take one (a probe file is made and removed).
-    A folder that cannot be written, or a marker path that exists as anything at all, says False: no welcome, never a second one."""
+def welcome_claim():
+    """True when this run now owns the welcome: no marker in the state root, the folder takes a file (a probe file is made and removed), and the marker was
+    created by this run with an exclusive create (O_EXCL), which only one of two runs starting at once can win. The caller prints only then. A folder that
+    cannot be written, or a marker path that exists as anything at all, says False: no welcome, never a second one. Never raises."""
     try:
         base = HOME / ".claude" / "smartuse"
-        return not os.path.lexists(base / WELCOME_MARK) and can_write(base)[0]
+        if os.path.lexists(base / WELCOME_MARK) or not can_write(base)[0]:
+            return False
+        fd = os.open(str(base / WELCOME_MARK), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        try:
+            os.write(fd, ("shown " + iso(utcnow()) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        return True
     except Exception:
         return False
 
 
-def welcome_mark():
-    """Write the marker, after the welcome was printed; exclusive create, so two sessions starting together cannot both write it. Never raises."""
+def welcome_release():
+    """Take the marker back when the welcome could not be printed. Never raises."""
     try:
-        with open(HOME / ".claude" / "smartuse" / WELCOME_MARK, "x", encoding="utf-8") as fh:
-            fh.write("shown " + iso(utcnow()) + "\n")
+        os.remove(HOME / ".claude" / "smartuse" / WELCOME_MARK)
     except Exception:
         pass
 
@@ -1142,16 +1153,23 @@ def doctor_lines(sdir, now=None, project=None):
 
 
 def has_statusline(project):
-    """1.0.8: True when the user settings file, or the project's settings.json / settings.local.json, has a statusLine command that runs smartuse
-    (the launcher statusline.sh, or heartbeat.py named directly). Read only."""
+    """1.0.8: True when the statusLine in effect runs smartuse (the launcher statusline.sh, or heartbeat.py named directly). In effect = the first of the project's
+    settings.local.json, the project's settings.json and the user settings file that has a statusLine key, the order Claude Code uses (a higher level
+    overrides a lower one; docs: settings, "Settings precedence"); only that one is judged. Managed settings and the command line are not read. A file that
+    cannot be read or parsed (a BOM is allowed) counts as having no key. Read only."""
     files = [HOME / ".claude" / "settings.json"]
     if project is not None:
-        files += [pathlib.Path(project) / ".claude" / "settings.json", pathlib.Path(project) / ".claude" / "settings.local.json"]
+        files = [pathlib.Path(project) / ".claude" / "settings.local.json", pathlib.Path(project) / ".claude" / "settings.json"] + files
     for f in files:
-        sl = (read_dict(f) or {}).get("statusLine")
-        cmd = sl.get("command") if isinstance(sl, dict) else None
-        if isinstance(cmd, str) and ("smartuse/statusline.sh" in cmd.replace("\\", "/") or "heartbeat.py" in cmd):
-            return True
+        try:
+            with open(f, "rb") as fh:
+                d = json.loads(fh.read(1048576).decode("utf-8-sig", "replace"))
+        except Exception:
+            continue
+        if isinstance(d, dict) and "statusLine" in d:
+            sl = d["statusLine"]
+            cmd = sl.get("command") if isinstance(sl, dict) else None
+            return isinstance(cmd, str) and ("smartuse/statusline.sh" in cmd.replace("\\", "/") or "heartbeat.py" in cmd)
     return False
 
 
@@ -1182,14 +1200,32 @@ def try_next_lines(project):
     try:
         if not has_statusline(project):
             out.append("try next: no smartuse status line yet. Type /smartuse:status install and paste the line it prints into your settings")
-        if track_sdir(project) is None:
-            out.append("try next: track is off in this repo (it keeps every idea you give; its digest adds up to 9,000 characters at each session start). Type in your own terminal: "
+    except Exception:
+        pass
+    try:
+        if no_track_line(project):
+            out.append("try next: track is off in this repo (it keeps every idea you give; its digest adds up to 9,000 characters at each session start). "
+                       "Type in your own terminal (Git Bash or another bash shell): "
                        "mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md && echo '.claude/*.local.md' >> .gitignore")
+    except Exception:
+        pass
+    try:
         if not ran_skill("make-prompt"):
             out.append("try next: no make-prompt run yet. Type /smartuse:make-prompt <one line about the work>")
     except Exception:
         pass
     return out[:3]
+
+
+def no_track_line(project):
+    """1.0.8: True when the repo's adapter (or, in a linked worktree with none of its own, the main checkout's) has no `track:` line at all. A line that says off,
+    or a bad folder, is the owner's word and gets no suggestion (adapter_track reads only the first such line, so a command could never clear it)."""
+    v = adapter_track(project)
+    if v is None:
+        main = main_checkout(project)
+        if main != pathlib.Path(project).resolve():
+            v = adapter_track(main)
+    return v is None
 
 
 def statusline_warn():

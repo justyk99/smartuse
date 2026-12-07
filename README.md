@@ -26,9 +26,9 @@
 | To check that smartuse is working | `/smartuse:doctor` |
 | Replies that are shorter, simpler or more technical | `/smartuse:reply-style` |
 | What a run cost, and each plan step's model and tokens | `/smartuse:ledger`, then `/smartuse:receipts` |
-| Every idea you give kept and filed | In your own terminal in the repo: `mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md` (see [Memory that survives](#memory-that-survives-track-opt-in)) |
+| Every idea you give kept and filed | In your own terminal in the repo, Git Bash or another bash shell (PowerShell 5.1 fails on `&&`): `mkdir -p .claude && echo 'track: docs/track' >> .claude/smartuse.local.md && echo '.claude/*.local.md' >> .gitignore` (see [Memory that survives](#memory-that-survives-track-opt-in)) |
 | Feature docs updated after your own commit | `/smartuse:living-docs <task-folder> <commit>` |
-| A command a guard blocked, and you want it to run | `! <command>` in the chat, or `/plugin configure smartuse@smartuse` and add the rule to Rules off |
+| A command a guard blocked, and you want it to run | `! <command>` in the chat, or `/plugin configure smartuse@smartuse` and add the rule to Rules off (a few rules are always on) |
 
 Nothing to type for the rest: the guards, `recall` and the heartbeat run on their own.
 
@@ -39,7 +39,7 @@ Nothing to type for the rest: the guards, `recall` and the heartbeat run on thei
 
 1. Install, in Claude Code: `/plugin install smartuse --marketplace justyk99/smartuse`. From your shell instead: `claude plugin marketplace add justyk99/smartuse && claude plugin install smartuse@smartuse`.
 2. Restart Claude Code (the hooks load at start). Every hook starts through `bash` and Python 3: on Linux without `bash` on the PATH (or Windows without Git for Windows) no hook runs and nothing says so ([No bash](docs/REFERENCE.md#windows)).
-3. `/smartuse:doctor` proves the hooks are live: every line should say PASS.
+3. `/smartuse:doctor` proves the hooks are live: every check line should say PASS. A `try next:` line at the end is a suggestion, not a failure.
 4. `/smartuse:status install` prints the one line to paste into your settings for the heartbeat status line; it survives plugin updates.
 
 Then try `/smartuse:make-prompt <one line about the work>`. It is the costliest skill: `quick` mode took 0.9 to 1.8 minutes and 3.1k to 3.9k output tokens on three real asks (see [Measured](docs/REFERENCE.md#measured)).
