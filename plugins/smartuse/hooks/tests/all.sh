@@ -18,11 +18,11 @@
 #        bash plugins/smartuse/hooks/tests/all.sh -q     only FAIL lines, one result line per suite, then the summary
 T="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$T/../../../.." && pwd)"
 quiet=0; [ "${1:-}" = "-q" ] && quiet=1
-NAMES="run ledger until-done file-guard heartbeat ab watch wait fresh recall paid track"
+NAMES="run ledger until-done file-guard heartbeat ab watch wait fresh recall paid paidfam track"
 script_of() { case "$1" in
   run) echo "$T/run.sh";; ledger) echo "$T/ledger-test.sh";; until-done) echo "$T/until-done-test.sh";;
   file-guard) echo "$T/file-guard-test.sh";; heartbeat) echo "$T/heartbeat-test.sh";; ab) echo "$ROOT/bench/tests/ab-test.sh";;
-  watch) echo "$T/watch-test.sh";; wait) echo "$T/wait-gate-test.sh";; fresh) echo "$T/fresh-gate-test.sh";; recall) echo "$T/recall-test.sh";; paid) echo "$T/paid-guard-test.sh";; track) echo "$T/track-test.sh";; esac; }
+  watch) echo "$T/watch-test.sh";; wait) echo "$T/wait-gate-test.sh";; fresh) echo "$T/fresh-gate-test.sh";; recall) echo "$T/recall-test.sh";; paid) echo "$T/paid-guard-test.sh";; paidfam) echo "$T/paid-family-test.sh";; track) echo "$T/track-test.sh";; esac; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 for n in $NAMES; do
   s=$(script_of "$n")

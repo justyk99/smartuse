@@ -2180,4 +2180,28 @@ grep -q -- '--line ${CLAUDE_SESSION_ID}' "$SKS" && echo "PASS r105 m1 the status
 
 # 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
 KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" heartbeat.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, heartbeat.py: $KF";; *) echo "FAIL 1.0.6 state key, heartbeat.py: $KF"; fail=1;; esac
+# 1.0.6 (held-release fix): doctor sees the paid counter across the 1.0.5 and the hashed folder. The count is in one, an empty folder is made under the other name:
+# counter_left names the folder that holds it (the paid check refuses the run); a counter in both is two_counters'. A clean path has no second name.
+cat > "$D/fam.py" <<'PY'
+import os, pathlib, sys, tempfile
+src = open(os.path.join(sys.argv[1], "heartbeat.py"), encoding="utf-8").read()
+ns = {"__name__": "family_probe", "__file__": os.path.join(sys.argv[1], "heartbeat.py")}
+tmp = tempfile.mkdtemp(dir=sys.argv[2]); proj = os.path.join(tmp, "yk app"); os.makedirs(proj)
+os.environ["CLAUDE_PROJECT_DIR"] = proj
+exec(compile(src[:src.index("\ntry:\n    main()")], "heartbeat", "exec"), ns)
+base = os.path.join(tmp, "projects"); os.makedirs(base)
+old, hashed = ns["key_variants"](str(pathlib.Path(proj).resolve()))
+assert old and hashed.startswith(old + "-") and len(hashed) == len(old) + 9, (old, hashed)
+for d in (old, hashed):
+    os.makedirs(os.path.join(base, d))
+open(os.path.join(base, old, "paid-runs.json"), "w").write("{}")
+assert ns["counter_left"](proj, pathlib.Path(base) / hashed) == (old, hashed), "counter in the 1.0.5 folder, hashed folder in use"
+assert ns["counter_left"](proj, pathlib.Path(base) / old) is None and ns["two_counters"](proj, base) is None, "the folder in use holds it: nothing left behind"
+open(os.path.join(base, hashed, "paid-runs.json"), "w").write("{}")
+assert ns["two_counters"](proj, base) == (old, hashed) and ns["counter_left"](proj, pathlib.Path(base) / hashed) is None, "a counter in both"
+clean = os.path.join(tmp, "yk-proj"); os.makedirs(clean)
+assert len(ns["state_family"](clean, base)) == 1 and ns["key_variants"](str(pathlib.Path(clean).resolve()))[1] == "", "a clean path has one name"
+print("ok")
+PY
+FAMR=$(bash "$H/py.sh" "$D/fam.py" "$H" "$D" </dev/null 2>&1); [ "$FAMR" = ok ] && echo "PASS 1.0.6 held-release fix: doctor's two_counters and counter_left read the 1.0.5 and the hashed folder" || { echo "FAIL 1.0.6 doctor family: $FAMR"; fail=1; }
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

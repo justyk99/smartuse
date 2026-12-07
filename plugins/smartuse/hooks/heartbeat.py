@@ -254,6 +254,20 @@ def keyed_full(real, base, nt):
         return old
 
 
+def key_variants(real):
+    """(the 1.0.5 key of the resolved path `real`, the hashed key of keyed_full or "" when cleaning changed no character other than a separator or a
+    drive colon). The two names a project's state may sit under; with fit_key's short names they are the folders the paid check reads (1.0.6).
+    The same text is in heartbeat.py and bash-guard.py (the tests assert it equal)."""
+    old = re.sub(r"[^A-Za-z0-9._-]", "-", real).lstrip("-") or "root"
+    try:
+        if not re.sub(r"^[A-Za-z]:|[/\\]|[A-Za-z0-9._-]", "", real):
+            return old, ""
+        import hashlib
+        return old, old + "-" + hashlib.sha256(real.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    except Exception:
+        return old, ""
+
+
 def full_key(project, base=None):
     """The whole key of a project (keyed_full of its full resolved path); `base` is the state base folder (default: this user's)."""
     return keyed_full(str(pathlib.Path(project).resolve()), base if base is not None else str(HOME / ".claude" / "smartuse" / "projects"), os.name == "nt")
@@ -966,15 +980,25 @@ def counter_in(base, name, nt):
     return bool(x) and os.path.isfile(x)
 
 
+def state_family(project, base):
+    """Every folder name under `base` that this project's counter may sit under (1.0.6): the hashed key and the 1.0.5 key, each in full and as fit_key
+    shortens it (a "?" run as long as the real base, so no folder is looked at). Two names when cleaning changed no character and the key fits. Names only."""
+    names = []
+    for k in key_variants(str(pathlib.Path(project).resolve())):
+        for n in ((k, fit_key(k, "?" * len(base), os.name == "nt")) if k else ()):
+            if n not in names:
+                names.append(n)
+    return names
+
+
 def two_counters(project, base):
-    """(full key, short key) when the project's full-key folder and its short-key folder under `base` each hold paid-runs.json (0.7.2 D9: a folder
-    copy or link can plant one, so the paid check denies and doctor names both), else None. The short name is fit_key's own answer for a base that
-    cannot exist (a "?" run as long as the real one); it differs from the full key only when the key is too long for its folder. Names only."""
+    """(first folder, second folder) when two of the project's folders under `base` (state_family: the hashed key and the 1.0.5 key, full and short) each
+    hold paid-runs.json (0.7.2 D9, 1.0.6: a folder copy can plant one, and a folder made beside the one that holds the count would restart it, so the paid
+    check denies and doctor names both), else None. Names only."""
     try:
-        full = full_key(project, base)
-        short = fit_key(full, "?" * len(base), os.name == "nt")
-        if short != full and counter_in(base, full, os.name == "nt") and counter_in(base, short, os.name == "nt"):
-            return full, short
+        held = [n for n in state_family(project, base) if counter_in(base, n, os.name == "nt")]
+        if len(held) >= 2:
+            return held[0], held[1]
     except Exception:
         pass
     return None
@@ -988,11 +1012,11 @@ def counter_left(project, sdir):
     a counter in both folders is two_counters', not this. Names only, else None."""
     try:
         base, used = str(pathlib.Path(sdir).parent), pathlib.Path(sdir).name
-        full = full_key(project, base)
-        short = fit_key(full, "?" * len(base), os.name == "nt")
-        other = short if used == full else full if used == short else ""
-        if other and other != used and counter_in(base, other, os.name == "nt") and not counter_in(base, used, os.name == "nt"):
-            return other, used
+        names = state_family(project, base)
+        if used in names and not counter_in(base, used, os.name == "nt"):
+            other = next((n for n in names if n != used and counter_in(base, n, os.name == "nt")), "")
+            if other:
+                return other, used
     except Exception:
         pass
     return None

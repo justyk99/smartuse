@@ -173,7 +173,12 @@ RULES = [
      r"[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s/\\;&|\"'<>),]{0,200}\*[^\s/\\;&|\"'<>),]{0,200}(?=[\s\"';&|<>),]|$))"
-     r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$))",
+     r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$))"
+     # 1.0.6: a command that MAKES a folder (mkdir, md, install, New-Item, ni, or cp / rsync with --parents / --mkpath) and names a path below a key under
+     # projects (…/projects/<key>/x) would make a new key folder: a made folder beside the one that holds the paid-run count restarts the count. The key
+     # folder is never made by the shell; the hooks make it. A file written into a folder that exists is not matched.
+     r"|(?<![\w.-])(?:mkdir|md|install|new-item|ni)(?![\w-])[^;&|\n]{0,400}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]"
+     r"|(?<![\w.-])(?:cp|rsync|ditto)(?![\w-])[^;&|\n]{0,200}?--(?:parents|mkpath)(?![\w-])[^;&|\n]{0,200}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]",
      "owner-only folder (a smartuse state folder holds the paid-run count): the shell may list it, read it and copy from it, nothing else. "
      "Anything else is the owner's: they type ! <command>, or run it in their own terminal."),
     # settings-staged (0.7.8 F2): a file named settings.json or settings.local.json put into a .claude folder without writing the two as one path (`cp
@@ -3328,6 +3333,20 @@ def keyed_full(real, base, nt):
         return old
 
 
+def key_variants(real):
+    """(the 1.0.5 key of the resolved path `real`, the hashed key of keyed_full or "" when cleaning changed no character other than a separator or a
+    drive colon). The two names a project's state may sit under; with fit_key's short names they are the folders the paid check reads (1.0.6).
+    The same text is in heartbeat.py and bash-guard.py (the tests assert it equal)."""
+    old = re.sub(r"[^A-Za-z0-9._-]", "-", real).lstrip("-") or "root"
+    try:
+        if not re.sub(r"^[A-Za-z]:|[/\\]|[A-Za-z0-9._-]", "", real):
+            return old, ""
+        import hashlib
+        return old, old + "-" + hashlib.sha256(real.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    except Exception:
+        return old, ""
+
+
 def paid_project_key(project):
     """The state-dir name of a project (copy of ledger.py's rule, asserted equal by paid-guard-test.sh): the full resolved path,
     every character outside [A-Za-z0-9._-] -> "-", a leading "-" dropped, then shortened by fit_key() when the folder would not hold its files (0.7.1).
@@ -4259,14 +4278,28 @@ def counter_in(base, name, nt):
     return bool(x) and os.path.isfile(x)
 
 
+def paid_family(project):
+    """(state base folder, every folder name this project's counter may sit under (1.0.6): the hashed key and the 1.0.5 key, each in full and as fit_key
+    shortens it; two names when cleaning changed no character and the key fits). Reads no folder. A folder made beside the one that holds the count must
+    not restart it, so the paid check reads the counter in all of them."""
+    import pathlib   # inside the paid path only (V9): no new top-level import
+    base = str(paid_home() / ".claude" / "smartuse" / "projects")
+    names = []
+    for k in key_variants(str(pathlib.Path(project).resolve())):
+        for n in ((k, fit_key(k, "?" * len(base), os.name == "nt")) if k else ()):
+            if n not in names:
+                names.append(n)
+    return base, names
+
+
 def paid_two_counters(project):
-    """True when the project's full-key state folder and its short-key one each hold paid-runs.json (0.7.2 D9). `owner-file` reads names in the command
-    text, so a folder copy or link can plant a counter in either folder; fit_key keeps the full key then, and a copy into the other folder is refused,
-    so the paid call is denied. This is the early check; paid_count repeats it under the counter lock (D14). Reads names only; a detection error
-    propagates (the caller denies)."""
-    base, full, short = paid_keys(project)
+    """True when two of the project's state folders (paid_family: the hashed key and the 1.0.5 key, full and short) each hold paid-runs.json (0.7.2 D9,
+    1.0.6). `owner-file` reads names in the command text, so a folder copy or link can plant a counter in a second folder, and a folder made beside the
+    one that holds the count would restart it; the paid call is denied. This is the early check; paid_count repeats it under the counter lock (D14).
+    Reads names only; a detection error propagates (the caller denies)."""
+    base, names = paid_family(project)
     nt = os.name == "nt"
-    return short != full and counter_in(base, full, nt) and counter_in(base, short, nt)
+    return len(names) > 1 and sum(1 for n in names if counter_in(base, n, nt)) >= 2   # one name (a key that fits, cleaning changed nothing): no folder is looked at
 
 
 def paid_stored(project):
@@ -4463,9 +4496,8 @@ def paid_count(data, sdir, items, text, deadline=None, project=None):
     claimed = []
     try:
         if project is not None:
-            base, full, short = paid_keys(project)
-            other = short if sdir.name == full else full if sdir.name == short else ""
-            if other and other != sdir.name and counter_in(base, other, os.name == "nt"):
+            base, names = paid_family(project)   # 1.0.6: the hashed and the 1.0.5 key too, so a made folder cannot restart the count
+            if sdir.name in names and any(x != sdir.name and counter_in(base, x, os.name == "nt") for x in names):
                 return True, (PAID_TWO if counter_in(base, sdir.name, os.name == "nt") else PAID_LEFT), 0   # D14: the other folder holds a counter; nothing is read or written here. 0.7.4 F3: a counter in the folder in use too is two, none there is one left behind
         f = sdir / "paid-runs.json"
         try:

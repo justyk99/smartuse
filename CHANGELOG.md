@@ -2,6 +2,7 @@
 
 ## 1.0.6 — 2026-12-07
 - **Audit finding 3, two repos could share one state folder.** The state-folder key replaced every character outside `A-Za-z0-9._-` with `-`, so `my app`/`my-app`, `a+b`/`a b`, `项目`/`工作`, `café`/`caf-` gave one key, and one inbox, ledger, status and gate. A new `keyed_full` (the same text in `heartbeat.py`, `ledger.py`, `recall.py`, `until-done.py`, `wait-gate.py`, `track.py`, `bash-guard.py`) adds `-` and the first 8 hex of the sha256 of the real path when the cleaning changed a character other than a separator or a drive colon; a clean path keeps its key byte for byte. An old unhashed folder is kept while the hashed one does not exist (a read, never a move or merge), so a pair that already collided keeps sharing until the owner moves one (`/smartuse:track move`). The hash survives `fit_key`'s cut (it is in the last 40 characters). `fit_key` is unchanged. Tests: `tests/keyed-full-probe.py`, called from seven suites, plus hashed-folder cases in `run.sh` and `file-guard-test.sh`.
+- Held before release by a security review: the paid-run count reads both the old and the hashed folder, and no tool may create a new state folder.
 
 - **Counts.** ledger 111, recall 198, until-done 66, wait-gate 212, track-test 256, heartbeat 443, file-guard 440, run.sh 3928; the badge says 7953 hook + 36 bench. Both manifests say 1.0.6.
 ## 1.0.5 — 2026-12-07

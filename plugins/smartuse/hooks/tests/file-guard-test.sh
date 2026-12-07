@@ -507,8 +507,14 @@ chk deny  '{"tool_name":"Write","tool_input":{"file_path":"C:\\Users\\u\\.claude
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/0a1b2c3d/subagents/agent-ab12cd.jsonl","content":"x"}}' "F9 Write a subagent transcript"
 chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/memory/notes.md","content":"x"}}' "F9 Write a project memory .md beside the transcripts"
 chk allow '{"tool_name":"Edit","tool_input":{"file_path":"/home/u/.claude/projects/-home-u-proj/memory/MEMORY.md","old_string":"a","new_string":"b"}}' "F9 Edit MEMORY.md beside the transcripts"
-chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/receipts.jsonl","content":"x"}}' "F9 Write receipts.jsonl in the state folder"
-chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/receipt.agent1.done","content":""}}' "F9 Write the ledger's receipt.<agent>.done marker"
+# 1.0.6: a tool writes only into a state folder that exists (these two use a real folder under the temp HOME; ~ is that HOME); it never makes one
+mkdir -p "$HOME/.claude/smartuse/projects/k1"
+chk allow '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipts.jsonl","content":"x"}}' "F9 Write receipts.jsonl in the state folder"
+chk allow '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/k1/receipt.agent1.done","content":""}}' "F9 Write the ledger's receipt.<agent>.done marker"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/x","content":"x"}}' "1.0.6 Write into a hashed state folder that does not exist (would make it)"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app/x","content":"x"}}' "1.0.6 Write into a new key folder that does not exist (would make it)"
+chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~\\.claude\\smartuse\\projects\\home-yk-my-app\\x","content":"x"}}' "1.0.6 the same with backslashes"
+chk deny  '{"tool_name":"Edit","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app/sub/x","old_string":"a","new_string":"b"}}' "1.0.6 Edit below a new key folder"
 chk allow '{"tool_name":"Write","tool_input":{"file_path":"/repo/data/events.jsonl","content":"x"}}' "F9 Write a .jsonl outside .claude/projects"
 case "$OSTYPE" in   # a link that resolves to a transcript (the resolved path is matched; Windows has no symlinks here)
   msys*|cygwin*) echo "SKIP F9 Write through a link that resolves to a session transcript: Windows, no symlinks";;

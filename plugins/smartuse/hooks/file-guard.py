@@ -382,6 +382,13 @@ def run():
                 changed = True
             if changed:
                 deny, why = True, SWITCH_WHY
+    if not deny and path:   # 1.0.6: a state folder is never made by a tool (a new key folder beside the one that holds the paid count would restart the count): only a folder that exists is written into
+        for reading in (path, "/".join(win_part(p) for p in path.split("/"))):
+            m = re.search(r"(?:^|/)\.claude/smartuse/projects/[^/]+(?=/[^/])", reading, re.I)
+            if m and not os.path.isdir(os.path.expanduser(reading[:m.end()])):
+                deny, why = True, ("file-guard: this would make a new state folder under ~/.claude/smartuse/projects. A state folder is made by the hooks, "
+                                   "never by a tool (a made folder beside the one that holds the paid-run count would restart the count). Ask the user.")
+                break
     if deny:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
               "permissionDecisionReason": why}}))

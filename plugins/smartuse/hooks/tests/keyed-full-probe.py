@@ -27,7 +27,15 @@ for name in ("keyed_full", "fit_key"):
     srcs = {f: grab(f, name) for f in FILES}
     if len(set(srcs.values())) != 1:
         fail("%s differs in: %s" % (name, [f for f in FILES if srcs[f] != srcs[FILES[0]]]))
+kv = {f: grab(f, "key_variants") for f in ("heartbeat.py", "bash-guard.py")}   # the two hooks that read the whole family of folders (the paid check, doctor)
+if kv["heartbeat.py"] != kv["bash-guard.py"]:
+    fail("key_variants differs between heartbeat.py and bash-guard.py")
 ns = {"os": os, "re": re}
+exec(kv["bash-guard.py"], ns)
+for real in ("/yk/my app", "/yk/proj", "C:\\yk\\a+b"):
+    o, hk = ns["key_variants"](real)
+    if o != re.sub(r"[^A-Za-z0-9._-]", "-", real).lstrip("-") or (hk != "") != (real != "/yk/proj"):
+        fail("key_variants(%r) = %r, %r" % (real, o, hk))
 exec(grab(ONLY, "fit_key"), ns)
 exec(grab(ONLY, "keyed_full"), ns)
 keyed_full, fit_key = ns["keyed_full"], ns["fit_key"]

@@ -49,6 +49,8 @@ jobs:
         run: bash plugins/smartuse/hooks/tests/recall-test.sh
       - name: paid-call gate regression
         run: bash plugins/smartuse/hooks/tests/paid-guard-test.sh
+      - name: paid count across a project's two folders
+        run: bash plugins/smartuse/hooks/tests/paid-family-test.sh
       - name: track regression
         run: bash plugins/smartuse/hooks/tests/track-test.sh
       - name: A/B runner dry run (fake claude, spends nothing)
