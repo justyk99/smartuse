@@ -362,3 +362,65 @@ allow|||B|||cat .claude/*
 allow|||P|||Get-ChildItem .claude\*
 allow|||B|||cp -r .claude/* /tmp/backup/
 deny|||B|||tee {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,.claude/sett*}
+# 1.0.7 fix round 2: a backslash and a newline (a line continuation) are a blank to bash, so git-discard reads them as one; a bare newline still ends a command
+deny|||B|||git reset \<NL> --hard
+deny|||B|||git reset\<NL> --hard
+deny|||B|||git clean \<NL> -f
+deny|||B|||git clean -d \<NL> -f
+deny|||B|||git checkout \<NL> .
+deny|||B|||git checkout -- \<NL> .
+deny|||B|||git stash \<NL> drop
+deny|||B|||git switch \<NL> --discard-changes main
+# 1.0.7 fix round 3 (second review), A: a glob name of ? and dots; a brace word past the limits that holds a glob (fail closed)
+deny|||B|||echo x | tee .claude/????????.????
+deny|||B|||cp /tmp/x .claude/?????????????
+deny|||B|||echo x > .claude/????????.????
+deny|||P|||Set-Content .claude\????????.???? x
+deny|||B|||echo x | tee {.claude,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp}/sett*
+deny|||B|||echo x | tee {.cl,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a,/tmp/a}aude/sett*
+deny|||B|||echo x | tee .claude/sett{i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,a,b,c,d,e,f,g,h,1,2,3,4,5,6,7}*
+allow|||B|||cat .claude/????????.????
+allow|||B|||ls .claude/{a..z}*
+allow|||B|||ls .claude/?????
+# B: a glob typed after a cd into .claude (owner-folder reads it like the glob folder part)
+deny|||B|||cd ~/.claude && rm */*/k/receipts.jsonl
+deny|||B|||cd ~/.claude && echo x > */ledger.jsonl
+deny|||B|||cd ~/.claude; rm ????????/ledger.jsonl
+deny|||B|||pushd ~/.claude && mv /tmp/a */*/*/status.json
+deny|||B|||cd ~/.c* && rm */ledger.jsonl
+deny|||P|||Set-Location $HOME\.claude; Remove-Item *\*\*\routing.json
+deny|||B|||cd ~/.claude/* && rm ledger.jsonl
+deny|||B|||cd ~/.claude/*/*/k && rm routing.json
+allow|||B|||cd ~/.claude && cat */ledger.jsonl
+allow|||B|||cd ~/.claude && ls */*/k
+allow|||B|||cd ~/.claude && rm skills/x/SKILL.md
+allow|||B|||cd ~/.claude && rm -rf plugins/cache/x
+allow|||B|||cd ~/.claude && rm *.tmp
+# C: the record folder, or a folder above it (~/.claude, ~/.c*), is not deleted or moved (the paid-run count lives in it)
+deny|||B|||rm -rf ~/.claude/????????
+deny|||B|||rm -r ~/.claude/????????
+deny|||B|||mv ~/.claude/???????? /tmp/x
+deny|||B|||rm -rf ~/.claude
+deny|||B|||rm -rf ~/.c*
+deny|||P|||Remove-Item -Recurse -Force $HOME\.claude
+deny|||B|||cd ~/.claude && rm -rf ????????
+deny|||B|||cd ~/.claude && rm -r */*/k
+deny|||B|||cd ~/.claude && rm -rf smartuse
+deny|||B|||mv ~/.claude ~/.claude.old
+deny|||P|||Remove-Item -Recurse $HOME\.claude\????????
+deny|||B|||rm -rf ~/.claude/*
+deny|||B|||rm -rf $HOME/.claude
+deny|||B|||rm -rf /home/yk/.claude
+allow|||B|||rm ~/.claude/skills/x/SKILL.md
+allow|||B|||rm -rf ~/.claude/plugins/cache/x
+allow|||B|||rm -rf ~/.claude/worktrees/old
+allow|||B|||ls ~/.claude
+allow|||B|||rm -rf node_modules
+allow|||B|||rm -rf .claude/worktrees/x
+allow|||B|||cp -r ~/.claude /tmp/backup/
+# D: an escaped blank in git -C is part of the path
+deny|||B|||git -C my\ dir reset --hard
+deny|||B|||git -C /tmp/my\ dir\ x clean -f
+deny|||B|||git -C my\ dir checkout .
+allow|||B|||git -C my\ dir status
+allow|||B|||git -C my\ dir reset --soft HEAD~1

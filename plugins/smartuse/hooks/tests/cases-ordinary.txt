@@ -190,3 +190,4 @@ allow|||B|||git stash pop
 allow|||B|||git checkout main<NL>git add .
 allow|||B|||git stash<NL>clear
 allow|||B|||git restore README.md<NL>. venv/bin/activate
+allow|||B|||git status \<NL> --short
