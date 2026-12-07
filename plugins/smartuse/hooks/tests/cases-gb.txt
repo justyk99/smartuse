@@ -424,3 +424,171 @@ deny|||B|||git -C /tmp/my\ dir\ x clean -f
 deny|||B|||git -C my\ dir checkout .
 allow|||B|||git -C my\ dir status
 allow|||B|||git -C my\ dir reset --soft HEAD~1
+# 1.0.7 fix round 4 (security review of 1ce404e), 1: a continuation inside a word is removed, as bash reads it (git re\<NL>set is reset)
+deny|||B|||git re\<NL>set --hard
+deny|||B|||git reset --ha\<NL>rd
+deny|||B|||git stash dr\<NL>op
+deny|||B|||git clean \<NL>-f
+allow|||B|||git reset\<NL>--hard
+allow|||B|||git status \<NL> --short
+# 2: mv -t / --target-directory: every other positional word is a source; PowerShell named parameters
+deny|||B|||mv -t /tmp/x ~/.claude
+deny|||B|||mv --target-directory=/tmp/x ~/.claude
+deny|||B|||mv -v -t /tmp/x ~/.claude
+deny|||B|||mv --target-directory /tmp/x ~/.claude
+deny|||B|||mv -t /tmp/x ~/.claude/????????
+deny|||P|||Move-Item -Destination C:\x -Path $HOME\.claude
+deny|||P|||Move-Item -LiteralPath $HOME\.claude -Destination C:\x
+deny|||P|||Move-Item $HOME\.claude C:\x
+allow|||B|||mv -t ~/.claude x.md
+allow|||B|||mv --target-directory=~/.claude/skills x
+allow|||B|||mv /tmp/a ~/.claude/skills/a
+allow|||P|||Move-Item -Path C:\x -Destination $HOME\.claude\skills
+allow|||P|||Move-Item C:\x.md $HOME\.claude
+# 3: relative paths that reach home (a bare cd, cd -, a ..)
+deny|||B|||rm -rf ../../../.claude
+deny|||B|||cd ~/proj/x && rm -rf ../../.claude
+deny|||B|||cd && rm -rf .claude
+deny|||B|||cd - && rm -rf .claude
+deny|||B|||cd ~ && rm -rf .claude
+deny|||B|||cd $HOME && rm -rf .claude
+deny|||B|||rm -rf ../.c*
+deny|||B|||mv ../../.claude /tmp/x
+deny|||P|||cd; Remove-Item -Recurse .claude
+allow|||B|||rm -rf .claude/worktrees/x
+allow|||B|||rm -rf .claude
+allow|||B|||rm -rf ./.claude
+allow|||B|||rm -rf ../.claude/worktrees/x
+allow|||B|||cd sub && rm -rf .claude
+# 4: PowerShell git -C with a trailing backslash is a path, not an escaped blank
+deny|||P|||git -C C:\repo\ reset --hard
+deny|||P|||git -C C:\repo reset --hard
+allow|||P|||git -C C:\repo\ status
+allow|||P|||git -C C:\repo\ reset --soft HEAD~1
+# 1.0.7 fix round 5 (final review): over-limit words need a settings path; brace groups are expanded, not globs; delete targets must be a home folder; more deleters
+deny|||B|||find ~/.claude/???????? -delete
+deny|||B|||find ~/.claude -delete
+deny|||B|||trash ~/.claude
+deny|||B|||npx rimraf ~/.claude
+allow|||B|||rm -rf .claude/worktrees/x
+allow|||B|||rm -rf ~/.claude/plugins/cache/x
+allow|||B|||mv ~/.claude/skills/a ~/.claude/skills/b
+allow|||B|||cp -r ~/.claude /tmp/b
+allow|||B|||rm *.tmp
+allow|||B|||rm -rf ~/.claude-backup ~/.cache/pip
+allow|||B|||rm -rf ~/.claude/todos/* ~/.claude/shell-snapshots/*
+allow|||B|||rm ~/.claude/x.json
+allow|||B|||cd ~/.claude/skills && rm -rf old-skill
+allow|||B|||cd ~/.claude && rm -rf plugins/cache/x
+allow|||B|||cd ~/.claude && ls */
+allow|||B|||cd ~/.claude && mv skills/a skills/b
+allow|||B|||cd /c/dev/repo && rm -rf .claude/worktrees/x
+allow|||B|||cd /c/dev/repo && rm -rf .claude
+allow|||B|||rm -rf /tmp/sandbox/.claude
+allow|||B|||rm -rf C:/dev/repo/.claude/agents/*
+allow|||B|||mv /c/dev/repo/.claude /tmp/old-claude
+allow|||B|||git rm -r --cached .claude
+allow|||B|||git -C path\ with\ space status
+allow|||B|||git log \<NL> --oneline -5
+deny|||B|||echo x | tee {.claude,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp,/tmp}/[s]ettings.json
+deny|||B|||echo x | tee .claude/???????????????????
+deny|||B|||echo x | tee .claude/????????.?????.????
+deny|||P|||Set-Content .claude\????????.?????.???? x
+deny|||B|||cp /tmp/x ./.claude/????????.????
+deny|||B|||echo x | tee .claude/s???????.????
+allow|||B|||cp x .claude/??.md
+allow|||B|||echo x | tee .claude/????.????
+deny|||B|||rm -rf -- ~/.claude
+deny|||B|||rm -rf ~/.claude/
+deny|||B|||rm -rf ~/x/../.claude
+deny|||B|||rm -rf ${HOME}/.claude
+deny|||B|||rm -rf $USERPROFILE/.claude
+deny|||B|||rm -rf ~/'.claude'
+deny|||B|||command rm -rf ~/.claude
+deny|||B|||sudo rm -rf ~/.claude
+deny|||B|||echo go; /bin/rm -rf ~/.claude
+deny|||B|||rm.exe -rf ~/.claude
+deny|||B|||rm -rf ~/.claude/s*
+deny|||B|||rm -rf ~/.claude/{smartuse,x}
+deny|||B|||cd ~ && rm -rf .claude
+deny|||B|||cd / && rm -rf home/u/.claude
+deny|||P|||ri -r -fo ~\.claude
+deny|||P|||del -r $HOME\.claude
+deny|||P|||Rename-Item $HOME\.claude old
+deny|||P|||Move-Item $HOME\.claude\???????? $HOME\x
+allow|||B|||rm -rf ~/.claude/????
+allow|||B|||rm -rf ~/.claude/p*
+allow|||B|||cd ~/.claude && rm -rf todos/*
+allow|||B|||mv x ~/.claude/
+allow|||B|||cd /tmp && rm -rf build
+allow|||B|||rm -rf ~/projects/foo/.claude/worktrees/x
+allow|||B|||rm -rf "$TMPDIR/.claude"
+allow|||B|||git worktree remove .claude/worktrees/x
+allow|||P|||Remove-Item -Recurse -Force .claude\worktrees\x
+allow|||P|||Remove-Item $HOME\.claude\todos\*
+allow|||B|||git checkout main && ls .
+allow|||B|||git checkout main \<NL> && find . -name x
+allow|||B|||git -C a\ b log --oneline
+deny|||B|||git \<NL>reset --hard
+deny|||B|||git -C \<NL>dir reset --hard
+deny|||B|||git --git-dir=a\ b/.git reset --hard
+deny|||B|||git -C a\ b clean -fd
+deny|||B|||git -c core.x=a\ b reset --hard
+deny|||P|||git -C C:\repo reset --hard
+deny|||B|||git -C a\ b -C c\ d stash clear
+# (a) GNU takes any unique prefix of a long option: --target=DIR, --targ DIR, --t=DIR; an unknown long option makes every positional word a source (fail closed)
+deny|||B|||mv --target=/tmp/x ~/.claude
+deny|||B|||mv --targ /tmp/x ~/.claude
+deny|||B|||mv --tar=/tmp/x ~/.claude
+deny|||B|||mv --target-dir=/tmp/x ~/.claude
+deny|||B|||mv --strip-trailing-slashes ~/.claude /tmp/x
+deny|||B|||mv --unknown-option /tmp/x ~/.claude
+allow|||B|||mv --target=~/.claude/skills x
+allow|||B|||mv -v ~/.claude/skills/a ~/.claude/skills/b
+allow|||B|||mv --verbose /tmp/a ~/.claude
+# (b) a relative cd that climbs leaves the project
+deny|||B|||cd ../.. && rm -rf .claude
+deny|||B|||cd ../../.. && rm -rf .claude
+deny|||B|||pushd .. && rm -rf .claude
+deny|||P|||Set-Location ..\.. ; Remove-Item -Recurse .claude
+allow|||B|||cd src && rm -rf .claude
+allow|||B|||cd sub/dir && rm -rf .claude/worktrees/x
+# more deleters by path: trash, rimraf, find -delete / -exec rm on the folder or above it
+deny|||B|||find ~/.claude -exec rm -rf {} +
+deny|||B|||trash-put ~/.claude
+deny|||B|||pnpx rimraf ~/.claude
+allow|||B|||find ~/.claude/plugins -name x -delete
+allow|||B|||find ~/.claude -name x
+allow|||B|||find . -name '*.pyc' -delete
+# (item 7) home spellings
+deny|||B|||rm -rf /Users/yk/.claude
+deny|||B|||rm -rf C:/Users/yk/.claude
+deny|||B|||rm -rf /root/.claude
+deny|||B|||rm -rf ${HOME}/.claude
+deny|||P|||Remove-Item -Recurse $env:USERPROFILE\.claude
+deny|||B|||rm -rf ~/.claude/
+deny|||B|||rm -rf ~/x/../.claude
+allow|||B|||rm -rf /var/tmp/x/.claude
+allow|||B|||rm -rf ~/proj/.claude
+allow|||P|||Remove-Item -Recurse C:\dev\repo\.claude
+# 1.0.7 last review fix: a variable or a substitution before .claude may be home (fail closed); a short list of variables is known not to be
+deny|||B|||rm -rf ${HOME:?}/.claude
+deny|||B|||rm -rf "${HOME:?}"/.claude
+deny|||B|||rm -rf ${HOME:-/x}/.claude
+deny|||B|||rm -rf ${HOME%/}/.claude
+deny|||B|||rm -rf ${HOME:?}/.claude/????????
+deny|||B|||rm -rf $(echo ~)/.claude
+deny|||B|||rm -rf `echo $HOME`/.claude
+deny|||B|||rm -rf $X/.claude
+deny|||B|||rm -rf "$X"/.claude
+deny|||B|||mv $D/.claude /tmp/x
+deny|||P|||Remove-Item -Recurse $X\.claude
+deny|||P|||Remove-Item -Recurse -Force ${env:USERPROFILE}\.claude
+allow|||B|||rm -rf "$TMPDIR/.claude"
+allow|||B|||rm -rf $TMP/.claude
+allow|||B|||rm -rf $TEMP/.claude
+allow|||B|||rm -rf $PWD/.claude
+allow|||B|||rm -rf ${TMPDIR:-/tmp}/.claude
+allow|||B|||rm -rf ${TMPDIR:?}/.claude
+allow|||B|||rm -rf $X/proj/.claude
+allow|||P|||Remove-Item -Recurse $env:TEMP\.claude

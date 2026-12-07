@@ -53,11 +53,11 @@ HEREDOC_DELIM_MAX = 64   # longest heredoc delimiter the opener scan is run on: 
 # the heads of the rules that were split out of a parent rule in 0.6.1 (the parent's own pattern is unchanged but for the moved alternative)
 _READER = (r"\b(cat|less|more|head|tail|sed|awk|grep|strings|base64|xxd|cp|scp|rsync|curl|python3?|node|tee|jq|find|type)\b[^;&|]*")
 _GIT_PUSH = r"\bgit\b(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b[^;&|]*"
-# 1.0.7 git-discard. _GB: a blank, a tab or an escaped newline (a plain newline ends the command: `git checkout main<NL>git add .` is two). _GD: `git` (quoted or not), at most 6
+# 1.0.7 git-discard. _GB: a blank or a tab (a continuation is removed before the match; a plain newline ends the command: `git checkout main<NL>git add .` is two). _GD: `git` (quoted or not), at most 6
 # options before the subcommand (-C dir, -c k=v, a quoted value with blanks: -C "my dir"), the blank before it and an opening quote of the subcommand. _GD_ALL: a word that
 # stands for the whole tree, as the last thing a command names: `.`, `./`, `*`, `:/`, `:/*` (quoted or not).
-GIT_CONT = re.compile(r"\\\r?\n")   # a line continuation (a backslash, then a newline): main() joins it to a blank before git-discard reads the text
-_GB = r"(?:[ \t]|\\\n)+"
+GIT_CONT = re.compile(r"\\\r?\n")   # a line continuation (a backslash, then a newline): bash removes it, inside a word too (`git re\<NL>set` is reset); main() does the same before git-discard reads Bash text
+_GB = r"[ \t]+"
 _GD = (r"(?<![\w.-])[\"']?git(?:\.exe)?[\"']?(?:" + _GB + r"-\S+(?:" + _GB + r"(?:\"[^\"]*\"|'[^']*'|(?:\\.|[^-\s\\])(?:\\.|[^\s\\])*))?){0,6}" + _GB + r"[\"']?")
 _GD_ALL = r"[ \t]+[\"']?(?:\./?|\*|:/\*?)[\"']?(?=[\s;&|)\"']|$)"
 # 0.7.0 F7: the download cmdlets, their aliases and the .NET download methods, as a word (ps-download-exec). Every gap after them is bounded, so a dense run of them costs linear time.
@@ -1872,7 +1872,7 @@ _OF_QUICK = re.compile(r"laude|martu|[*?\[{$%`~\x01]", re.I)   # a word that hol
 _ANSI_ESC = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", re.S)
 CD_NAMES = frozenset(("cd", "pushd", "chdir", "set-location", "sl"))
 MOVERS = frozenset(("mv", "move", "move-item", "mi", "rename-item", "rni", "ren", "rename"))
-DELETERS = frozenset(("rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri"))   # 1.0.7: commands that delete their path arguments (the record folder, or a folder above it, may not be one)
+DELETERS = frozenset(("rm", "rmdir", "unlink", "shred", "del", "erase", "rd", "remove-item", "ri", "trash", "trash-put", "gio-trash", "rimraf"))   # 1.0.7: commands that delete their path arguments (the record folder, or a folder above it, may not be one)
 
 
 def _ansi_c(inner):
@@ -1988,6 +1988,43 @@ def _of_chain(parts):
     return False
 
 
+def _of_real_group(w):
+    """Does w hold a real brace group (`{a,b}`, `{a..z}`)? A `${VAR}` is a variable, an unmatched brace plain text."""
+    return "{" in w and _ss_group(_OF_VAR.sub("\x01", w) if "$" in w else w) is not None
+
+
+def _of_neutral(w):
+    """1.0.7: a word past the expansion limits, read part by part (split at / and \\): a part whose brace alternatives (each of them, as _ss_alts makes them) cannot be .claude, smartuse or
+    projects is replaced by `x`; any other part stays as typed (a brace group there reads as "could be anything": fail closed). A part with an unmatched brace stays too."""
+    out = []
+    for p in re.split(r"([/\\])", w):
+        if _of_real_group(p):
+            alts = _ss_alts(p)
+            if isinstance(alts, list) and alts and alts != [p] and not any(_of_could(_of_info(a), t) for a in alts for t in (".claude", "smartuse", "projects")):
+                p = "x"
+        out.append(p)
+    return "".join(out)
+
+
+def _of_braced(fn):
+    """1.0.7 (final review): a brace group is not a glob. _of_info reads `{a,b}` as a part that could be anything (`*L`), so `touch src/{a,b,c}/{g,h}/__init__.py` looked like
+    `.claude/smartuse/...` to the chain readers. The word is read once per alternative its braces make (_ss_alts: nested groups, a slash inside a group, a sequence `{a..z}` as `*`),
+    and the answers are combined with max (any hit; the highest state). A word past the expansion limits is read as typed, brace groups as "could be anything" (fail closed)."""
+    def wrapper(w, *a, **k):
+        if _of_real_group(w):
+            alts = _ss_alts(w)
+            if isinstance(alts, list) and alts and alts != [w]:
+                return max(fn(x, *a, **k) for x in alts)
+            w2 = _of_neutral(w)   # too many alternatives (`{a..f}/{g..l}`, a long sed script): each part on its own
+            if w2 != w:
+                return fn(w2, *a, **k)
+        return fn(w, *a, **k)
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+@_of_braced
 def _of_word_hit(val):
     """Is this word (quotes and escapes read) a path that ends at, or reaches into, a state folder, on either of its two readings (as
     typed, and with `.` and `..` taken)?"""
@@ -1999,6 +2036,7 @@ def _of_word_hit(val):
     return any(p in (".", "..") for p in parts) and _of_chain(_of_collapse(parts))
 
 
+@_of_braced
 def _of_last(val, target):
     """Does the word's last part stand for `target`, with a name of its own (a wildcard alone does not)?"""
     if not _OF_QUICK.search(val):
@@ -2010,6 +2048,7 @@ def _of_last(val, target):
     return not _of_weak(inf) and _of_could(inf, target)
 
 
+@_of_braced
 def _of_cwd_state(w):
     """The folder a `cd w` (or -C w) moves into: 1 a .claude folder, 2 somewhere inside the state tree (.claude/smartuse and below), 0 else."""
     if not _OF_QUICK.search(w):
@@ -2028,26 +2067,125 @@ def _of_cwd_state(w):
     return 0
 
 
-def _of_home_dir(w, away=False):
-    """1.0.7 (review fix): does word w, the target of a delete or a move, name a .claude folder (`~/.claude`, `$HOME/.claude`, `~/.c*`), or the glob one level below
-    it that could be smartuse (`~/.claude/????????`, `~/.claude/*`)? The record folder holds the paid-run count, so deleting it, or the folder it sits in, resets the count.
-    Only a home or absolute spelling counts, or a relative one after a folder change to such a place (`away`): `rm -rf .claude/worktrees/x` and a project's own `.claude`
-    are not it. `~/.claude/skills/x` and `~/.claude/plugins/cache/x` are not it either."""
+MV_LONG = frozenset(("--backup", "--force", "--interactive", "--no-clobber", "--no-copy", "--no-target-directory", "--strip-trailing-slashes", "--suffix", "--update", "--verbose",
+                     "--exchange", "--debug", "--help", "--version", "--context", "--progress"))   # GNU mv's long options (an abbreviation of one is read as unknown: fail closed)
+
+
+def _of_sources(v, i):
+    """1.0.7 (security review): the indices of the words a mover (mv, Move-Item, Rename-Item ...) takes from, for the command whose word is v[i]. Usually every positional word
+    but the last (the destination). With `-t DIR`, `-tDIR`, `--target-directory DIR` or `--target-directory=DIR` the destination is named, so every positional word is a source and
+    the value is not one (`mv -t ~/.claude x.md` moves x.md; `mv -t /tmp/x ~/.claude` moves .claude). GNU takes any unique prefix of a long option: `--t...` of at least three
+    characters is read as --target-directory (`--target=DIR`, `--targ DIR`). A long option that is none of mv's known ones makes every positional word a source, the last too
+    (fail closed). PowerShell named parameters: -Path / -LiteralPath values are the sources (a prefix of at least `-pat` / `-l`, so -PassThru is not one), -Destination /
+    -NewName values are not, and a positional word then is a source only when a destination is named."""
+    n = len(v)
+    pos, named, dest, unknown, ended = [], [], False, False, False
+    k = i + 1
+    while k < n:
+        w = v[k]
+        lw = w.lower()
+        if ended:
+            pos.append(k)
+            k += 1
+        elif w == "--":
+            ended = True
+            k += 1
+        elif w.startswith("--"):
+            name = lw.split("=", 1)[0]
+            if len(name) >= 3 and "--target-directory".startswith(name):
+                dest = True
+                k += 1 if "=" in w else 2
+            elif name in MV_LONG:
+                k += 2 if name in ("--suffix", "--context") and "=" not in w else 1
+            else:
+                unknown = True
+                k += 1
+        elif re.fullmatch(r"-[a-z]*t", w) or (w.startswith("-t") and len(w) > 2 and w[2] != "-"):   # -t, -vt (the value is the next word), -tDIR (attached)
+            dest = True
+            k += 2 if re.fullmatch(r"-[a-z]*t", w) else 1
+        elif w == "-S":
+            k += 2
+        elif lw.startswith("-") and len(lw) >= 2 and (("-path".startswith(lw) and len(lw) >= 4) or "-literalpath".startswith(lw) and len(lw) >= 2):
+            if k + 1 < n:
+                named.append(k + 1)
+            k += 2
+        elif lw.startswith("-") and len(lw) >= 2 and (("-destination".startswith(lw)) or ("-newname".startswith(lw) and len(lw) >= 3)):
+            dest = True
+            k += 2
+        elif w.startswith("-"):
+            k += 1
+        else:
+            pos.append(k)
+            k += 1
+    if named:
+        return named
+    if unknown:
+        return pos
+    return pos if dest else pos[:-1]
+
+
+_OF_NONHOME_VARS = frozenset(("$tmpdir", "${tmpdir}", "$tmp", "${tmp}", "$temp", "${temp}", "$pwd", "${pwd}", "%temp%", "%tmp%", "$env:temp", "$env:tmp", "${env:temp}", "${env:tmp}", "$;env:temp;", "$;env:tmp;"))   # known not to be the home folder
+_OF_VAR_OP = re.compile(r"\$\{(\w+)[:?#%/+=-][^}]*\}")   # ${HOME:?}, ${HOME:-/x}, ${HOME%/}: read as ${HOME}
+_OF_HOME_VARS = frozenset(("$home", "${home}", "$env:userprofile", "${env:userprofile}", "$;env:userprofile;", "$userprofile", "%userprofile%", "$env:home", "$;home;"))
+
+
+def _of_home_prefix(prefix, absolute):
+    """1.0.7: do these parts, the folders above a `.claude`, spell the user's home folder: `~`, `$HOME`, `${HOME}`, `%USERPROFILE%`, `$env:USERPROFILE`, `/home/<one part>`, `/Users/<one part>`,
+    `C:/Users/<one part>` (or `/c/Users/<one part>`), `/root` (either slash, any case)? `/tmp/sandbox`, `$TMPDIR` and a project folder are not."""
+    pl = [x.lower() for x in prefix]
+    if len(pl) == 1:
+        p = pl[0]
+        if p[:1] == "~" or p in _OF_HOME_VARS or (absolute and p == "root"):
+            return True
+        if p in _OF_NONHOME_VARS:
+            return False
+        # a variable, a substitution (`$(echo ~)`, a backtick, the \x01 mark the lexer leaves for one) or `%X%` whose value the text does not tell: it may be home (fail closed)
+        return p[:1] in ("$", "%", "`", "\x01") or "$(" in p or "`" in p
+    if len(pl) == 2:
+        return absolute and pl[0] in ("home", "users")
+    if len(pl) == 3:
+        return pl[1] == "users" and (re.fullmatch(r"[a-z]:", pl[0]) is not None or (absolute and len(pl[0]) == 1))
+    return False
+
+
+@_of_braced
+def _of_home_dir(w, base=None):
+    """1.0.7 (review fix): does word w, the target of a delete or a move, name the user's .claude folder (`~/.claude`, `$HOME/.claude`, `/home/u/.claude`, `C:/Users/u/.claude`, `~/.c*`), or
+    the glob one level below it that could be smartuse (`~/.claude/????????`, `~/.claude/*`)? The record folder holds the paid-run count, so deleting it, or the folder it sits in,
+    resets the count. Only a spelling that can be the home folder counts (_of_home_prefix), or a relative one after a folder change (`base`, see _of_hits): `cd ~ && rm -rf .claude`,
+    `cd /home/u && rm -rf .claude`, and, as the place is not named, after a bare `cd`, `cd -`, popd or a cd with a `..` part; or a path with a `..` part (`../../.claude` may climb from
+    a project to home). `rm -rf /tmp/sandbox/.claude`, `"$TMPDIR/.claude"`, `cd /c/dev/repo && rm -rf .claude`, a project's own `.claude` and `.claude/worktrees/x` are not it, and
+    neither are `~/.claude/skills/x` and `~/.claude/plugins/cache/x`."""
     if not _OF_QUICK.search(w):
         return False
-    if not (w[:1] in ("~", "/", "\\", "$", "%") or re.match(r"[A-Za-z]:", w) or away):
-        return False
+    w = _OF_VAR_OP.sub(lambda m: "${%s}" % m.group(1), w)   # the operator forms (`${HOME:?}/.claude`) are the variable
     parts = _of_parts(w)
+    absolute = w[:1] in ("/", "\\") or re.match(r"[A-Za-z]:", w) is not None
+    unknown_rel = False
+    if not absolute and w[:1] not in ("~", "$", "%"):   # a relative word: read from where the command's own cd left it
+        if isinstance(base, tuple):
+            parts, absolute = list(base[0]) + parts, base[1]
+        elif base == "unknown":
+            unknown_rel = True
+    dd = ".." in parts
     for ps_ in (parts, _of_collapse(parts)) if any(p in (".", "..") for p in parts) else (parts,):
-        if ps_ and _of_last("/".join(ps_), ".claude"):
-            return True
-        if len(ps_) >= 2:
-            a, b = _of_info(ps_[-2]), _of_info(ps_[-1])
-            if not _of_weak(a) and _of_could(a, ".claude") and _of_weak(b) and _of_could(b, "smartuse"):
+        for cut in (1, 2):   # the .claude folder itself is the last part, or the last part is a glob below it that could be smartuse
+            if len(ps_) < cut:
+                continue
+            if cut == 1:
+                hit = bool(ps_) and _of_last("/".join(ps_), ".claude")
+            else:
+                a, b = _of_info(ps_[-2]), _of_info(ps_[-1])
+                hit = not _of_weak(a) and _of_could(a, ".claude") and _of_weak(b) and _of_could(b, "smartuse")
+            if not hit:
+                continue
+            prefix = ps_[:-cut]
+            if dd or (not prefix and unknown_rel) or (prefix and _of_home_prefix(prefix, absolute)):
                 return True
     return False
 
 
+@_of_braced
 def _of_rel_hit(w, state, deleting=False):
     """A relative word read in the folder a `cd` or `-C` of the same command moved to: after a move into a .claude folder, a word that starts
     at smartuse names the tree; after a move into the tree, a word with `..` (or `.`) reaches back into a state folder. 1.0.7: after a move into a .claude
@@ -2074,10 +2212,15 @@ def _of_hits(vals, first, stop=False, redirs=(), depth=0):
     word, _copy_lands decides whether a copy lands); a word read after a `cd`, `pushd`, `Set-Location`, `env -C` or `-C` into a .claude
     folder or the tree; mv / Move-Item / Rename-Item of a .claude folder itself; the string a shell is given (-c, eval, cmd /c), read the same
     way. A redirect target is (-1, k): never free. `stop`: return at the first."""
-    out, state, top, away = [], 0, 0, False
+    out, state, top, base = [], 0, 0, None   # base: where relative words are read from, for delete targets (_of_home_dir): None (the project), "unknown" (a bare cd, cd -, popd, a cd that climbs), or (parts, absolute) of a cd to a named place
     for si, v in enumerate(vals):
         i = first[si]
         cmd = base_name(v[i]).lower() if i < len(v) else ""
+        ci = i   # the word that holds the command proper (npx rimraf x: rimraf)
+        if cmd in ("npx", "pnpx", "bunx", "dlx") and i + 1 < len(v):
+            j = next((k for k in range(i + 1, len(v)) if not v[k].startswith("-")), None)
+            if j is not None:
+                ci, cmd = j, base_name(v[j]).lower()
         deleting = cmd in DELETERS or cmd in MOVERS
         for wi, w in enumerate(v):
             if _of_word_hit(w):
@@ -2111,19 +2254,42 @@ def _of_hits(vals, first, stop=False, redirs=(), depth=0):
                 if tgt is not None:
                     if state == 2:   # 1.0.7: a folder change into the tree itself, also through a glob that could be smartuse (`cd ~/.claude/*`)
                         out.append((si, v.index(tgt)))
-                    if tgt[:1] in ("~", "/", "\\", "$", "%") or re.match(r"[A-Za-z]:", tgt):
-                        away = True   # the command now works from an absolute or home place: a relative `.claude` may be the home one
-            if cmd in DELETERS or cmd in MOVERS:   # 1.0.7: the record folder, or a folder above it (~/.claude, ~/.c*, ~/.claude/*), is not deleted or moved; deleting resets the paid-run count
-                pos = [k for k in range(i + 1, len(v)) if not v[k].startswith("-")]
-                out.extend((si, k) for k in (pos if cmd in DELETERS else pos[:-1]) if _of_home_dir(v[k], away))
+                    tp = _of_parts(tgt)
+                    if ".." in tp:
+                        base = "unknown"   # a cd that climbs may reach home (`cd ../.. && rm -rf .claude`)
+                    elif tgt[:1] in ("~", "/", "\\", "$", "%") or re.match(r"[A-Za-z]:", tgt):
+                        base = (tp, tgt[:1] in ("/", "\\") or re.match(r"[A-Za-z]:", tgt) is not None)   # a named place: relative words are read from it
+                    elif isinstance(base, tuple):
+                        base = (base[0] + tp, base[1])
+                    elif base == "unknown":
+                        pass
+                    else:
+                        base = None   # a folder of the project
+                else:
+                    base = "unknown"   # a bare `cd` goes home, `cd -` goes to a place the text does not name
+            elif name in ("popd", "pop-location"):
+                base = "unknown"   # back to a place the text does not name
+            if cmd in DELETERS or cmd in MOVERS or cmd == "find":   # 1.0.7: the record folder, or a folder above it (~/.claude, ~/.c*, ~/.claude/*), is not deleted or moved; deleting resets the paid-run count
+                if cmd == "find":   # find <paths> ... -delete / -exec rm: the paths are the leading words that are no option
+                    rest = v[ci + 1:]
+                    deletes = "-delete" in rest or any(x in ("rm", "rmdir", "unlink", "shred") or base_name(x).lower() in ("rm", "rmdir", "unlink", "shred") for x in rest)
+                    tg = []
+                    for k in range(ci + 1, len(v)):
+                        if v[k][:1] in ("-", "!", "(") and v[k] not in ("-H", "-L", "-P"):
+                            break
+                        tg.append(k)
+                    if not deletes:
+                        tg = []
+                elif cmd in DELETERS:
+                    tg = [k for k in range(ci + 1, len(v)) if not v[k].startswith("-")]
+                else:
+                    tg = _of_sources(v, ci)
+                out.extend((si, k) for k in tg if _of_home_dir(v[k], base))
             a = [k for k in range(i + 1, len(v)) if _of_last(v[k], "smartuse")]
             c = [k for k in range(i + 1, len(v)) if _of_last(v[k], ".claude")]
             if a and c:
                 out.extend((si, k) for k in a if k < c[-1])
                 out.extend((si, k) for k in c if k < a[-1])
-            if name in MOVERS:
-                pos = [k for k in range(i + 1, len(v)) if not v[k].startswith("-")]
-                out.extend((si, k) for k in pos[:-1] if _of_last(v[k], ".claude"))
             if depth < 2:
                 try:
                     inner = shell_string(v[i:])
@@ -2174,7 +2340,7 @@ def _of_lex(t, seps=None, raws=None):
 def of_words_hit(text, ps, depth=0):
     """owner-folder's second reading of the text main() runs RULES on (the PowerShell text for the PowerShell tool): True when any word, or
     a redirect target, is a state folder as _of_hits reads it. A text that does not split cleanly is read crudely, word by word."""
-    t = text.replace("\\", "/") if ps else text.replace("\\\n", "")
+    t = _PS_BRACE_VAR.sub("\x01", text.replace("\\", "/")) if ps else text.replace("\\\n", "")   # 1.0.7: ps_text reads the braces of ${env:X} as ; (a word split): the variable is one unknown word, as settings-staged reads it
     t = _OF_SUBST.sub("\x01", _OF_SUBST.sub("\x01", t))
     lex = _of_lex(t)
     if lex is None:
@@ -2373,8 +2539,19 @@ def _ss_name(w, strict=False):
 
 def _ss_over_glob(w):
     """1.0.7 (review fix, fail closed): a brace word past the expansion limits (SS_ALT_MAX words, SS_ALT_LEN characters) that holds a glob character: its pieces may meet
-    after expansion (`{.claude,/tmp,...}/sett*`, `.cl{...}aude/sett*`, `.claude/sett{i,...}*`), which no piece-by-piece reading sees. It is a name here, and stages itself (_ss_self)."""
-    return "{" in w and not isinstance(_ss_alts(w), list) and _SS_GLOB.search(w) is not None
+    after expansion (`{.claude,/tmp,...}/sett*`, `.cl{...}aude/sett*`, `.claude/sett{i,...}*`), which no piece-by-piece reading sees. It is a name here, and stages itself (_ss_self).
+    Only a word that could be a PATH to a settings name: it holds a slash or a backslash, and its last part (each brace group read as any run) fnmatches settings.json or
+    settings.local.json. An inline script (`python3 -c "a={..}; b={..}"`), a JSON body or a long brace list of other files is not one."""
+    if "{" not in w or isinstance(_ss_alts(w), list) or _SS_GLOB.search(w) is None or "/" not in w and "\\" not in w:
+        return False
+    last = re.split(r"[/\\]", w)[-1]
+    for _ in range(8):   # a brace group (nested ones from the inside) stands for any run of characters
+        last2 = re.sub(r"\{[^{}]*\}", "*", last)
+        if last2 == last:
+            break
+        last = last2
+    last = last.replace("{", "*").replace("}", "*").lower()
+    return any(fnmatch.fnmatchcase(n, last) for n in ("settings.json", "settings.local.json"))
 
 
 def _ss_star_child(w):
@@ -4884,9 +5061,10 @@ def _main():
             if hit:
                 deny(why, name)
                 return
-        # 1.0.7: git-discard reads the text the way bash does: a backslash and a newline (a line continuation) are a blank. A bare newline still ends the command.
+        # 1.0.7: git-discard reads the text the way the shell does. Bash: a backslash and a newline (a line continuation) are removed, inside a word too (`git re\<NL>set` is reset); a bare
+        # newline still ends the command, and a backslash escapes the next character (`-C my\ dir`). PowerShell: a backslash is a path separator (`-C C:\repo\ reset`), read as `/`.
         found = re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged") and not ps
-                          else GIT_CONT.sub(" ", text) if name == "git-discard" and not ps else text, re.I | re.S)
+                          else (text.replace("\\", "/") if ps else GIT_CONT.sub("", text)) if name == "git-discard" else text, re.I | re.S)
         if not found and name in ("owner-folder", "settings-staged"):   # 0.7.8 R1: the same folder, read word by word (a quote, glob, brace, variable or short name in it); an error here denies. F2: the same for settings-staged (ss_words_hit)
             try:
                 found = (of_words_hit if name == "owner-folder" else ss_words_hit)(text, ps)
