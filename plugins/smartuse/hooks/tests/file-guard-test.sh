@@ -529,6 +529,11 @@ chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smart
 chk allow '{"tool_name":"Write","tool_input":{"file_path":"/home/u/proj/receipts.jsonl","content":"x"}}' "1.0.7 receipts.jsonl outside the state tree"
 out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/routing.json","content":"x"}}' | bash "$H/py.sh" "$H/file-guard.py")
 case "$out" in *"hooks' own records"*"ledger.py --put"*) echo "PASS 1.0.7 the deny names the safe route (ledger.py --put)";; *) echo "FAIL 1.0.7 deny reason: '${out:0:200}'"; fail=1;; esac
+# 1.0.7 fix: a file that was human-only before keeps its own reason (paid-guard-test 39 reads "this file is human-only ... how many paid runs"); the 1.0.7 reason is for the other records
+out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/projects/k1/paid-runs.json","content":"{}"}}' | bash "$H/py.sh" "$H/file-guard.py")
+case "$out" in *"this file is human-only"*"how many paid runs"*) echo "PASS 1.0.7 the paid counter keeps its own deny reason (human-only, how many paid runs)";; *) echo "FAIL 1.0.7 paid counter reason: '${out:0:200}'"; fail=1;; esac
+out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/home/u/.claude/smartuse/interpreter","content":"x"}}' | bash "$H/py.sh" "$H/file-guard.py")
+case "$out" in *"this file is human-only"*) echo "PASS 1.0.7 the launcher's interpreter file keeps its own deny reason";; *) echo "FAIL 1.0.7 interpreter reason: '${out:0:200}'"; fail=1;; esac
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app-1a2b3c4d/x","content":"x"}}' "1.0.6 Write into a hashed state folder that does not exist (would make it)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~/.claude/smartuse/projects/home-yk-my-app/x","content":"x"}}' "1.0.6 Write into a new key folder that does not exist (would make it)"
 chk deny  '{"tool_name":"Write","tool_input":{"file_path":"~\\.claude\\smartuse\\projects\\home-yk-my-app\\x","content":"x"}}' "1.0.6 the same with backslashes"

@@ -208,7 +208,7 @@ print("ok" if ok else "bad")
 PY
 )
 if [ "$r" = ok ]; then echo "PASS allow  RULE_NAMES and RULES have the same length and order"; else echo "FAIL RULE_NAMES must sit beside RULES, same length and order -> '${r:0:60}'"; fail=1; fi
-# 0.7.8 F1 r0: the 20 entries of RULES of 0.7.7 (pattern and reason, in order) are byte for byte what they were: a widening is a new entry appended, never an old one edited.
+# 0.7.8 F1 r0: the 20 entries of RULES of 0.7.7 (pattern and reason, in order) are byte for byte what they were: a widening is a new entry appended, never an old one edited. 1.0.7: this pin covers those 20 only. Entries 21 and later (owner-folder, settings-staged, git-discard) have been edited in place (owner-folder in 1.0.6 and 1.0.7), and r0 does not hash them.
 # The hash is of repr(RULES[:20]) as computed on the base commit of 0.7.8.
 r=$(py - "$G" <<'PY'
 import hashlib, sys

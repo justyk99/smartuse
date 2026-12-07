@@ -53,9 +53,12 @@ HEREDOC_DELIM_MAX = 64   # longest heredoc delimiter the opener scan is run on: 
 # the heads of the rules that were split out of a parent rule in 0.6.1 (the parent's own pattern is unchanged but for the moved alternative)
 _READER = (r"\b(cat|less|more|head|tail|sed|awk|grep|strings|base64|xxd|cp|scp|rsync|curl|python3?|node|tee|jq|find|type)\b[^;&|]*")
 _GIT_PUSH = r"\bgit\b(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b[^;&|]*"
-# 1.0.7 git-discard: `git`, at most 6 options before the subcommand (-C dir, -c k=v), the blank before it; and a lone `.` word (the whole tree), as the last thing a command names
-_GD = r"(?<![\w.-])git(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?){0,6}\s+"
-_GD_DOT = r"\s\./?(?=[\s;&|)\"']|$)"
+# 1.0.7 git-discard. _GB: a blank, a tab or an escaped newline (a plain newline ends the command: `git checkout main<NL>git add .` is two). _GD: `git` (quoted or not), at most 6
+# options before the subcommand (-C dir, -c k=v, a quoted value with blanks: -C "my dir"), the blank before it and an opening quote of the subcommand. _GD_ALL: a word that
+# stands for the whole tree, as the last thing a command names: `.`, `./`, `*`, `:/`, `:/*` (quoted or not).
+_GB = r"(?:[ \t]|\\\n)+"
+_GD = (r"(?<![\w.-])[\"']?git(?:\.exe)?[\"']?(?:" + _GB + r"-\S+(?:" + _GB + r"(?:\"[^\"]*\"|'[^']*'|[^-\s]\S*))?){0,6}" + _GB + r"[\"']?")
+_GD_ALL = r"[ \t][\"']?(?:\./?|\*|:/\*?)[\"']?(?=[\s;&|)\"']|$)"
 # 0.7.0 F7: the download cmdlets, their aliases and the .NET download methods, as a word (ps-download-exec). Every gap after them is bounded, so a dense run of them costs linear time.
 _PS_DL = r"(?<![\w-])(?:invoke-webrequest|invoke-restmethod|start-bitstransfer|iwr|irm|curl|wget|downloadstring|downloaddata)(?![\w-])"
 
@@ -162,14 +165,15 @@ RULES = [
      "Remove-Item -Recurse -Force of a root, the home folder, . or * — delete named paths only"),
     # owner-folder (0.7.8 F1): a smartuse state folder holds the paid-run count; a command that makes, fills, replaces, moves, links or
     # re-permissions one restarts or blocks that count without naming the counter (owner-file matches names only). A new entry, appended: the 20
-    # above are not edited. The pattern is a word that ENDS at one of three levels of the state tree, read as typed like owner-file: .claude/smartuse,
-    # .claude/smartuse/projects, .claude/smartuse/projects/<one part>. Either slash, any case (re.I), the trailing dots and spaces Windows drops
+    # above are not edited (r0 pins only those 20: this entry has been widened in place since, in 1.0.6 and 1.0.7). 1.0.7: the pattern is a word that ENDS at one of three levels of the
+    # state tree or reaches INTO it (anything below .claude/smartuse: the hooks' own records, see the last alternative), read as typed like owner-file: .claude/smartuse,
+    # .claude/smartuse/projects, .claude/smartuse/projects/<one part>, and everything below. Either slash, any case (re.I), the trailing dots and spaces Windows drops
     # from a part ([. ]*), trailing separators, then the end of the word (a blank, a quote, the end, a separator, a redirect, `)`, `,`). Two more
     # alternatives fail closed: a wildcard in the one part below a key (…/projects/k/*), and a part of only dots anywhere after smartuse (…/k/../k).
-    # Everything below a key (receipts.jsonl, runs/, a file) is not matched. Every run is bounded and the run after a fixed part starts after
+    # Everything below a key (receipts.jsonl, runs/, a file) is matched since 1.0.7 (the last alternative); a folder part that is only a glob (the home .claude, then `*`, `*`, a key) is read word by word (_of_chain). Every run is bounded and the run after a fixed part starts after
     # ONE separator, so a text of repeated openers or of a long run of slashes costs linear time. The waiver is owner-file's (_settings_waived). A delete
     # of a state folder (rm, rmdir, rd, del, erase, Remove-Item, ri, find -delete, a glob of its contents) is no reader, so it is denied (D-YK55, answered yes
-    # 2026-11-29): the owner types ! rm -r <folder> himself. A file below a project's folder is not matched, so deleting one still runs.
+    # 2026-11-29): the owner types ! rm -r <folder> himself. Through 1.0.6 a file below a project's folder was not matched, so deleting one ran; since 1.0.7 it is denied too (readers are still waived).
     (r"(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*(?:"
      r"[/\\]*(?=[\s\"';&|<>),]|$)"
      r"|[/\\]+projects[. ]*(?:"
@@ -179,11 +183,12 @@ RULES = [
      r"|[/\\]+(?:[^\s/\\;&|\"'<>),]{1,100}[/\\]+){0,8}\.[. ]*(?=[/\\]|[\s\"';&|<>),]|$)"
      # 1.0.7 (audit finding 12): anything below the folder: the hooks' own records (routing.json, receipts.jsonl, the inbox files, ledger.jsonl, track.json,
      # status*.json, wait.json, the pending claims, runs/, statusline.sh) are written by the hooks and the skills' own commands (ledger.py --put), never by a
-     # shell word that names them by path. A reader (cat, ls, jq, grep, a copy FROM it) is still waived. The bare names stay free: `--put routing.json` names no path.
+     # shell word that names them by path. A reader (the waiver's READERS: cat, head, tail, less, more, grep, rg, wc, ls, stat, file, jq, diff, cmp, test, the checksum tools, Get-Content, Select-String,
+     # Test-Path, Get-Item, Get-ChildItem, and a copy FROM it) is still waived; sed -n, awk, python -c and running statusline.sh on a record path are not readers and are denied. The bare names stay free: `--put routing.json` names no path.
      r"|[/\\]+[^\s;&|\"'<>),])"
      # 1.0.6: a command that MAKES a folder (mkdir, md, install, New-Item, ni, or cp / rsync with --parents / --mkpath) and names a path below a key under
      # projects (…/projects/<key>/x) would make a new key folder: a made folder beside the one that holds the paid-run count restarts the count. The key
-     # folder is never made by the shell; the hooks make it. A file written into a folder that exists is not matched.
+     # folder is never made by the shell; the hooks make it. (A file written into a folder that exists is matched by the 1.0.7 alternative above.)
      r"|(?<![\w.-])(?:mkdir|md|install|new-item|ni)(?![\w-])[^;&|\n]{0,400}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]"
      r"|(?<![\w.-])(?:cp|rsync|ditto)(?![\w-])[^;&|\n]{0,200}?--(?:parents|mkpath)(?![\w-])[^;&|\n]{0,200}?(?<![\w.-])\.claude[. ]*[/\\]+smartuse[. ]*[/\\]+projects[. ]*[/\\]+[^\s/\\;&|\"'<>),]{1,200}[/\\]+[^\s;&|\"'<>),]",
      "owner-only folder (a smartuse state folder holds the paid-run count): the shell may list it, read it and copy from it, nothing else. "
@@ -204,18 +209,21 @@ RULES = [
      r"(?=[\s\S]{0,400}?(?P<sc>(?<![\w.-])settings(?:\.local)?\.json(?![\w-]|\.\w)))",
      "a Claude Code settings file is not copied, moved or linked into a .claude folder from the shell: use the Edit tool on .claude/settings.json, which is checked value by value. "
      "Anything else is the owner's: they type ! <command>, or run it in their own terminal. To read one after a folder change, name it by its path."),
-    # git-discard (1.0.7): the git twin of svn-revert, a new entry appended (the 20 above are not edited). The commands that throw away uncommitted work: reset --hard
-    # (any ref), clean with -f and -d or -x (any spelling: -fd, -df, -fdx, -f -d, --force; a dry run, -n / --dry-run, is not), checkout . / checkout -- . (a ref
-    # may stand before), restore . (not --staged alone: that only unstages; --staged with --worktree is a discard), stash drop and stash clear. Read as typed,
-    # like svn-revert: the text of a message that names one is denied too. git options before the subcommand (-C dir, -c k=v) are read, at most 6. Every gap is bounded: linear.
-    (_GD + r"reset(?![\w-])[^;&|\n]{0,300}?\s--hard(?![\w-])"
-     r"|" + _GD + r"clean(?![\w-])(?![^;&|\n]{0,300}?\s(?:--dry-run|-[a-z]*n[a-z]*)(?![\w-]))"
-     r"(?=[^;&|\n]{0,300}?\s(?:--force|-[a-z]*f[a-z]*)(?![\w-]))(?=[^;&|\n]{0,300}?\s-[a-z]*[dx][a-z]*(?![\w-]))"
-     r"|" + _GD + r"checkout(?![\w-])(?:\s+[^\s;&|]+){0,3}?" + _GD_DOT +
-     r"|" + _GD + r"restore(?![\w-])(?=[^;&|\n]{0,300}?" + _GD_DOT + r")(?:(?![^;&|\n]{0,300}?\s(?:--staged|-[a-z]*(?-i:S))(?![\w-]))"
-     r"|(?=[^;&|\n]{0,300}?\s(?:--worktree|-[a-z]*(?-i:W))(?![\w-])))"
-     r"|" + _GD + r"stash\s+(?:drop|clear)(?![\w-])",
-     "git reset --hard / clean -fd / checkout . / restore . / stash drop / stash clear — uncommitted work would be lost: `git stash` first, "
+    # git-discard (1.0.7): the git twin of svn-revert, a new entry appended (the 20 above are not edited; r0 pins those 20 only: entries 21 and later are edited in place, as 1.0.6 did).
+    # The commands that throw away uncommitted work: reset --hard (also --ha, --har: git takes any unique prefix of a long option; the word may be quoted); clean with -f / --force
+    # unless it is a dry run (-n, --dry-run); checkout -f / --force and switch -f / --force / --discard-changes; checkout . / -- . / -- * / :/ (a ref may stand before) and
+    # restore the same (not --staged alone: that only unstages; --staged with --worktree is a discard); stash drop and stash clear. One named file (`checkout -- a.py`, `restore a.py`)
+    # and `checkout main`, `checkout -b x`, `switch main`, `reset --soft|--mixed|HEAD f`, `clean -n`, `stash`, `stash pop` run. Read as typed, like svn-revert: the text of a message that
+    # names one is denied too. Words are separated by a blank or tab (a newline ends the command). Every gap is bounded: linear.
+    (_GD + r"reset(?![\w-])[^;&|\n]{0,300}?[ \t][\"']?--ha(?:rd?)?[\"']?(?![\w-])"
+     r"|" + _GD + r"clean(?![\w-])(?![^;&|\n]{0,300}?[ \t](?:--dry[a-z-]*|-[a-z]*n[a-z]*)(?![\w-]))"
+     r"(?=[^;&|\n]{0,300}?[ \t](?:--f[a-z-]*|-[a-z]*f[a-z]*)(?![\w-]))"
+     r"|" + _GD + r"(?:checkout|switch)(?![\w-])[^;&|\n]{0,300}?[ \t](?:--fo[a-z-]*|--di[a-z-]*|-[a-z]*f[a-z]*)(?![\w-])"
+     r"|" + _GD + r"checkout(?![\w-])(?:[ \t]+[^\s;&|]+){0,3}?" + _GD_ALL +
+     r"|" + _GD + r"restore(?![\w-])(?=[^;&|\n]{0,300}?" + _GD_ALL + r")(?:(?![^;&|\n]{0,300}?[ \t](?:--staged|-[a-z]*(?-i:S))(?![\w-]))"
+     r"|(?=[^;&|\n]{0,300}?[ \t](?:--worktree|-[a-z]*(?-i:W))(?![\w-])))"
+     r"|" + _GD + r"stash[ \t]+[\"']?(?:drop|clear)(?![\w-])",
+     "git reset --hard / clean -f / checkout -f / switch -f / checkout . / restore . / stash drop / stash clear — uncommitted work would be lost: `git stash` first, "
      "or the owner types ! <command>"),
 ]
 # One name per rule, same length and same order as RULES (a test pins it). A rule is changed by its name, never by its position.
@@ -1950,10 +1958,12 @@ def _of_collapse(parts):
 
 
 def _of_chain(parts):
-    """Do these parts end at, or reach into, a smartuse state folder: .claude / smartuse (the folder), + projects, + one key; or a part of
-    only dots (. .. ...) anywhere after smartuse; or a wildcard in the part one below a key. A part COULD be a name (see _of_could); a
-    chain needs two parts of its own (not both variables), so $A/$B/projects is not one. The folders .claude/smartuse/x (x not projects)
-    and everything below a key are not matched."""
+    """Do these parts end at, or reach into, a smartuse state folder: .claude / smartuse (the folder) and anything below it (projects, a key, a
+    record file, a folder of it: 1.0.7, audit finding 12); or a part of only dots (. .. ...) anywhere after smartuse. A part COULD be a name (see
+    _of_could); a chain needs two parts of its own (not both variables), so $A/$B/projects is not one. 1.0.7 (review fix): a .claude that is named
+    followed by a part that is only a glob (`*`, `????????`) that could be smartuse, and at least one more part after it, is one too
+    (`~/.claude/*/*/*/receipts.jsonl`, `~/.claude/*/ledger.jsonl`, `~/.claude/*/*/k`): the glob may be smartuse, whatever follows is below it (fail closed). A glob that is
+    the last part (`ls ~/.claude/*`) is not matched."""
     n = len(parts)
     if n < 2:
         return False
@@ -1970,6 +1980,8 @@ def _of_chain(parts):
         if cnt == 2:   # 1.0.7: .claude and smartuse both named: whatever follows (nothing, projects, a key, a record file, a folder of it) is in the state tree
             return True
         if not suf[s + 1] and s + 1 < n and _of_could(inf[s + 1], "projects") and cnt + (not _of_weak(inf[s + 1])) >= 2:   # one of the two is a variable: projects must be a name of its own
+            return True
+        if not _of_weak(inf[i]) and _of_weak(inf[s]) and n - s >= 2:   # 1.0.7: `.claude/<glob>/<more>`: the glob could be smartuse, so what follows is below it
             return True
     return False
 
@@ -2271,12 +2283,17 @@ def _ss_alts(w):
     return r
 
 
+def _ss_frags(w):
+    """1.0.7: the pieces of a brace word between its braces and commas, for a word that is too long or has too many alternatives to expand (read by its fragments, glob-aware)."""
+    return [f for f in re.split(r"[{},]", w) if f]
+
+
 def _ss_over(fn, w, frag):
     """fn read over every alternative of w (_ss_alts). A word with too many alternatives is a hit when it holds the fragment `frag` of the name it could be
     (`ettin`, `laude`) or fn says so as typed; so is a word too long to expand (fail closed: the as-typed reading does not see nested braces)."""
     alts = _ss_alts(w)
     if not isinstance(alts, list):
-        return fn(w) or frag in w.lower()
+        return fn(w) or frag in w.lower() or any(fn(f) for f in _ss_frags(w))   # 1.0.7: also each fragment between { } and , (a glob such as `.claude/sett*` holds no `ettin`)
     return any(fn(a) for a in alts)
 
 
@@ -2312,7 +2329,16 @@ def _ss_name(w, strict=False):
         alts = _ss_group_alts(w)
         if alts is not None and any(_ss_name1(a) or _ss_unk1(a) or _ss_cd1(a) for a in alts):
             return True
-    return _ss_over(_ss_name1, w, "ettin")
+    return _ss_over(_ss_name1, w, "ettin") or ("{" not in w and _ss_star_child(w))
+
+
+def _ss_star_child(w):
+    """1.0.7: a word whose last part is only a glob (`*`, `*.*`) and whose parent could be .claude (`.claude/*`, `.claud?/*`): in a write position it may be the settings file (a reader is freed by the waiver)."""
+    parts = _of_parts(w)
+    if not parts:
+        return False
+    toks, short = _of_info(parts[-1])
+    return short is None and "*" in toks and _ss_generic(toks) and _ss_child1(w)
 
 
 def _ss_last1(w, lone=True):
@@ -2359,7 +2385,7 @@ def _ss_joined_hit(joined):
     alts = _ss_alts(joined)
     if not isinstance(alts, list):
         lj = joined.lower()
-        return _ss_joined1(joined) or ("ettin" in lj and "laude" in lj)
+        return _ss_joined1(joined) or ("ettin" in lj and "laude" in lj) or any(_ss_joined1(f) for f in _ss_frags(joined))
     if any(_ss_joined1(a) for a in alts):
         return True
     if _ss_group_alts(joined) is not None:   # held before release by a security review: a brace group with an unknown alternative (`{$X,b}`) copied into .claude may be the settings file
@@ -2433,7 +2459,7 @@ def _ss_self(w, strict=False):
     alts = _ss_alts(w)
     if not isinstance(alts, list):
         lw = w.lower()
-        return "ettin" in lw and "laude" in lw
+        return ("ettin" in lw and "laude" in lw) or any(_ss_self(f, strict) for f in _ss_frags(w))   # 1.0.7: and each fragment, glob-aware
     if not strict and any(_ss_unk1(a) or _ss_cd1(a) for a in alts) and _ss_group_alts(w) is not None:
         return True
     names = {i for i, a in enumerate(alts) if _ss_name1(a)}

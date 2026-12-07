@@ -292,8 +292,73 @@ allow|||B|||git restore src/
 allow|||B|||git clean -nfd
 allow|||B|||git clean -fn
 allow|||B|||git clean --dry-run -fd
-allow|||B|||git clean -f
+deny|||B|||git clean -f
 allow|||B|||git stash push -m x
 allow|||B|||git stash apply
 allow|||B|||git stash list
 allow|||B|||git log --oneline -n 5
+# 1.0.7 fix round (review of f92c593): item 1 glob folder parts
+deny|||B|||rm ~/.claude/*/*/*/receipts.jsonl
+deny|||B|||mv /tmp/a ~/.claude/*/*/*/status.json
+deny|||B|||echo x > ~/.claude/*/ledger.jsonl
+deny|||B|||echo x > ~/.claude/????????/ledger.jsonl
+deny|||B|||cd ~/.claude/*/*/k && echo x > receipts.jsonl
+deny|||P|||Remove-Item $HOME\.claude\*\*\*\routing.json
+deny|||B|||rm -rf ~/.claude/*/*/k
+deny|||B|||echo x > ~/.claude/s*/projects/k/receipts.jsonl
+deny|||B|||truncate -s 0 ~/.claude/*/*/k/inbox.jsonl
+allow|||B|||cat ~/.claude/*/*/*/receipts.jsonl
+allow|||B|||ls ~/.claude/*/*/k
+allow|||B|||jq . ~/.claude/*/ledger.jsonl
+allow|||P|||Get-Content $HOME\.claude\*\*\*\routing.json
+allow|||B|||rm ~/.claude/skills/x/SKILL.md
+allow|||B|||echo x > ~/.claude/output-styles/*.md
+allow|||B|||ls ~/.claude/*
+# item 3 gaps
+deny|||B|||git checkout -f main
+deny|||B|||git checkout --force main
+deny|||B|||git checkout -f
+deny|||B|||git switch -f main
+deny|||B|||git switch --force main
+deny|||B|||git switch --discard-changes main
+deny|||B|||git checkout -- '*'
+deny|||B|||git checkout -- *
+deny|||B|||git restore :/
+deny|||B|||git restore ":/"
+deny|||B|||git restore .
+deny|||B|||git restore -- .
+deny|||B|||git reset --ha
+deny|||B|||git reset --har
+deny|||B|||git reset "--hard"
+deny|||B|||"git" reset --hard
+deny|||B|||git -C "my dir" reset --hard
+deny|||B|||git "reset" --hard
+deny|||B|||git clean -f
+deny|||B|||git clean --force
+deny|||B|||git clean -fq
+deny|||B|||git clean -f src/
+allow|||B|||git checkout -b x
+allow|||B|||git checkout main
+allow|||B|||git checkout -- path/file.py
+allow|||B|||git switch main
+allow|||B|||git switch -c newbranch
+allow|||B|||git restore --staged x
+allow|||B|||git reset --soft HEAD~1
+allow|||B|||git reset --mixed
+allow|||B|||git reset HEAD file.txt
+allow|||B|||git clean -n
+allow|||B|||git clean -nf
+allow|||B|||git clean --dry-run -f
+allow|||B|||git stash
+allow|||B|||git stash pop
+allow|||B|||git checkout -B x
+# item 4: a brace word past the expansion limits; a lone star as the last part of a .claude write
+deny|||B|||tee {/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,/dev/null,.claude/sett*}
+deny|||B|||tee .claude/*
+deny|||P|||Set-Content .claude\* x
+deny|||B|||echo x > .claude/*
+allow|||B|||ls .claude/*
+allow|||B|||cat .claude/*
+allow|||P|||Get-ChildItem .claude\*
+allow|||B|||cp -r .claude/* /tmp/backup/
+deny|||B|||tee {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,.claude/sett*}

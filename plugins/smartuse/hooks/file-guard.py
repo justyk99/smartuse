@@ -48,8 +48,14 @@ def _norm_for_match(f):   # normpath/normcase give backslashes on Windows
 def in_state(f):
     return STATE_TREE.search(_norm_for_match(f))
 
+def old_human_only(f):   # the files named before 1.0.7 (adapter, pins, launcher file, paid counter, transcripts): their own reason is kept
+    return HUMAN_ONLY.search(_norm_for_match(f))
+
+def state_only(f):   # in the state tree, and not one of those: the 1.0.7 reason (the hooks' own records)
+    return in_state(f) and not old_human_only(f)
+
 def human_only(f):
-    return HUMAN_ONLY.search(_norm_for_match(f)) or in_state(f)
+    return old_human_only(f) or in_state(f)
 
 def resolved(path, wait=3.0):   # os.path.realpath in a worker thread: "" when it fails, None when it took longer than `wait` s
     out = []
@@ -375,7 +381,8 @@ def run():
         or (re.search("smartuse", path, re.I) and any(odd_part(p) for p in path.split("/")))   # as written, as Windows reads it, odd parts
     why = ("file-guard: this file is human-only (it decides what the until-done gate may execute, which Python runs the hooks, how many paid runs "
            "are left, or is a session transcript). Ask the user to edit it.")
-    if deny and (in_state(path) or in_state("/".join(win_part(p) for p in path.split("/")))):   # 1.0.7: a record of the hooks: say which way is the safe one
+    winp = "/".join(win_part(p) for p in path.split("/"))
+    if deny and (state_only(path) or state_only(winp)) and not (old_human_only(path) or old_human_only(winp)):   # 1.0.7: a record of the hooks: say which way is the safe one (the paid counter keeps its own reason)
         why = STATE_WHY
     stuck = False
     r = None
@@ -384,7 +391,7 @@ def run():
         stuck = r is None
         if r:
             deny = human_only(r)
-            if deny and in_state(r):
+            if deny and state_only(r):
                 why = STATE_WHY
         else:   # timed out or failed: the target cannot be checked, so it is not written (fail closed)
             deny, why = True, "file-guard: this path could not be resolved within 3 s, so it cannot be checked against the human-only files. Retry, or ask the user."

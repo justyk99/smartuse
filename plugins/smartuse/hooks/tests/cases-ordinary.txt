@@ -186,3 +186,7 @@ allow|||B|||git restore README.md
 allow|||B|||git clean -n
 allow|||B|||git stash
 allow|||B|||git stash pop
+# 1.0.7 fix round: a newline ends a git command; it is not a blank inside one (each pair is two commands on two lines)
+allow|||B|||git checkout main<NL>git add .
+allow|||B|||git stash<NL>clear
+allow|||B|||git restore README.md<NL>. venv/bin/activate
