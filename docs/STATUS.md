@@ -5,6 +5,7 @@ Now: 1.0.0 was released 2026-12-07 (tag v1.0.0; release notes in CHANGELOG.md). 
 Next: 1 1.0.1 first run and the skills that broke (docs/ROADMAP.md) · 2 P5 proof of claims, only on a real miss · 3 the open carry items on docs/ROADMAP.md ("Next release") and recall.py's mid-turn `origin` note (recall's own release).
 NEEDS YOU (2): 1 a tag only if you want one · 2 leftovers you delete (the permission system refused Claude): old worktrees under `.claude/worktrees/` (all merged), `f2-074/scratch/`, `tmp.*` folders in the system temp folder from builders' suite runs, and scratch folders in this session's temp area
 ## Last 3 cards
+- 2026-12-07 1.0.6 released: state-folder keys get an 8-hex hash when cleaning changed a character (no more shared folders for look-alike names); existing folders kept
 - 2026-12-07 1.0.5 released: status line launcher that survives updates, per-session status, ledger zoneless time as UTC, until-done check with stdin closed and CI=1, bash note, real hook size
 - 2026-12-07 1.0.4 released: guard fixes (brace words read as bash expands them, word-based rm-root/pipe/tty/chmod, too-long at 8,192, Strict unreadable event); 161 ordinary commands 0 denies; adversarial review: 6 flips closed, a wider text waiver cut
 - 2026-12-07 1.0.3 released: track at scale (parked archive by age, 180-line warning, monthly inbox files with a safe split, track move); two review rounds, 11 fixes
