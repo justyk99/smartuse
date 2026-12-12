@@ -881,4 +881,74 @@ echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"sz\",\"transcript_path\":\"
 if grep -q '"task": "zoneless"' "$HZ/.claude/smartuse/ledger.jsonl" 2>/dev/null && [ -z "$(ls "$PZ" | grep claimed)" ] && [ ! -f "$PZ/pending.json" ]; then echo "PASS r105 f7 started_at with no zone -> read as UTC: one ledger line, no pending.<pid>.claimed left"; else echo "FAIL r105 f7 a zoneless started_at lost the receipt or left a claim: $(ls "$PZ")"; exit 1; fi
 # 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
 KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" ledger.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, ledger.py: $KF";; *) echo "FAIL 1.0.6 state key, ledger.py: $KF"; exit 1;; esac
+# --- fixes from the review of 1.0.8. Each case has its own HOME and project, so no count above moves.
+H9="$D/h9"; P9W=$(wp "$D/p9"); mkdir -p "$H9" "$D/p9"; P9="$H9/.claude/smartuse/projects/$(key "$P9W")"; mkdir -p "$P9"; L9="$H9/.claude/smartuse/ledger.jsonl"
+l9() { ( cd "$D/p9" && HOME="$H9" CLAUDE_PROJECT_DIR="$P9W" py "$H/ledger.py" "$@" ); }
+stop9() { echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"$1\",\"transcript_path\":\"${2:-$TW}\",\"cwd\":\"$P9W\"}" | HOME="$H9" CLAUDE_PROJECT_DIR="$P9W" py "$H/ledger.py"; }
+# r1: a started_at with an offset is written in UTC (12:55:18+08:00 -> 04:55:18Z, not 12:55:18Z), and --view finds that run's archive (named from routing.json's
+# own started_at) through the name the line records; the same for fractional seconds (04:55:18.123Z -> 04:55:18Z, archive ...18.123Z_...)
+for c in "tz-run|2026-01-01T12:55:18+08:00" "frac-run|2026-01-01T04:55:18.123Z"; do
+  t=${c%%|*}; sa=${c#*|}
+  echo "{\"active\":true,\"task\":\"$t\",\"dial\":\"safe\",\"started_at\":\"$sa\",\"units\":[{\"id\":1,\"title\":\"step of $t\",\"tier\":\"build\",\"status\":\"pass\"}]}" > "$P9/routing.json"
+  echo "{\"skill\":\"run-plan\",\"task\":\"$t\",\"mode\":\"safe\",\"started_at\":\"$sa\"}" > "$P9/pending.json"; stop9 "s-$t"
+done
+py - "$L9" <<'PY2'
+import json,sys; rows=[json.loads(l) for l in open(sys.argv[1],encoding="utf-8")]
+assert [r["started_at"] for r in rows]==["2026-01-01T04:55:18Z","2026-01-01T04:55:18Z"], rows
+assert rows[0]["archive"]=="2026-01-01T12-55-18-08-00_tz-run.json" and rows[1]["archive"]=="2026-01-01T04-55-18.123Z_frac-run.json", rows
+PY2
+OUT=$(l9 --view | tr -d '\r')
+echo "$OUT" | grep -q '^receipts: tz-run · dial safe · started 2026-01-01T12:55:18+08:00' && echo "$OUT" | grep -q '^receipts: frac-run · dial safe' && echo "$OUT" | grep -q '| 1 | step of tz-run |' && ! echo "$OUT" | grep -q 'steps: not kept' \
+  && echo "PASS r1 started_at +08:00 -> ledger 04:55:18Z (UTC, not the wall clock labelled Z), fractional seconds -> 04:55:18Z; --view shows both runs' steps from the archive name the line records" || { echo "FAIL r1 --view:"; echo "$OUT"; exit 1; }
+# r2: make-prompt then run-plan for the same session and task within 60 s are two lines, and the run-plan close is archived; a second run-plan line
+# for them within 60 s is the duplicate (no third line) and the archive is still written
+rm -rf "$P9/runs"; : > "$L9"
+echo '{"skill":"make-prompt","task":"same","mode":"quick","started_at":"2026-01-01T00:00:00Z"}' > "$P9/pending.json"; stop9 s-same
+echo '{"active":true,"task":"same","dial":"safe","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"status":"pass"}]}' > "$P9/routing.json"
+echo '{"skill":"run-plan","task":"same","mode":"safe","started_at":"2026-01-01T00:00:00Z"}' > "$P9/pending.json"; stop9 s-same
+[ "$(wc -l < "$L9" | tr -d ' ')" = 2 ] && [ -f "$P9/runs/2026-01-01T00-00-00Z_same.json" ] || { echo "FAIL r2 make-prompt + run-plan: $(cat "$L9"; ls "$P9/runs" 2>&1)"; exit 1; }
+rm -rf "$P9/runs"; echo '{"skill":"run-plan","task":"same","mode":"safe","started_at":"2026-01-01T00:00:00Z"}' > "$P9/pending.json"; stop9 s-same
+[ "$(wc -l < "$L9" | tr -d ' ')" = 2 ] && [ -f "$P9/runs/2026-01-01T00-00-00Z_same.json" ] && [ ! -f "$P9/pending.json" ] && echo "PASS r2 the 60 s de-dupe needs the same skill too: make-prompt + run-plan for one task are two lines and the run is archived; a repeated run-plan line is dropped but still archived" || { echo "FAIL r2 duplicate run-plan: $(cat "$L9"; ls "$P9/runs" 2>&1)"; exit 1; }
+# r3: sum_usage skips one bad row, not the rest of the file: a (out 10), a bad row, b (out 20) -> out 30 in 2 calls, for each kind of bad row
+py - "$H/ledger.py" "$D/su.jsonl" <<'PY2'
+import json,sys; ns={}; exec(compile(open(sys.argv[1],encoding="utf-8").read().replace("\nmain()\n","\n"),"ledger","exec"),ns)
+a='{"type":"assistant","message":{"id":"a","model":"m","usage":{"output_tokens":10}}}'; b='{"type":"assistant","message":{"id":"b","model":"m","usage":{"output_tokens":"20"}}}'
+bad=['null','[1]','"text"','{"type":"assistant","message":"a string"}','{"type":"assistant","message":{"id":"x","model":"m","usage":[5]}}',
+     '{"type":"assistant","message":{"id":"x","model":"m","usage":{"output_tokens":"n/a"}}}','{"type":"assistant","message":{"id":"x","model":"m","usage":{"input_tokens":[1],"output_tokens":5}}}',
+     '{"type":"assistant","message":{"id":{"k":1},"model":["m"],"usage":{"output_tokens":true}}}','{"type":"assistant","message":{"id":"x","model":"m","usage":{"output_tokens":NaN}}}']
+for row in bad:
+    open(sys.argv[2],"w",encoding="utf-8").write(a+"\n"+row+"\n"+b+"\n")
+    t,n=ns["sum_usage"](sys.argv[2]); f=ns["flat"](t)
+    assert f["output"]==30 and n==2 and t["m"]["calls"]==2, (row,t,n)
+PY2
+echo "PASS r3 sum_usage: a row that is null, a list, text, a message or usage that is not an object, or a counter that is not a number (n/a, a list, true, NaN) is skipped alone: out 10 + 20 = 30 in 2 calls"
+# r4: a unit whose override is text (--unit 1 'override=mechanical to build') prints in --receipts, no traceback
+echo '{"active":true,"task":"ovr","dial":"safe","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"one","status":"pass"},{"id":2,"title":"two","status":"pass"}]}' > "$P9/routing.json"
+l9 --unit 1 'override=mechanical to build' > /dev/null; l9 --unit 2 'override=["a"]' > /dev/null
+RC=0; OUT=$(l9 --receipts 2>&1 | tr -d '\r') || RC=$?
+[ "$RC" = 0 ] && echo "$OUT" | grep -q '^| 1 | one |  |  | mechanical to build | pass |' && echo "$OUT" | grep -q '^| 2 | two |  |  | \["a"\] | pass |' && ! echo "$OUT" | grep -q Traceback && echo "PASS r4 --receipts with an override that is text or a list: shown as text in the override column, exit 0, no traceback" || { echo "FAIL r4 (rc $RC):"; echo "$OUT"; exit 1; }
+# r5: --report N: 0, a negative number and a word are refused (exit 1, one line, no traceback); 1 shows one row
+for a in 0 00; do RC=0; ERR=$(l9 --report "$a" 2>&1 >/dev/null) || RC=$?; [ "$RC" = 1 ] && [ "$ERR" = "report refused: N must be 1 or more" ] || { echo "FAIL r5 --report $a (rc $RC): $ERR"; exit 1; }; done
+for a in -1 abc 2x ' 3' ３; do RC=0; ERR=$(l9 --report "$a" 2>&1 >/dev/null) || RC=$?; [ "$RC" = 1 ] && [ "$ERR" = "report refused: N must be a whole number; use --report [N]" ] || { echo "FAIL r5 --report '$a' (rc $RC): $ERR"; exit 1; }; done
+[ "$(l9 --report 1 | grep -c '^| 2026')" = 1 ] && [ "$(l9 --report | grep -c '^| 2026')" = 2 ] && echo "PASS r5 --report 0 / 00 -> 'report refused: N must be 1 or more', -1 / abc / 2x / ' 3' / a full-width digit -> 'N must be a whole number', exit 1, no traceback; --report 1 shows one row, no N the default" || { echo "FAIL r5 --report 1:"; l9 --report; exit 1; }
+# r6: --recompute counts the session's subagents/agent-*.jsonl as the Stop hook does: main out 100 + subagent out 900 = 1000, before and after
+H10="$D/h10"; mkdir -p "$H10/.claude/projects/x/sid10/subagents"; T10="$H10/.claude/projects/x/sid10.jsonl"
+echo '{"type":"assistant","timestamp":"2026-01-01T00:00:10Z","message":{"id":"m1","model":"m","usage":{"output_tokens":100}}}' > "$T10"
+echo '{"type":"assistant","timestamp":"2026-01-01T00:00:20Z","message":{"id":"s1","model":"m","usage":{"output_tokens":900}}}' > "$H10/.claude/projects/x/sid10/subagents/agent-1.jsonl"
+P10="$H10/.claude/smartuse/projects/$(key "$P9W")"; mkdir -p "$P10"
+echo '{"skill":"make-prompt","task":"rec","mode":"quick","started_at":"2026-01-01T00:00:00Z"}' > "$P10/pending.json"
+echo "{\"hook_event_name\":\"Stop\",\"session_id\":\"sid10\",\"transcript_path\":\"$(wp "$T10")\",\"cwd\":\"$P9W\"}" | HOME="$H10" CLAUDE_PROJECT_DIR="$P9W" py "$H/ledger.py"
+B=$(py -c "import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(r['total_output'], r['assistant_calls'])" "$H10/.claude/smartuse/ledger.jsonl")
+( cd "$D/p9" && HOME="$H10" py "$H/ledger.py" --recompute ) > /dev/null
+A=$(py -c "import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(r['total_output'], r['assistant_calls'], 'recomputed' in r)" "$H10/.claude/smartuse/ledger.jsonl")
+[ "$B" = "1000 2" ] && [ "$A" = "1000 2 True" ] && echo "PASS r6 --recompute keeps the subagent tokens: main out 100 + subagents/agent-1.jsonl out 900 = 1000 in 2 calls, before and after" || { echo "FAIL r6 before '$B' after '$A'"; exit 1; }
+# r7: reply-state.py --show reads outputStyle with any spacing around the colon (a space before it, a tab after it) and prints the same line as before
+RS="$D/rs"; mkdir -p "$RS/home" "$RS/p/.claude"
+for c in '{"outputStyle" : "Explanatory"}|Explanatory' "$(printf '{"outputStyle":\t"Learning"}')|Learning" '{"outputStyle": "Explanatory"}|Explanatory' '{"a": 1, "outputStyle":"Plain", // not JSON
+}|Plain' '{"outputStyle": null}|Default' '{}|Default'; do
+  printf '%s' "${c%|*}" > "$RS/p/.claude/settings.json"; want="- Active style: \"outputStyle\": \"${c##*|}\""
+  got=$( cd "$RS/p" && HOME="$RS/home" py "$H/reply-state.py" --show | tr -d '\r' | sed -n 1p )
+  [ "$got" = "$want" ] || { echo "FAIL r7 settings '${c%|*}': got '$got', want '$want'"; exit 1; }
+done
+echo "PASS r7 reply-state.py --show: {\"outputStyle\" : \"Explanatory\"}, a tab after the colon, the plain spelling and a file that is not JSON all read the style; null and none -> Default; the line's format unchanged"
 echo "ALL PASS"

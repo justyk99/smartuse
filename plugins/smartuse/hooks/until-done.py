@@ -7,6 +7,7 @@ left: 3, 4 · check failed: …"), so the session keeps working. It lets the tur
   - routing.needs_human is set (the model wrote the question it needs answered),
   - every unit is pass / blocked and the check passes (or no check is configured),
   - the hook has blocked `max_blocks` times for this run (default 6, and 6 for any value that is not an int >= 1; the counter `blocks` lives in routing.json),
+  - the counter cannot be saved (routing.json is written atomically; a block that is not counted would never reach max_blocks),
   - routing.active is false,
   - a `command` unit (run-plan's no-model tier: one shell command run as a background task) is running and the Stop input's
     own `background_tasks` (Claude Code 2.1.308: [{id, type, status, …}]) lists a live task: ending the turn is waiting, not
@@ -37,7 +38,7 @@ as UTF-8 (Windows Python would decode a pipe in the ANSI code page and raise on 
 open). The block decision is JSON with ASCII escapes (json.dumps), so stdout needs no re-encoding.
 0 model tokens. Any error -> allow the stop (a gate must never trap the session).
 """
-import json, os, sys, subprocess, pathlib, datetime, re, shlex, shutil
+import json, os, sys, subprocess, pathlib, datetime, re, shlex, shutil, time
 
 HOME = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))   # HOME first: on Windows expanduser("~") reads USERPROFILE and ignores HOME (the tests and users who set HOME need it)
 
@@ -306,6 +307,28 @@ def live_background(data):
     return isinstance(v, list) and any(isinstance(x, dict) and str(x.get("status") or "running").lower() in LIVE for x in v)
 
 
+def save_routing(rpath, r):
+    """routing.json, atomically (tmp file + os.replace, as ledger.py's write_json; on Windows the replace is retried 5 times, 20 ms
+    apart, while another hook has the file open). True when written; False after any error, the tmp file removed."""
+    tmp = rpath.with_name(rpath.name + f".{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(r, indent=2), encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, rpath)
+                return True
+            except OSError:
+                if attempt < 4:
+                    time.sleep(0.02)
+    except Exception:
+        pass
+    try:
+        tmp.unlink()
+    except Exception:
+        pass
+    return False
+
+
 def allow():
     sys.exit(0)
 
@@ -345,7 +368,7 @@ def main():
         allow()                                   # a command is running in the background: its end notification wakes the session
     reasons = []
     if left:
-        reasons.append("units not finished: " + ", ".join(f"#{u.get('id')} {u.get('title', '')[:40]} [{u.get('status') or 'pending'}]" for u in left[:6]))
+        reasons.append("units not finished: " + ", ".join(f"#{u.get('id')} {str(u.get('title') or '')[:40]} [{u.get('status') or 'pending'}]" for u in left[:6]))
     check = adapter_check(project)  # never from routing.json
     check_error = None
     if check and not left:
@@ -362,10 +385,8 @@ def main():
     r["last_block"] = utc_now()
     if check_error:
         r["check_error"] = check_error
-    try:
-        rpath.write_text(json.dumps(r, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    if not save_routing(rpath, r):
+        allow()   # the block count could not be saved: blocking anyway would never reach max_blocks (a gate must never trap the session)
     block("run-plan --until-done: keep going. " + " · ".join(reasons) +
           "\nFinish the units in order (one escalation each), then make the check pass. If a unit truly needs the human, "
           "write the exact question into routing.json as \"needs_human\" and end with it as your first line.")

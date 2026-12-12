@@ -21,9 +21,10 @@ The adapter can arrive with a cloned repo, so `handoff:` is read only when it is
 leading separator (a //host/share or \\\\host\\share path is refused by its text, before any filesystem call: no network touch), whose
 resolved path (links followed) is a regular file inside the project; else one line says it is not read. A `.git` file whose gitdir:
 is not a plain local spelling (two leading separators, the \\\\?\\ \\??\\ \\\\.\\ device forms, GLOBALROOT, C:x or C://) gets no stale check.
-SessionStart `startup` / `clear` / `resume` (F3): with `handoff:` its first 15 lines, its modified time and age, and a stale line when
-the repo's last commit (the last entry of .git/logs/HEAD, a file read) is newer than the note; on `resume` with a compaction in the
-transcript "resumed; the compacted part is a summary, not a source"; with `sources:` the list. Neither key: nothing is printed.
+SessionStart `startup` / `clear` / `resume` / `fork` (F3; `fork` = --fork-session, /fork, /branch): with `handoff:` its first 15 lines,
+its modified time and age, and a stale line when the repo's last commit (the last entry of .git/logs/HEAD, a file read) is newer than
+the note; on `resume` or `fork` with a compaction in the transcript "resumed; the compacted part is a summary, not a source"; with
+`sources:` the list. Neither key: nothing is printed.
 `sources:` set but neither `publish:` nor `publish_tools:`: one line says nothing is gated. A `publish_tools:` entry the PreToolUse
 matcher cannot reach (mcp__.*(upload|send|publish|post|share|submit).*) is named as "not gated": the matcher decides which tool calls
 the gate ever sees, so a glob without one of those words after a literal `mcp__` prefix is never checked.
@@ -642,13 +643,13 @@ def session_start(data, project, keys):
             lines += notes(keys)
         count_squeeze(state_dir(project), keys)
         emit(lines)
-    elif src in ("startup", "clear", "resume"):
+    elif src in ("startup", "clear", "resume", "fork"):
         if not (keys["sources"] or keys["handoff"]):
             return
         lines = [f"smartuse recall ({src}):"]
         if keys["handoff"]:
             lines += handoff_lines(project, keys["handoff"][0])
-        if src == "resume" and scan_safe(data)["compacted"]:
+        if src in ("resume", "fork") and scan_safe(data)["compacted"]:
             lines.append("resumed; the compacted part is a summary, not a source")
         if keys["sources"]:
             lines.append("Sources (open each before any output):")

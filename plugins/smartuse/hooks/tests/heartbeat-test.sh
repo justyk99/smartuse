@@ -582,6 +582,22 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 done
 wait
 js "d['tool_calls']==20" && echo "PASS F1 twenty events at once: status.json parses and counts 20" || { echo "FAIL F1 twenty at once: $(py -c "import json,sys; print(json.load(open(sys.argv[1])).get('tool_calls'))" "$S" 2>&1)"; fail=1; }
+# 1.0.9: the "after" handlers run in the background too, so a main-thread PostToolUse / PostToolUseFailure can land after the
+# synchronous Stop: it is late and must not reopen the turn ("working", then "stalled?"). A PreToolUse still resumes (a new call).
+ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"f3\",\"source\":\"startup\",$C}"
+ev "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"f3\",$C}"
+ev "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"f3\",\"tool_name\":\"Bash\",\"tool_use_id\":\"f3a\",$C}"
+ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"f3\",$C}"
+ev "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"f3\",\"tool_name\":\"Bash\",\"tool_use_id\":\"f3a\",$C}"
+expect "1.0.9 a PostToolUse that lands after Stop does not reopen the turn" "smartuse · waiting on you ·"
+js "d['turn_ended'] is True and d['waiting_since'] and d['tool_running'] is None and d['last_tool']['name']=='Bash' and 'f3a' in d['done']" && echo "PASS 1.0.9 --json: the late PostToolUse keeps turn_ended and waiting_since, still records last_tool and done" || { echo "FAIL 1.0.9 --json after a late PostToolUse"; fail=1; }
+ev "{\"hook_event_name\":\"PostToolUseFailure\",\"session_id\":\"f3\",\"tool_name\":\"Read\",\"tool_use_id\":\"f3b\",\"error\":\"nope\",$C}"
+expect "1.0.9 a PostToolUseFailure that lands after Stop does not reopen the turn either" "smartuse · waiting on you ·"
+ev "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"f3\",\"tool_name\":\"Grep\",\"tool_use_id\":\"f3c\",$C}"
+expect "1.0.9 a new PreToolUse after Stop resumes: working" "working · Grep running"
+ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"f3\",$C}"
+ev "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"f3\",\"tool_name\":\"Read\",\"tool_use_id\":\"f3d\",\"agent_id\":\"ag1\",$C}"
+expect "1.0.9 a subagent's PostToolUse after the main Stop still resumes (the agent is working)" "working"
 # hooks.json: the three heartbeat tool handlers are async; no guard, ledger, until-done, wait-gate or recall handler is; the
 # blocking smartuse handlers a tool call waits on (PreToolUse + PostToolUse entries whose matcher fits) are
 # Bash 1, Read 0, Write 1 now and 3, 2, 3 when "async" is ignored (0.6.0: nothing was async).

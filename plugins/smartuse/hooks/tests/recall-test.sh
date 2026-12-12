@@ -8,7 +8,7 @@
 # filter (peer, task notification, meta, summary, tool result, sidechain, command echo, reminder never quoted; sdk, older records and a
 # mid-turn message quoted; last 8, oldest first, whitespace collapsed, cut at 300) · the scrub (tokens, 10-digit run, e-mail masked;
 # task-folder kept) · the 9,000 cap on a 2 MB transcript · SessionStart compact (squeeze time, the sentence, sources, prompts, the
-# two-line form without sources, state counting) · startup / clear / resume (handoff lines, age, stale line, missing file, resumed line,
+# two-line form without sources, state counting) · startup / clear / resume / fork (handoff lines, age, stale line, missing file, resumed line,
 # sources) · "nothing is gated" once · publish_tools entries the matcher cannot reach · adapter parsing (first line wins, quotes, empty
 # values, CRLF) · project dir order · bad stdin, garbage transcripts, cp1252 bytes · the state dir equal to ledger.py's · nothing written
 # in the project · stdlib-only imports · the hooks.json entries.
@@ -544,7 +544,7 @@ printf 'sources: jobs/demo/plan.pdf, photos/a.jpg\r\npublish: python send.py\r\n
 if [ ! -f "$ST" ] || grep -q '\\r' "$ST"; then ko "CRLF adapter: no state, or a carriage return reached it: $(cat "$ST" 2>/dev/null)"; else ok "adapter: CRLF line ends are not part of a value"; fi
 has "adapter: CRLF, the last source is read whole" "photos/a.jpg"
 
-# ===== 7. SessionStart startup / clear / resume (F3)
+# ===== 7. SessionStart startup / clear / resume / fork (F3)
 fresh; adapter "handoff: docs/STATUS.md"
 i=1; : > "$D/proj/docs/STATUS.md"; while [ $i -le 20 ]; do printf 'HANDOFF-LINE-%02d status text\n' $i >> "$D/proj/docs/STATUS.md"; i=$((i + 1)); done
 run "$(ev SessionStart startup -)"
@@ -565,6 +565,12 @@ run "$(ev SessionStart resume main)"
 has "resume with a compaction in the transcript: the compacted part is a summary" "resumed; the compacted part is a summary, not a source"
 run "$(ev SessionStart resume sumonly)"
 has "resume: the compact summary record alone is a compaction too" "resumed; the compacted part is a summary, not a source"
+run "$(ev SessionStart fork plain)"
+has "handoff: printed on fork (--fork-session, /fork, /branch)" "HANDOFF-LINE-01"
+has "fork: the header names the source" "smartuse recall (fork):"
+lacks "fork without a compaction: no resumed line" "resumed;"
+run "$(ev SessionStart fork main)"
+has "fork with a compaction in the transcript: the compacted part is a summary" "resumed; the compacted part is a summary, not a source"
 run "$(ev SessionStart startup main)"
 lacks "startup never prints the resumed line" "resumed;"
 run "$(ev SessionStart - -)"

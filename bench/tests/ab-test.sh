@@ -120,4 +120,11 @@ py "$B/ab-report.py" "$OLD" > /dev/null 2>&1 && ok "report over an archive witho
 grep -E '^\| 1 \| .* \| safe \| ' "$OLD/report.md" | grep -q '~' && ok "safe row falls back to the even split marked ~ (two-model step)" || ko "no ~ on the stripped safe row"
 grep -E '^\| 1 \| .* \| aggressive \| ' "$OLD/report.md" | grep -q '~' && ko "aggressive row (single-model steps) marked ~" || ok "single-model steps stay exact without agent_by_model"
 rm -rf "$D"
+# 1.0.9 review: a value flag as the last word exited 2 (it looped forever: `shift 2` failed and nothing moved)
+for f in --asks --dials --model --plugin-dir --out; do
+  timeout 10 bash "$B/ab.sh" --dry-run "$f" > /dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "ab.sh $f with no value exits 2" || ko "ab.sh $f with no value: exit $rc (124 = it hung)"
+done
+timeout 10 bash "$B/run.sh" --plugin-dir > /dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "run.sh --plugin-dir with no value exits 2" || ko "run.sh --plugin-dir with no value: exit $rc (124 = it hung)"
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

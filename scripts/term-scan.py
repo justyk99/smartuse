@@ -40,8 +40,9 @@ def load_private(repo):
             continue
         try:
             rx = re.compile(line[3:].strip(), re.I) if line.startswith("re:") else re.compile(re.escape(line), re.I)
-        except re.error:
-            continue
+        except re.error as e:  # a bad line was dropped in silence (the scan then passed without that term): stop instead
+            print(f"term-scan: .smartuse-terms.local line {i}: bad regex: {e}", file=sys.stderr)
+            sys.exit(2)
         terms.append((f"private#{i}", rx))
     return terms
 
@@ -170,8 +171,21 @@ def scan_bytes(label, raw, patterns, private, acc, stats):
         scan_line(label, ln, rs, patterns, private, acc)
 
 
+def git_out(repo, args):
+    """git's stdout; a failed git (not a repo, git missing) stops the scan with exit 2, never a silent "0 hits"."""
+    try:
+        r = subprocess.run(["git", *args], cwd=repo, capture_output=True)
+    except OSError as e:
+        print(f"term-scan: git could not start: {e}", file=sys.stderr)
+        sys.exit(2)
+    if r.returncode:
+        print("term-scan: git failed: " + r.stderr.decode("utf-8", errors="replace").strip(), file=sys.stderr)
+        sys.exit(2)
+    return r.stdout
+
+
 def tracked_files(repo):
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=repo, capture_output=True).stdout.decode("utf-8", errors="replace")
+    out = git_out(repo, ["ls-files", "-z"]).decode("utf-8", errors="replace")
     return [p for p in out.split("\0") if p]
 
 
@@ -205,7 +219,7 @@ def main():
         # The author / committer name and e-mail lines come first (`ident ` prefix, private patterns only: a generic pattern would flag every
         # commit's own address); the message is indented 4 spaces (%w), so no message line can pass for a `commit` / `diff` line either.
         fmt = "commit %h%nident %an%nident %ae%nident %cn%nident %ce%n%w(0,4,4)%B"
-        log = subprocess.run(["git", "-c", "core.quotepath=off", "log", "-p", "--text", "--all", f"--format={fmt}"], cwd=repo, capture_output=True).stdout
+        log = git_out(repo, ["-c", "core.quotepath=off", "log", "-p", "--text", "--all", f"--format={fmt}"])
         cur, sec, hdr = "?", None, False  # hdr: inside a diff header (after `diff --git`, before the first `@@`), where ---/+++/index are header lines; sec: [not-UTF-8 lines, a NUL seen, bytes seen] of the diff being read
         def flush():
             if sec and not sec[1]:  # a diff whose first 8 KB holds a NUL is binary: read, not counted as not-UTF-8

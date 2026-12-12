@@ -32,6 +32,9 @@ S2_TURNS=40; S2_BUDGET=5
 
 usage() { echo "usage: ab.sh [--asks N] [--dials off,safe,aggressive] [--model ID] [--plugin-dir P] [--out DIR] [--dry-run]"; }
 while [ $# -gt 0 ]; do
+  case "$1" in  # a value flag as the last word: `shift 2` would fail and the loop never end
+    --asks|--dials|--model|--plugin-dir|--out) [ $# -ge 2 ] || { echo "$1 needs a value" >&2; usage >&2; exit 2; } ;;
+  esac
   case "$1" in
     --asks) N_ASKS=${2:-}; shift 2 ;;
     --dials) DIALS=${2:-}; shift 2 ;;

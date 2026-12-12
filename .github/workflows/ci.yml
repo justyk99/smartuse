@@ -23,12 +23,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Python syntax (all hooks + scripts)
-        run: python3 -m py_compile plugins/smartuse/hooks/bash-guard.py plugins/smartuse/hooks/file-guard.py plugins/smartuse/hooks/ledger.py plugins/smartuse/hooks/until-done.py plugins/smartuse/hooks/heartbeat.py plugins/smartuse/hooks/watch.py plugins/smartuse/hooks/wait-gate.py plugins/smartuse/hooks/recall.py plugins/smartuse/hooks/track.py scripts/term-scan.py bench/ab-report.py
+        run: python3 -m py_compile plugins/smartuse/hooks/bash-guard.py plugins/smartuse/hooks/file-guard.py plugins/smartuse/hooks/ledger.py plugins/smartuse/hooks/until-done.py plugins/smartuse/hooks/heartbeat.py plugins/smartuse/hooks/watch.py plugins/smartuse/hooks/wait-gate.py plugins/smartuse/hooks/recall.py plugins/smartuse/hooks/track.py plugins/smartuse/hooks/reply-state.py scripts/term-scan.py scripts/render-demo.py bench/ab-report.py
       - name: JSON manifests parse
         run: |
           python3 -c "import json; json.load(open('.claude-plugin/marketplace.json')); json.load(open('plugins/smartuse/.claude-plugin/plugin.json')); json.load(open('plugins/smartuse/hooks/hooks.json'))"
       - name: Shell syntax
-        run: for f in plugins/smartuse/hooks/py.sh plugins/smartuse/hooks/tests/*.sh bench/run.sh bench/ab.sh bench/fake-claude.sh bench/tests/ab-test.sh; do bash -n "$f"; done
+        run: for f in plugins/smartuse/hooks/py.sh plugins/smartuse/hooks/tests/*.sh bench/run.sh bench/ab.sh bench/fake-claude.sh bench/tests/ab-test.sh scripts/term-scan-test.sh plugins/smartuse/evals/*/scaffold.sh; do bash -n "$f"; done
       - name: bash-guard regression
         run: bash plugins/smartuse/hooks/tests/run.sh
       - name: file-guard regression

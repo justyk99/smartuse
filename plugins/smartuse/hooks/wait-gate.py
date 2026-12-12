@@ -705,7 +705,8 @@ def main():
         put_wait(sdir, "stopped", hand, dead, sid, scope)    # blocked once already: the session chose to stop, and now it says so on the status line
         allow()
     scopes[scope] = iso()
-    write_json(sdir / "wait-block.json", {"scopes": dict(sorted(scopes.items(), key=lambda kv: str(kv[1]))[-KEEP_SCOPES:])})
+    if not write_json(sdir / "wait-block.json", {"scopes": dict(sorted(scopes.items(), key=lambda kv: str(kv[1]))[-KEEP_SCOPES:])}):
+        allow()                                              # no marker, no "once": a gate that cannot remember its block must not block every Stop
     put_wait(sdir, "blocked", hand, dead, sid, scope)
     block(reason_text(hand, dead, project))
 

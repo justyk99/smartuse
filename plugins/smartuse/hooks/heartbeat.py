@@ -13,7 +13,8 @@ the line and the Stop rule below) read, in that keyed dir only: the 0.3.0 dir ke
 name>/, is shared by every repo of that name and is never used, even while the keyed dir does not exist. The file holds:
   session_id · started (first event of the session) · updated (every event) · source (SessionStart's source) ·
   turn (UserPromptSubmit count) · prompt_at (the time of the last UserPromptSubmit) ·
-  turn_ended (Stop sets it; UserPromptSubmit / PreToolUse / PostToolUse clear it) ·
+  turn_ended (Stop sets it; UserPromptSubmit / PreToolUse / PostToolUse clear it, except a main-thread PostToolUse /
+  PostToolUseFailure that lands after Stop: late, it leaves turn_ended, waiting_since and notification as they are) ·
   waiting_since (when the wait on the human began: Stop, idle_prompt or permission_prompt; cleared when work resumes) ·
   tool_calls (this turn, reset on UserPromptSubmit) · tool_running {name, tool_use_id, since} (PreToolUse sets, any
   PostToolUse / PostToolUseFailure clears) · done (the last 32 tool_use_ids a PostToolUse / PostToolUseFailure saw; UserPromptSubmit
@@ -553,7 +554,8 @@ def apply(st, ev, data, now, sdir):
         st["tool_running"] = None
         if data.get("tool_use_id"):
             st["done"] = (done_ids(st) + [data["tool_use_id"]])[-DONE_KEEP:]
-        resume(st)
+        if not (st.get("turn_ended") and not data.get("agent_id")):   # a main-thread "after" that lands after Stop (the handler runs in the background) is late: it must not reopen the turn
+            resume(st)
     elif ev == "SubagentStart":
         agents = live_agents(st, now)
         agents[str(data.get("agent_id") or f"agent-{int(now.timestamp())}")] = {"type": data.get("agent_type") or "agent", "since": iso(now)}

@@ -38,7 +38,7 @@ Nothing to type for the rest: the guards, `recall` and the heartbeat run on thei
 ## Quick start (4 steps)
 
 1. Install, in Claude Code: `/plugin install smartuse --marketplace justyk99/smartuse`. From your shell instead: `claude plugin marketplace add justyk99/smartuse && claude plugin install smartuse@smartuse`.
-2. Restart Claude Code (the hooks load at start). Every hook starts through `bash` and Python 3: on Linux without `bash` on the PATH (or Windows without Git for Windows) no hook runs and nothing says so ([No bash](docs/REFERENCE.md#windows)).
+2. Restart Claude Code (the hooks load at start). Every hook starts through `bash` and Python 3: on Linux without `bash` on the PATH no hook runs and nothing says so; on Windows without Git for Windows it is the reverse, per Claude Code's hooks docs: the guard hooks fail and block Bash, Write and Edit calls and skills' `!` lines ([No bash](docs/REFERENCE.md#windows)).
 3. `/smartuse:doctor` proves the hooks are live: every check line should say PASS. A `try next:` line at the end is a suggestion, not a failure.
 4. `/smartuse:status install` prints the one line to paste into your settings for the heartbeat status line; it survives plugin updates.
 

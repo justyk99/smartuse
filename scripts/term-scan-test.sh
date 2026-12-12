@@ -152,4 +152,11 @@ mkc c8; printf 'x\015ident bob@corp-x.io\n' > "$W/c8/a.txt"
 git -C "$W/c8" add a.txt; gcm "$W/c8" -m 'add a note'; git -C "$W/c8" rm -q a.txt; gcm "$W/c8" -m 'remove it'
 out=$(scan2 "$W/c8" --history); got=$?
 okc "c8 F3 pin: the text 'ident <e-mail>' after a bare CR in a file since removed is a file line, not an ident line: a history@ hit under ## email" "$(ex1)$(has "$(sect "$out" email)" 'history@')$(lacks "$out" zebrafish)" "exit $got; $out"
+# 1.0.9 review: a failed git or a bad regex line is an error (exit 2), never a clean "0 hits".
+N=$(mktemp -d); trap 'rm -rf "$T" "$U" "$W" "$N"' EXIT
+echo "contact bob@corp-x.io" > "$N/a.txt"
+out=$(bash "$H/plugins/smartuse/hooks/py.sh" "$H/scripts/term-scan.py" --repo "$N" --no-private 2>&1); got=$?
+case "$out" in *"git failed"*) [ "$got" = 2 ] && echo "PASS a folder that is not a git repo: exit 2, not clean" || { echo "FAIL not a repo: exit $got"; fail=1; };; *) echo "FAIL not a repo: '${out:0:160}' exit $got"; fail=1;; esac
+printf 're:Falc(on\nokapi\n' > "$T/.smartuse-terms.local"
+chk 2 "bad regex" "a bad re: line in the private list stops the scan (it was dropped in silence)"
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

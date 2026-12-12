@@ -3329,6 +3329,13 @@ def _settings_waived(text, ps, pre, name="settings-file"):
     return seen > 0
 
 
+# 1.0.9 (F3): an output redirect into a file (>, >>, >|, N>, &>, &>>, <>), not /dev/null and not a descriptor (&N). Read on the raw text: a `>` inside quotes
+# refuses the sudo waiver too (an over-deny, as before the waiver).
+SUDO_TO_FILE = re.compile(r"(?:^|[^<&>0-9])(?:\d?(?:>>?\|?|<>)|&>>?)(?![ \t]*(?:/dev/null(?![\w/.-])|&\d))")
+# 1.0.9 (F2): the shell's compound words: a download inside one of these can reach a later pipeline's interpreter
+P2S_COMPOUND = frozenset(("{", "}", "if", "then", "else", "elif", "fi", "for", "select", "while", "until", "do", "done", "case", "esac", "coproc", "function", "!"))
+
+
 WAIVER_ERRORS = []   # what a waiver raised, if anything (a test reads it); a waiver that raises waives nothing
 
 
@@ -3378,6 +3385,8 @@ def _waived(name, text, ps, pre=None):
     if name == "sudo":
         if "$(" in t or "`" in t or "<(" in t or ">(" in t:
             return False
+        if SUDO_TO_FILE.search(t):   # 1.0.9 (F3): text written to a file (a script, ~/.bashrc) is no longer only text: any output redirect but /dev/null or &N
+            return False
         for si, v in enumerate(vals):
             if any(base_name(w).lower() in ("sudo", "doas") for w in v[:first[si]]):
                 return False
@@ -3398,9 +3407,20 @@ def _waived(name, text, ps, pre=None):
             if memo[si] is None or (memo[si] is not True and wi not in memo[si]):
                 return False
         else:
+            # 1.0.9 (F2): the download and the interpreter in two different pipelines (a ; && || & or newline between) is no pipe-to-shell. An empty
+            # segment is no cut (`curl x |<NL>bash` is one pipeline). Not waived when a later command could still run the download: a group, a
+            # subshell, a loop or if, a function, an alias, a variable or a substitution anywhere in the text (as before 1.0.9: denied).
+            dk, tk = token_at(m.start()), token_at(m.end() - 1)
+            cut = [k for k in range(dk[0], tk[0]) if ends[k] not in ("|", "|&") and segs[k]] if dk is not None and tk is not None else []
+            if cut:
+                if "$" in t or "`" in t or any(e in ("(", ")") for e in ends) \
+                        or any(w in P2S_COMPOUND or w in DEF_WORDS for v in vals for w in v):
+                    return False
+                if re.search(RULES[RULE_NAMES.index(name)][0], t[segs[cut[-1] + 1][0][1]:m.end()], re.I | re.S):   # the interpreter's own pipeline alone: a download in it is still the rule's
+                    return False
+                continue
             if m.group(2):   # (sudo\s+)? of the pattern
                 return False
-            tk = token_at(m.end() - 1)
             if tk is None or tk[1] != 0 or tk[0] == 0 or ends[tk[0] - 1] != "|":
                 return False
             si, pj = tk[0], tk[0] - 1
@@ -5063,8 +5083,13 @@ def _main():
                 return
         # 1.0.7: git-discard reads the text the way the shell does. Bash: a backslash and a newline (a line continuation) are removed, inside a word too (`git re\<NL>set` is reset); a bare
         # newline still ends the command, and a backslash escapes the next character (`-C my\ dir`). PowerShell: a backslash is a path separator (`-C C:\repo\ reset`), read as `/`.
+        # 1.0.9 (F1): the NL_BOUNDED patterns bound a command by [^;&|]; a newline outside quotes ends a command too, so they read it as `;`.
+        # (F4): download-exec reads a backtick substitution as $( ) as well. The patterns themselves are pinned (r0) and unchanged.
+        text_r = nl_as_sep(text) if name in NL_BOUNDED and not ps else text
+        if name == "download-exec" and not ps and "`" in text_r:
+            text_r = BACKTICK_PAIR.sub(r"$(\1)", text_r)
         found = re.search(pat, pre if name in ("config-switch", "settings-file", "owner-file", "owner-folder", "settings-staged") and not ps
-                          else (text.replace("\\", "/") if ps else GIT_CONT.sub("", text)) if name == "git-discard" else text, re.I | re.S)
+                          else (text.replace("\\", "/") if ps else GIT_CONT.sub("", text)) if name == "git-discard" else text_r, re.I | re.S)
         if not found and name in ("owner-folder", "settings-staged"):   # 0.7.8 R1: the same folder, read word by word (a quote, glob, brace, variable or short name in it); an error here denies. F2: the same for settings-staged (ss_words_hit)
             try:
                 found = (of_words_hit if name == "owner-folder" else ss_words_hit)(text, ps)
@@ -5087,6 +5112,26 @@ def _main():
         if why:
             deny(why, "paid")
     leave()
+
+
+# 1.0.9 (F1): the RULES whose patterns bound one command by [^;&|]: main() gives them the text with every command-ending newline read as `;`
+NL_BOUNDED = frozenset(("download-exec", "credential-file", "secrets-dir", "claude-json", "force-push", "force-with-lease", "human-only"))
+BACKTICK_PAIR = re.compile(r"`([^`]*)`")   # 1.0.9 (F4): a backtick pair, read by download-exec as the $( ) it stands for
+
+
+def nl_as_sep(t):
+    """t with every newline that ends a command (outside quotes, not a continuation) written as `;`; t itself when it does not split cleanly."""
+    if "\n" not in t:
+        return t
+    toks = _shell_tokens(t.replace("\\\n", ""))
+    if toks is None:
+        return t
+    u = t.replace("\\\n", "")
+    out = list(u)
+    for kind, val, a, b in toks:
+        if kind == "sep" and val == "\n":
+            out[a] = ";"
+    return "".join(out)
 
 
 def leave():

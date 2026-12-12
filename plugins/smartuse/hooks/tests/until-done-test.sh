@@ -168,4 +168,37 @@ out=$(echo "$IN" | env -u CI PATH="$D/mk:$PATH" PROBE_OUT="$(wp "$PROBE_OUT")" Y
 [ -z "$out" ] && [ "$(cat "$PROBE_OUT" 2>/dev/null)" = "CI=1 stdin=null keep=yk" ] && echo "PASS r105 f14 the check ran with CI=1, stdin on the null device, the rest of the environment kept" || { echo "FAIL r105 f14 the check saw: $(cat "$PROBE_OUT" 2>/dev/null) (hook said: $out)"; fail=1; }
 # 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
 KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" until-done.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, until-done.py: $KF";; *) echo "FAIL 1.0.6 state key, until-done.py: $KF"; fail=1;; esac
+# review of 1.0.8: routing.json cannot be written (full disk, read-only folder) -> the block is not counted, so blocking would never reach max_blocks:
+# the gate allows instead (fails open) and leaves no tmp file. A driver patches the write (Path.write_text, then os.replace alone) to raise OSError.
+rm -f "$D/proj/.claude/smartuse.local.md"
+cat > "$D/wfail.py" <<'PYEOF'
+import io, os, pathlib, runpy, sys, contextlib
+hook, mode, ev = sys.argv[1], sys.argv[2], sys.argv[3]
+def boom(*a, **k):
+    raise OSError(28, "No space left on device")
+if mode == "write_text":
+    pathlib.Path.write_text = boom
+else:
+    os.replace = boom
+sys.argv = [hook]
+sys.stdin = io.TextIOWrapper(io.BytesIO(ev.encode("utf-8")), encoding="utf-8")
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    try:
+        runpy.run_path(hook, run_name="__main__")
+    except SystemExit:
+        pass
+sys.stdout.write("BLOCK" if out.getvalue().strip() else "ALLOW")
+PYEOF
+for m in write_text replace; do
+  echo '{"active":true,"until_done":true,"units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"; before=$(cat "$R")
+  got=$(CLAUDE_PROJECT_DIR="$PW" py "$D/wfail.py" "$(wp "$H/until-done.py")" "$m" "$IN" < /dev/null)
+  [ "$got" = ALLOW ] && [ "$(cat "$R")" = "$before" ] && [ -z "$(ls "$P" | grep '\.tmp$')" ] && echo "PASS allow: routing.json cannot be written ($m raises OSError) -> the uncounted block is not made, routing.json unchanged, no tmp file left" || { echo "FAIL write failure ($m): got $got, routing: $(cat "$R"), dir: $(ls "$P")"; fail=1; }
+done
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"; out=$(run)
+[ -n "$out" ] && py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r['blocks']==1 and r['last_block'], r" "$R" && [ -z "$(ls "$P" | grep '\.tmp$')" ] && echo "PASS block: a counted block is written atomically (blocks 1, no tmp file left)" || { echo "FAIL atomic write of the block count: $(cat "$R")"; fail=1; }
+# review of 1.0.8: a title that is null or a number (`ledger.py --unit 1 title=404` stores 404) is printed as text, never a TypeError that turned the gate off
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":null,"status":"pending"}]}' > "$R"; expect block "a pending unit with title null"
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":404,"status":"pending"}]}' > "$R"
+out=$(run); case "$out" in *'#1 404 [pending]'*) echo "PASS block: a pending unit with title 404 (a number) is named '#1 404 [pending]'";; *) echo "FAIL title 404: $out"; fail=1;; esac
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
