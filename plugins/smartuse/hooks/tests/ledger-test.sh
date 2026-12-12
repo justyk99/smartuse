@@ -955,7 +955,7 @@ echo "PASS r7 reply-state.py --show: {\"outputStyle\" : \"Explanatory\"}, a tab 
 # top level that is not an object falls through to the next file, bytes that are not UTF-8 still read, a settings path that is a folder
 # is skipped; the two output-styles folders (missing, empty, sorted names); the hand-written reply section check; no --show prints nothing
 RB="$D/rb"; mkdir -p "$RB/home/.claude" "$RB/p/.claude"
-rs() { ( cd "$RB/p" && HOME="$RB/home" py "$H/reply-state.py" "$@" | tr -d '\r' ); }
+rs() { ( cd "$RB/p" && HOME="$RB/home" USERPROFILE="$RB/home" py "$H/reply-state.py" "$@" | tr -d '\r' ); }
 rs1() { rs --show | sed -n "${1}p"; }
 st() { [ "$(rs1 1)" = "- Active style: \"outputStyle\": \"$1\"" ] || { echo "FAIL r7b $2: got '$(rs1 1)', want $1"; exit 1; }; }
 st Default "no settings file anywhere"
