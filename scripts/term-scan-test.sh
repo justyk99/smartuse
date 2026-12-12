@@ -159,4 +159,39 @@ out=$(bash "$H/plugins/smartuse/hooks/py.sh" "$H/scripts/term-scan.py" --repo "$
 case "$out" in *"git failed"*) [ "$got" = 2 ] && echo "PASS a folder that is not a git repo: exit 2, not clean" || { echo "FAIL not a repo: exit $got"; fail=1; };; *) echo "FAIL not a repo: '${out:0:160}' exit $got"; fail=1;; esac
 printf 're:Falc(on\nokapi\n' > "$T/.smartuse-terms.local"
 chk 2 "bad regex" "a bad re: line in the private list stops the scan (it was dropped in silence)"
+# render-demo.py (scripts/, no suite of its own): frame count and length of a known scene, an empty scene, a bad @pause, the line colours.
+# It needs Pillow, which CI does not install: every case is a SKIP where Pillow is missing.
+RD="$H/scripts/render-demo.py"; R=$(mktemp -d); trap 'rm -rf "$T" "$U" "$W" "$N" "$R"' EXIT
+rpy() { PYTHONUTF8=1 $PY "$@"; }   # the interpreter found above (python3, python, py -3), not py.sh: its -S hides site-packages, and Pillow lives there
+if [ -n "$PY" ] && rpy -c "import PIL" >/dev/null 2>&1; then
+  long=$(printf 'x%.0s' $(seq 1 250)); p61="> $(printf 'y%.0s' $(seq 1 59))"
+  # "$ ab": 3 typing frames (step 2) + 1 = 4, 0.65 s · "> " + 59 chars (61 > 60, so 60 cps, step 6): 11 + 1 = 12, 1.45 s · an output line 0.12 ·
+  # @pause 0.5 · a bare @pause = 1.0 · @clear 0.2 · a 250-char line (wraps, one frame) 0.12 · the closing hold 3.0  => 22 frames, 7.04 s
+  printf '%s\n' '$ ab' "$p61" 'out' '@pause 0.5' '@pause' '@clear' "$long" > "$R/s.txt"
+  out=$(rpy "$RD" "$R/s.txt" "$R/s.gif" --cols 20 --rows 5 2>&1); got=$?
+  hdr=$(head -c 6 "$R/s.gif" 2>/dev/null)
+  case "$out" in *": 22 frames, 7.0 s, "*) [ "$got" = 0 ] && [ "$hdr" = GIF89a ] && echo "PASS render-demo a known scene: 22 frames, 7.0 s (typing steps, 60 cps past 60 chars, @pause N, bare @pause = 1 s, @clear, a wrapped line, the 3 s hold), a GIF89a file" || { echo "FAIL render-demo known scene: exit $got, header '$hdr'"; fail=1; };; *) echo "FAIL render-demo known scene: exit $got; '${out:0:200}'"; fail=1;; esac
+  : > "$R/e.txt"; out=$(rpy "$RD" "$R/e.txt" "$R/e.gif" 2>&1); got=$?
+  case "$out" in *": 1 frames, 3.0 s, "*) [ "$got" = 0 ] && [ -s "$R/e.gif" ] && echo "PASS render-demo an empty scene: one frame (the 3 s hold), a file written" || { echo "FAIL render-demo empty scene: exit $got"; fail=1; };; *) echo "FAIL render-demo empty scene: exit $got; '${out:0:200}'"; fail=1;; esac
+  printf '%s\n' 'out' '@pause soon' > "$R/b.txt"; out=$(rpy "$RD" "$R/b.txt" "$R/b.gif" 2>&1); got=$?
+  [ "$got" != 0 ] && [ ! -e "$R/b.gif" ] && echo "PASS render-demo '@pause soon' (not a number): exits non-zero, writes no GIF" || { echo "FAIL render-demo bad @pause: exit $got, gif $( [ -e "$R/b.gif" ] && echo written || echo none)"; fail=1; }
+  out=$(rpy - "$RD" 2>&1 <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("rd", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+t = m.Term(20, 5, 15)
+want = {"$ git push": m.PROMPT, "> make it": m.PROMPT, "receipts: 3": m.ACCENT, "steps 2/4": m.ACCENT, "ledger: ok": m.ACCENT,
+        "| a | b |": m.FG, "+--+": m.FG, "# note": m.DIM, "// note": m.DIM, "PASS r1": m.DIM, "✓ done": m.DIM, "plain": m.FG, "": m.FG,
+        "$x": m.FG, ">x": m.FG}
+bad = [k for k, v in want.items() if t.color(k) != v]
+assert not bad, bad
+assert t.w == 20 * t.cw + 36 and t.h == 5 * t.ch + 36, (t.w, t.h)
+t.lines = ["", "z" * 45]; t.snap(0.5)
+assert len(t.frames) == 1 and t.durations == [500] and t.frames[0].size == (t.w, t.h), (t.durations, t.frames[0].size)
+print("ok")
+PY
+)
+  [ "$out" = ok ] && echo "PASS render-demo colours: \$/> prompts, receipts:/steps/ledger: accent, tables plain, #, //, PASS and the tick dim, '\$x' without a space plain; the canvas is cols x rows plus padding; snap() keeps the duration in ms" || { echo "FAIL render-demo colours/canvas: '${out:0:300}'"; fail=1; }
+else
+  echo "SKIP render-demo: Pillow is not installed (4 cases)"
+fi
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

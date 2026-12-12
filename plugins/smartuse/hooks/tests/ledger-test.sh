@@ -951,6 +951,35 @@ for c in '{"outputStyle" : "Explanatory"}|Explanatory' "$(printf '{"outputStyle"
   [ "$got" = "$want" ] || { echo "FAIL r7 settings '${c%|*}': got '$got', want '$want'"; exit 1; }
 done
 echo "PASS r7 reply-state.py --show: {\"outputStyle\" : \"Explanatory\"}, a tab after the colon, the plain spelling and a file that is not JSON all read the style; null and none -> Default; the line's format unchanged"
+# r7b: reply-state.py's other branches: which settings file wins (project local > project > user), a value that is not a string or a
+# top level that is not an object falls through to the next file, bytes that are not UTF-8 still read, a settings path that is a folder
+# is skipped; the two output-styles folders (missing, empty, sorted names); the hand-written reply section check; no --show prints nothing
+RB="$D/rb"; mkdir -p "$RB/home/.claude" "$RB/p/.claude"
+rs() { ( cd "$RB/p" && HOME="$RB/home" py "$H/reply-state.py" "$@" | tr -d '\r' ); }
+rs1() { rs --show | sed -n "${1}p"; }
+st() { [ "$(rs1 1)" = "- Active style: \"outputStyle\": \"$1\"" ] || { echo "FAIL r7b $2: got '$(rs1 1)', want $1"; exit 1; }; }
+st Default "no settings file anywhere"
+printf '{"outputStyle": "Home"}' > "$RB/home/.claude/settings.json"; st Home "only the user's settings.json"
+printf '{"outputStyle": "Proj"}' > "$RB/p/.claude/settings.json"; st Proj "the project's settings.json beats the user's"
+printf '{"outputStyle": "Local"}' > "$RB/p/.claude/settings.local.json"; st Local "settings.local.json beats settings.json"
+printf '{"outputStyle": 7}' > "$RB/p/.claude/settings.local.json"; st Proj "a number for outputStyle falls through to the next file"
+printf '["outputStyle"]' > "$RB/p/.claude/settings.local.json"; st Proj "a top-level list falls through"
+printf '\377\376{"outputStyle": "Bytes"}' > "$RB/p/.claude/settings.local.json"; st Bytes "bytes that are not UTF-8 before the object: replaced, the pattern still reads the style"
+rm "$RB/p/.claude/settings.local.json"; mkdir "$RB/p/.claude/settings.local.json"; st Proj "a settings.local.json that is a folder is skipped"
+[ "$(rs1 2)" = "- Installed custom styles (user): none · (project): none" ] || { echo "FAIL r7b no styles folders: '$(rs1 2)'"; exit 1; }
+mkdir -p "$RB/home/.claude/output-styles" "$RB/p/.claude/output-styles"
+[ "$(rs1 2)" = "- Installed custom styles (user): none · (project): none" ] || { echo "FAIL r7b empty styles folders: '$(rs1 2)'"; exit 1; }
+: > "$RB/home/.claude/output-styles/zeta.md"; : > "$RB/home/.claude/output-styles/alpha.md"; : > "$RB/p/.claude/output-styles/mine.md"
+[ "$(rs1 2)" = "- Installed custom styles (user): alpha.md zeta.md · (project): mine.md" ] || { echo "FAIL r7b styles listed sorted: '$(rs1 2)'"; exit 1; }
+[ "$(rs1 3)" = "- CLAUDE.md already has a hand-written reply section: no" ] || { echo "FAIL r7b no CLAUDE.md: '$(rs1 3)'"; exit 1; }
+printf '# notes\nnothing about replies\n' > "$RB/p/CLAUDE.md"
+[ "$(rs1 3)" = "- CLAUDE.md already has a hand-written reply section: no" ] || { echo "FAIL r7b a CLAUDE.md with no reply section: '$(rs1 3)'"; exit 1; }
+printf '## Reply Style\nshort\n' > "$RB/p/CLAUDE.md"
+[ "$(rs1 3)" = "- CLAUDE.md already has a hand-written reply section: CLAUDE.md" ] || { echo "FAIL r7b 'Reply Style' (any case) in the project CLAUDE.md: '$(rs1 3)'"; exit 1; }
+printf 'REPLY CONTRACT\n' > "$RB/home/.claude/CLAUDE.md"
+case "$(rs1 3)" in "- CLAUDE.md already has a hand-written reply section: "*.claude?CLAUDE.md" CLAUDE.md") ;; *) echo "FAIL r7b both CLAUDE.md files, the user's first: '$(rs1 3)'"; exit 1;; esac
+[ -z "$(rs)" ] && [ -z "$(rs --other)" ] || { echo "FAIL r7b without --show it must print nothing: '$(rs)'"; exit 1; }
+echo "PASS r7b reply-state.py --show: settings.local.json > settings.json > ~/.claude/settings.json; a non-string value, a top-level list and a folder fall through; non-UTF-8 bytes still read; styles folders missing/empty -> none, names sorted; the reply-section check (any case, user file first); no --show -> no output"
 # r8: the routing.json lock. 12 agents of one step end at the same moment: every receipt lands on the step (agent_calls 12,
 # 12 agents listed), where unlocked read-modify-writes dropped some; then a stale lock (20 s old) is removed and a held fresh one is
 # waited for at most about 2 s, never forever, and left in place; --unit / --run take the lock too and drop no receipt
@@ -969,4 +998,13 @@ rm -f "$P11/routing.json.lock"
 echo '{"active":true,"task":"lock","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"one","status":"running"},{"id":2,"title":"two","status":"pending"}]}' > "$P11/routing.json"; rm -f "$P11"/receipt.*.done
 for i in $(seq 1 8); do echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s\",\"agent_id\":\"d$i\",\"agent_transcript_path\":\"$(wp "$T11")\",\"cwd\":\"$P11W\"}" | CLAUDE_PROJECT_DIR="$P11W" py "$H/ledger.py" & l11 --unit 2 "note=n$i" > /dev/null & done; wait
 py -c "import json,sys; r=json.load(open(sys.argv[1])); u=r['units'][0]; assert u['agent_calls']==8 and len(u['agents'])==8, u; assert r['units'][1]['note'].startswith('n'), r" "$P11/routing.json" && echo "PASS r8 8 receipts and 8 --unit writes at once: all 8 receipts kept on step 1" || { echo "FAIL r8 receipts vs --unit: $(cat "$P11/routing.json")"; exit 1; }
+# r9: a receipt with routing.json units it cannot read: null -> the receipt is kept unattached; an entry that is not an object
+# beside the one running step -> the receipt still lands on that step (the junk entry made the whole attach fail)
+rm -f "$P11"/receipt.*.done "$P11/receipts.jsonl"
+echo '{"active":true,"task":"odd","started_at":"2026-01-01T00:00:00Z","units":null}' > "$P11/routing.json"
+echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s\",\"agent_id\":\"n1\",\"agent_transcript_path\":\"$(wp "$T11")\",\"cwd\":\"$P11W\"}" | CLAUDE_PROJECT_DIR="$P11W" py "$H/ledger.py"
+py -c "import json,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; assert r['agent_id']=='n1' and r.get('unit') is None, r" "$P11/receipts.jsonl" && echo "PASS r9 units null: the receipt is written, attached to no step" || { echo "FAIL r9 units null: $(cat "$P11/receipts.jsonl" 2>&1)"; exit 1; }
+echo '{"active":true,"task":"odd","started_at":"2026-01-01T00:00:00Z","units":["junk",{"id":5,"title":"five","status":"running"}]}' > "$P11/routing.json"
+echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s\",\"agent_id\":\"j1\",\"agent_transcript_path\":\"$(wp "$T11")\",\"cwd\":\"$P11W\"}" | CLAUDE_PROJECT_DIR="$P11W" py "$H/ledger.py"
+py -c "import json,sys; r=json.load(open(sys.argv[1])); u=r['units'][1]; assert r['units'][0]=='junk' and u.get('agent_calls')==1 and u.get('agents')==['j1'], r" "$P11/routing.json" && echo "PASS r9 an entry that is not an object is skipped: the receipt lands on the one running step (#5), the entry is left as it was" || { echo "FAIL r9 junk entry: $(cat "$P11/routing.json")"; exit 1; }
 echo "ALL PASS"

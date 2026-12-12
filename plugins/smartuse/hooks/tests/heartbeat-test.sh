@@ -1293,6 +1293,8 @@ def cmds(o):
         for v in o:
             yield from cmds(v)
 for rel in ("hooks/hooks.json", "settings.json"):
+    if rel == "settings.json" and not os.path.exists(os.path.join(root, rel)):
+        continue   # 1.0.9: the plugin ships no settings.json (its only key, subagentStatusLine, was removed from Claude Code in 2.1.323)
     for c in cmds(json.load(open(os.path.join(root, rel), encoding="utf-8"))):
         if ".py" in c:
             n += 1
@@ -1311,8 +1313,10 @@ PY
 }
 T1=$(t1check "$H/..")
 case "$T1" in OK*) echo "PASS 0.7.5 F1 t1 $T1";; *) echo "FAIL 0.7.5 F1 t1 a command starts a hook without the launcher: $T1"; fail=1;; esac
-for KIND in hooks/hooks.json settings.json skills/status/SKILL.md; do
-  rm -rf "$D/t1m"; mkdir -p "$D/t1m/hooks"; cp "$H/hooks.json" "$D/t1m/hooks/"; cp "$H/../settings.json" "$D/t1m/"; cp -r "$H/../skills" "$D/t1m/"
+SETK=$([ -f "$H/../settings.json" ] && echo settings.json || true)
+[ ! -e "$H/../settings.json" ] || ! grep -q subagentStatusLine "$H/../settings.json" && echo "PASS 1.0.9 the plugin ships no subagentStatusLine (removed from Claude Code in 2.1.323)" || { echo "FAIL 1.0.9 settings.json still sets subagentStatusLine"; fail=1; }
+for KIND in hooks/hooks.json $SETK skills/status/SKILL.md; do
+  rm -rf "$D/t1m"; mkdir -p "$D/t1m/hooks"; cp "$H/hooks.json" "$D/t1m/hooks/"; [ -f "$H/../settings.json" ] && cp "$H/../settings.json" "$D/t1m/"; cp -r "$H/../skills" "$D/t1m/"
   sed -E 's#bash (-p )?\\?"\$\{CLAUDE_PLUGIN_ROOT\}/hooks/py\.sh\\?" #python3 #' "$D/t1m/$KIND" > "$D/t1m/mut.tmp"; mv "$D/t1m/mut.tmp" "$D/t1m/$KIND"
   T1M=$(t1check "$D/t1m")
   case "$T1M" in BAD*) echo "PASS 0.7.5 F1 t1 mutation: $KIND with python3 in place of the launcher is BAD";; *) echo "FAIL 0.7.5 F1 t1 mutation in $KIND was not caught: $T1M"; fail=1;; esac

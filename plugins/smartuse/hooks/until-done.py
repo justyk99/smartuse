@@ -414,7 +414,8 @@ def main():
     mb = r.get("max_blocks")
     if blocks >= (mb if type(mb) is int and mb >= 1 else 6):   # the loop's bound: anything that is not an int >= 1 (0, -1, 0.5, text, true) is the default 6
         allow()
-    left = [u for u in r.get("units", []) if (u.get("status") or "pending") in ("pending", "running", "fail")]
+    units = r.get("units")   # null, or an entry that is not an object, no longer crashes into the fail-open path past the owner's check
+    left = [u for u in (units if isinstance(units, list) else []) if isinstance(u, dict) and (u.get("status") or "pending") in ("pending", "running", "fail")]
     if any(u.get("tier") == "command" and u.get("status") == "running" for u in left) and live_background(data):
         allow()                                   # a command is running in the background: its end notification wakes the session
     reasons = []

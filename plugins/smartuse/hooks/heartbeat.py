@@ -78,6 +78,7 @@ Render (no model tokens):
   --statusline           for ~/.claude/settings.json statusLine: reads Claude Code's status JSON on stdin and prints
                          "[<model>] ctx <used>% · $<cost> · <line without the smartuse prefix>".
   --subagent-statusline  for the plugin's subagentStatusLine: one JSON line per task {"id", "content"}.
+                         (1.0.9: the plugin no longer ships that setting; Claude Code removed it in 2.1.323. Kept for a user's own copy.)
 Windows: Git Bash converts POSIX paths in arguments and environment variables for a Windows program, never inside the JSON on
 stdin, so a "cwd" taken from it goes through native_path() ("/c/Users/x" -> "C:/Users/x"); stdin is read as bytes and decoded
 as UTF-8 (Windows Python would decode a pipe in the ANSI code page and raise on the first non-ASCII byte, losing the event);

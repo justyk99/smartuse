@@ -507,7 +507,8 @@ def _attach(routing, rec):
         r = json.loads(routing.read_text(encoding="utf-8"))
     except Exception:
         return None
-    running = [u for u in r.get("units", []) if u.get("status") == "running"]
+    units = r.get("units") if isinstance(r, dict) else None   # null, or an entry that is not an object, no longer fails the whole attach
+    running = [u for u in (units if isinstance(units, list) else []) if isinstance(u, dict) and u.get("status") == "running"]
     if len(running) != 1:
         return None
     u = running[0]

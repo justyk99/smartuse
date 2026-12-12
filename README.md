@@ -8,6 +8,8 @@
 <a href=".github/workflows/ci.yml"><img alt="CI" src="https://github.com/justyk99/smartuse/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
+New to smartuse? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): install, a 5-minute first session, each skill and hook, and fixes for common problems.
+
 ## What you get
 
 - **A kickoff from one line.** It reads your repo, asks a few multiple-choice questions and writes a spec a fresh session can run (`make-prompt`).

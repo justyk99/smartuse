@@ -238,4 +238,30 @@ for m in receipt closed replaced; do
     *) [ "$got" = ALLOW ] && ! grep -q '"blocks"' "$R" && echo "PASS allow: the run was $m while the gate worked -> no block, nothing counted" || { echo "FAIL race $m: $got $(cat "$R")"; fail=1; };;
   esac
 done
+# --- odd input: what the gate does with stdin and routing.json it cannot use (fail open, never a trap), and the shape of its reason
+rm -f "$D/proj/.claude/smartuse.local.md"; PEND='{"active":true,"until_done":true,"units":[{"id":1,"title":"x","status":"pending"}]}'
+odd() { # $1 = stdin text, $2 = label: a pending unit, so only the odd input can let the turn end
+  echo "$PEND" > "$R"; out=$(printf '%s' "$1" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"); [ -z "$out" ] && echo "PASS allow: $2" || { echo "FAIL expected allow: $2 -> $out"; fail=1; }; }
+odd 'not json' "stdin that is not JSON"; odd '' "empty stdin"; odd '[1,2]' "stdin that is a JSON list, not an object"
+for rj in '{"active":true,"until_done":tru' '[1]' '{"active":false,"until_done":true,"units":[{"id":1,"status":"pending"}]}' '{"active":true,"until_done":true,"units":null}' '{"active":true,"until_done":true,"units":[{"id":1,"status":"pending"}],"blocks":"x"}'; do
+  echo "$rj" > "$R"; expect allow "routing.json $rj (broken, not an object, inactive, units null with no check, or blocks not a number: the turn may end)"
+done
+reason() { py -c "import json,sys; t=sys.stdin.read(); sys.stdout.write(json.loads(t)['reason'] if t.strip() else '(allowed)')"; }
+echo '{"active":true,"until_done":true,"units":[{"id":4,"title":"no status at all"}]}' > "$R"; out=$(run | reason)
+case "$out" in *"#4 no status at all [pending]"*) echo "PASS block: a unit with no status counts as pending and is named so";; *) echo "FAIL no-status unit: $out"; fail=1;; esac
+T45=$(printf 'a%.0s' $(seq 1 45)); echo "{\"active\":true,\"until_done\":true,\"units\":[{\"id\":1,\"title\":\"$T45\",\"status\":\"fail\"},{\"id\":2,\"status\":\"pending\"},{\"id\":3,\"status\":\"pending\"},{\"id\":4,\"status\":\"pending\"},{\"id\":5,\"status\":\"pending\"},{\"id\":6,\"status\":\"pending\"},{\"id\":7,\"title\":\"seventh\",\"status\":\"pending\"}]}" > "$R"; out=$(run | reason)
+case "$out" in *"#1 $(printf 'a%.0s' $(seq 1 40)) [fail]"*"#6  [pending]"*) case "$out" in *seventh*|*"#7"*|*"$T45"*) echo "FAIL reason not cut: $out"; fail=1;; *) echo "PASS block: a title is cut at 40 characters, the reason names the first 6 open units, not the 7th";; esac;; *) echo "FAIL long reason: $out"; fail=1;; esac
+bgj() { printf '{"hook_event_name":"Stop","session_id":"s","cwd":"%s","stop_hook_active":false,"background_tasks":%s}' "$PW" "$1" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"; }
+for bt in '[{"id":"b1"}]|allow|a background task with no status counts as running' '[{"status":"RUNNING"}]|allow|the status is read in any case' '[{"status":"queued"},{"status":"done"}]|allow|one queued task among finished ones' '{"status":"running"}|block|background_tasks that is an object, not a list' '["running"]|block|entries that are strings, not objects' '[]|block|an empty list'; do
+  echo "$CMD" > "$R"; out=$(bgj "${bt%%|*}"); w=${bt#*|}; w=${w%%|*}; l=${bt##*|}
+  if [ "$w" = allow ]; then [ -z "$out" ] && echo "PASS allow: running command unit, $l" || { echo "FAIL expected allow: $l -> $out"; fail=1; }
+  else [ -n "$out" ] && echo "PASS block: running command unit, $l" || { echo "FAIL expected block: $l"; fail=1; }; fi
+done
+# a units value the gate cannot list (null, or an entry that is not an object) must not skip the owner's check: with `check: false`
+# these block exactly as "units": [] does (they crashed into the fail-open path, so the failing check never ran)
+printf -- '---\ncheck: false\n---\n' > "$D/proj/.claude/smartuse.local.md"
+for u in '[]' 'null' '["junk",{"id":2,"status":"pass"}]'; do echo "{\"active\":true,\"until_done\":true,\"units\":$u}" > "$R"; expect block "units $u with a failing adapter check: the check still runs"; done
+echo '{"active":true,"until_done":true,"units":["junk",{"id":3,"title":"real","status":"pending"}]}' > "$R"; out=$(run | reason)
+case "$out" in *"#3 real [pending]"*) echo "PASS block: an entry that is not an object is skipped, the real pending unit is named";; *) echo "FAIL junk entry: $out"; fail=1;; esac
+rm -f "$D/proj/.claude/smartuse.local.md"
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
