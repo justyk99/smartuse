@@ -8,6 +8,8 @@ left: 3, 4 · check failed: …"), so the session keeps working. It lets the tur
   - every unit is pass / blocked and the check passes (or no check is configured),
   - the hook has blocked `max_blocks` times for this run (default 6, and 6 for any value that is not an int >= 1; the counter `blocks` lives in routing.json),
   - the counter cannot be saved (routing.json is written atomically; a block that is not counted would never reach max_blocks),
+  - the run was closed, replaced or answered (needs_human) while the gate worked: the block is counted on routing.json as it is
+    at write time, under RoutingLock (routing.json.lock, shared with ledger.py), so a receipt that landed during a long check is kept,
   - routing.active is false,
   - a `command` unit (run-plan's no-model tier: one shell command run as a background task) is running and the Stop input's
     own `background_tasks` (Claude Code 2.1.308: [{id, type, status, …}]) lists a live task: ending the turn is waiting, not
@@ -307,6 +309,55 @@ def live_background(data):
     return isinstance(v, list) and any(isinstance(x, dict) and str(x.get("status") or "running").lower() in LIVE for x in v)
 
 
+LOCK_WAIT = 2.0    # seconds a routing.json writer waits for the lock before it writes unlocked (as before 1.0.9)
+LOCK_STALE = 10.0  # a lock file older than this was left by a writer that died: it is removed
+
+
+class RoutingLock:
+    """Advisory lock around a read-modify-write of routing.json: `<file>.lock`, created with O_CREAT|O_EXCL (atomic on POSIX and
+    Windows). The SubagentStop receipt (ledger.py attach_to_step), the until-done gate's block counter and the skills' --put /
+    --unit / --run all take it, so two writers no longer drop each other's fields (two agents of one step ending together, or a
+    receipt landing while the gate ran a long check). Held for milliseconds. Not taken within LOCK_WAIT, or not creatable (a
+    read-only dir): the caller goes on unlocked, a hook never waits longer and never fails on it. The same class is in
+    until-done.py and ledger.py (each hook is one file)."""
+    def __init__(self, path):
+        self.lock = path.with_name(path.name + ".lock")
+        self.held = False
+
+    def __enter__(self):
+        end = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, str(os.getpid()).encode())
+                finally:
+                    os.close(fd)
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.lock.stat().st_mtime > LOCK_STALE:
+                        self.lock.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= end:
+                    return self
+                time.sleep(0.02)
+            except OSError:
+                return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                self.lock.unlink()
+            except OSError:
+                pass
+            self.held = False
+        return False
+
+
 def save_routing(rpath, r):
     """routing.json, atomically (tmp file + os.replace, as ledger.py's write_json; on Windows the replace is retried 5 times, 20 ms
     apart, while another hook has the file open). True when written; False after any error, the tmp file removed."""
@@ -381,12 +432,22 @@ def main():
                 reasons.append(why)
     if not reasons:
         allow()
-    r["blocks"] = blocks + 1
-    r["last_block"] = utc_now()
-    if check_error:
-        r["check_error"] = check_error
-    if not save_routing(rpath, r):
-        allow()   # the block count could not be saved: blocking anyway would never reach max_blocks (a gate must never trap the session)
+    with RoutingLock(rpath):
+        # Count the block on the file as it is NOW: a receipt (SubagentStop) or a skill's --unit may have written it while the
+        # check ran, and writing back the copy read above would drop that. The run must still be the same one and still on.
+        try:
+            cur = json.loads(rpath.read_text(encoding="utf-8"))
+        except Exception:
+            allow()
+        if (not isinstance(cur, dict) or not cur.get("active") or not cur.get("until_done") or cur.get("needs_human")
+                or (cur.get("task"), cur.get("started_at")) != (r.get("task"), r.get("started_at"))):
+            allow()
+        cur["blocks"] = int(cur.get("blocks") or 0) + 1
+        cur["last_block"] = utc_now()
+        if check_error:
+            cur["check_error"] = check_error
+        if not save_routing(rpath, cur):
+            allow()   # the block count could not be saved: blocking anyway would never reach max_blocks (a gate must never trap the session)
     block("run-plan --until-done: keep going. " + " · ".join(reasons) +
           "\nFinish the units in order (one escalation each), then make the check pass. If a unit truly needs the human, "
           "write the exact question into routing.json as \"needs_human\" and end with it as your first line.")

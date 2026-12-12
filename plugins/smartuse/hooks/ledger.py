@@ -73,6 +73,8 @@ Windows:     Git Bash converts POSIX paths in arguments and environment variable
              JSON, so every path taken from the JSON goes through native_path() ("/c/Users/x" -> "C:/Users/x"); stdin is read as
              bytes and decoded as UTF-8 (Windows Python would decode a pipe in the ANSI code page and raise on the first non-ASCII
              byte, losing the receipt); the reports print UTF-8 whatever the console code page (stdout is reconfigured in main()).
+Lock:        every read-modify-write of routing.json (attach_to_step, --put routing.json, --unit, --run, and the until-done
+             gate's block counter) runs under RoutingLock (routing.json.lock), so concurrent writers keep each other's fields.
 Never blocks a turn. As a hook, any error -> exit 0 silently (a receipt must never stop the work). The State commands are
 the exception: they are run by a skill, not by Claude Code, and a refusal exits 1 so the skill knows nothing was written.
 """
@@ -230,6 +232,55 @@ def write_json(path, obj):
     except Exception:
         pass
     return False
+
+
+LOCK_WAIT = 2.0    # seconds a routing.json writer waits for the lock before it writes unlocked (as before 1.0.9)
+LOCK_STALE = 10.0  # a lock file older than this was left by a writer that died: it is removed
+
+
+class RoutingLock:
+    """Advisory lock around a read-modify-write of routing.json: `<file>.lock`, created with O_CREAT|O_EXCL (atomic on POSIX and
+    Windows). The SubagentStop receipt (ledger.py attach_to_step), the until-done gate's block counter and the skills' --put /
+    --unit / --run all take it, so two writers no longer drop each other's fields (two agents of one step ending together, or a
+    receipt landing while the gate ran a long check). Held for milliseconds. Not taken within LOCK_WAIT, or not creatable (a
+    read-only dir): the caller goes on unlocked, a hook never waits longer and never fails on it. The same class is in
+    until-done.py and ledger.py (each hook is one file)."""
+    def __init__(self, path):
+        self.lock = path.with_name(path.name + ".lock")
+        self.held = False
+
+    def __enter__(self):
+        end = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, str(os.getpid()).encode())
+                finally:
+                    os.close(fd)
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.lock.stat().st_mtime > LOCK_STALE:
+                        self.lock.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= end:
+                    return self
+                time.sleep(0.02)
+            except OSError:
+                return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                self.lock.unlink()
+            except OSError:
+                pass
+            self.held = False
+        return False
 
 
 def safe_name(s):
@@ -444,8 +495,14 @@ def on_stop(data):
 
 def attach_to_step(sdir, rec):
     """One receipt per plan step: the agent's tokens land on the unit that run-plan marked "running" in routing.json.
-    Exactly one running unit -> attach; none or several -> the receipt line stays unattached (never guess)."""
+    Exactly one running unit -> attach; none or several -> the receipt line stays unattached (never guess).
+    The read, the sums and the write happen under RoutingLock, so agents that end together all count."""
     routing = sdir / "routing.json"
+    with RoutingLock(routing):
+        return _attach(routing, rec)
+
+
+def _attach(routing, rec):
     try:
         r = json.loads(routing.read_text(encoding="utf-8"))
     except Exception:
@@ -465,9 +522,7 @@ def attach_to_step(sdir, rec):
         for k in ("calls", "input", "output"):
             t[k] = int(t.get(k) or 0) + int(d.get(k) or 0)
     u["agent_by_model"] = bm
-    try:
-        write_json(routing, r)
-    except Exception:
+    if not write_json(routing, r):
         return None
     return u.get("id")
 
@@ -1028,21 +1083,22 @@ def put(args):
     if not isinstance(obj, dict):
         return refuse("put", f"{name} must be one JSON object {{…}}, got {type(obj).__name__}")
     path = state_dir(cli_project(), create=True) / name
-    if name == "routing.json":
-        units = obj.get("units", [])
-        if not isinstance(units, list) or not all(isinstance(u, dict) for u in units):
-            return refuse("put", '"units" must be a list of objects, one per plan step')
-        ids = [str(u.get("id")) for u in units if u.get("id") is not None]
-        dup = sorted({i for i in ids if ids.count(i) > 1})
-        if dup:
-            return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
-        old = read_run(path)
-        same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
-        ignored, dropped = keep_hook_fields(obj, units, old, same)
-    else:
-        ignored, dropped = [], []
-    if not write_json(path, obj):
-        return refuse("put", f"cannot write {path.as_posix()}")
+    with RoutingLock(path):   # routing.json: a receipt can't land between the read of the stored run and the write (pending.json takes its own lock, harmlessly)
+        if name == "routing.json":
+            units = obj.get("units", [])
+            if not isinstance(units, list) or not all(isinstance(u, dict) for u in units):
+                return refuse("put", '"units" must be a list of objects, one per plan step')
+            ids = [str(u.get("id")) for u in units if u.get("id") is not None]
+            dup = sorted({i for i in ids if ids.count(i) > 1})
+            if dup:
+                return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
+            old = read_run(path)
+            same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
+            ignored, dropped = keep_hook_fields(obj, units, old, same)
+        else:
+            ignored, dropped = [], []
+        if not write_json(path, obj):
+            return refuse("put", f"cannot write {path.as_posix()}")
     parts = []
     for word, names in (("ignored", ignored), ("dropped", dropped)):
         if names:
@@ -1133,6 +1189,11 @@ def set_unit(args):
                                                 for k in UNIT_OWNED})
     if fields is None:
         return rc
+    with RoutingLock(state_dir(cli_project()) / "routing.json"):
+        return _set_unit_locked(uid, fields)
+
+
+def _set_unit_locked(uid, fields):
     path, r, rc = load_routing("unit")
     if r is None:
         return rc
@@ -1155,6 +1216,11 @@ def set_run(args):
     fields, rc = parse_pairs("run", args, owned)
     if fields is None:
         return rc
+    with RoutingLock(state_dir(cli_project()) / "routing.json"):
+        return _set_run_locked(fields)
+
+
+def _set_run_locked(fields):
     path, r, rc = load_routing("run")
     if r is None:
         return rc

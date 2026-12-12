@@ -2006,7 +2006,7 @@ fi
 # ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. `-p` stops the launcher's bash from reading BASH_ENV/ENV, importing exported functions and honouring SHELLOPTS/BASHOPTS; PATH, HOME, POSIXLY_CORRECT and
 # BASH_COMPAT still reach it. The first shell Claude Code starts the command with (Git Bash on Windows; `sh -c` on macOS and Linux, which is bash on macOS and some Linux) still reads what that shell reads, including exported
 # functions and SHELLOPTS where `sh` is bash. The commands of settings.json and the skills keep their text.
-# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (23 or 24 of them: 24 with F2's PreSkillShellCommand entry; 22 and 21 before track.py's two commands of 0.8.0 P3; 20 and 19 before P1); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
+# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (25 or 26 of them since 1.0.9's StopFailure and Interrupt; 23 or 24 before: 24 with F2's PreSkillShellCommand entry; 22 and 21 before track.py's two commands of 0.8.0 P3; 20 and 19 before P1); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
 ROOT=$(wp "$H/.."); ROOT=${ROOT%/}
 h2check() { py - "$1" <<'PY'
 import json, sys
@@ -2020,8 +2020,8 @@ for ev, ents in h.items():
             c = hd.get("command", "")
             if not c.startswith(PRE):
                 bad.append("%s: %s" % (ev, c[:70]))
-if n not in (23, 24):   # 0.8.0: track.py on UserPromptSubmit, Stop, SessionStart and PreCompact added four to the 20 of 0.7.9 (P1 two, P3 two)
-    bad.append("%d handlers, expected 24 (23 without the PreSkillShellCommand entry)" % n)
+if n not in (25, 26):   # 0.8.0: track.py on UserPromptSubmit, Stop, SessionStart and PreCompact added four to the 20 of 0.7.9 (P1 two, P3 two); 1.0.9: heartbeat on StopFailure and Interrupt added two
+    bad.append("%d handlers, expected 26 (25 without the PreSkillShellCommand entry)" % n)
 print("BAD " + "; ".join(bad) if bad else "OK %d of %d handlers start with bash -p" % (n, n))
 PY
 }
@@ -2410,4 +2410,89 @@ DOC8=$(HOME="$W7" CLAUDE_PROJECT_DIR="$(wp "$P6")" py "$H/heartbeat.py" --doctor
 [ "$(printf '%s\n' "$DOC8" | grep -c '^try next:')" = 1 ] && case "$DOC8" in *$'\n'"try next: no make-prompt run yet."*) echo "PASS 1.0.8 doctor: only the make-prompt line when only that is missing";; *) echo "FAIL 1.0.8 doctor one line: $DOC8"; fail=1;; esac || { echo "FAIL 1.0.8 doctor one line count: $DOC8"; fail=1; }
 SK="$H/../skills/doctor/SKILL.md"
 grep -q 'try next:' "$SK" && grep -q 'not one of the five' "$SK" && echo "PASS 1.0.8 doctor skill: tells Claude to copy the try next: lines as they are, not counted in the five" || { echo "FAIL 1.0.8 doctor skill text"; fail=1; }
+# ===== 1.0.9: a turn that ends without Stop. Claude Code runs StopFailure instead of Stop after an API error (fields error, error_details) and
+# Interrupt after Esc and the like (fields source, reason); before, the line then said "working" and later "stalled?". Both end the turn as Stop
+# does, record turn_end_reason and show it at the end of "waiting on you"; neither can be refused, so an until-done run that would block a Stop
+# does not keep the turn open; another session's StopFailure / Interrupt never overwrites the live one; odd input never fails the hook.
+PX="$D/projx"; mkdir -p "$PX"; PXW=$(wp "$PX"); KX=$(key "$PXW"); XD="$HOME/.claude/smartuse/projects/$KX"; CX="\"cwd\":\"$PXW\""
+evx() { out=$(printf '%s' "$1" | CLAUDE_PROJECT_DIR="$PXW" py "$H/heartbeat.py"; echo "rc=$?"); [ "$out" = "rc=0" ] || { echo "FAIL 1.0.9 hook printed or failed: $1 -> $out"; fail=1; }; }
+xline() { CLAUDE_PROJECT_DIR="$PXW" py "$H/heartbeat.py" --line ${1:-}; }
+xjs() { CLAUDE_PROJECT_DIR="$PXW" py "$H/heartbeat.py" --json ${2:-} | py -c "import json,sys; d=json.load(sys.stdin); assert $1, d"; }
+xexpect() { l=$(xline "${3:-}"); case "$l" in $2) echo "PASS 1.0.9 $1: $l";; *) echo "FAIL 1.0.9 $1: expected '$2', got: $l"; fail=1;; esac; }
+evx "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"x1\",\"source\":\"startup\",$CX}"
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x1\",\"tool_name\":\"Bash\",\"tool_use_id\":\"x1a\",$CX}"
+xexpect "before the error: a tool running" "smartuse · working · Bash running*"
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x1\",\"error\":\"rate_limit\",\"error_details\":\"429 Too Many Requests\",\"last_assistant_message\":\"API Error: Rate limit reached\",$CX}"
+xexpect "StopFailure ends the turn and says why" "smartuse · waiting on you · [0-9]*s · api error: rate_limit"
+xjs "d['turn_ended'] is True and d['tool_running'] is None and d['notification'] is None and d['waiting_since'] and d['turn_end_reason']=='api error: rate_limit' and d['state']=='waiting_on_you'" && echo "PASS 1.0.9 --json after StopFailure: turn_ended, tool_running cleared, turn_end_reason 'api error: rate_limit'" || { echo "FAIL 1.0.9 --json after StopFailure"; fail=1; }
+evx "{\"hook_event_name\":\"PostToolUseFailure\",\"session_id\":\"x1\",\"tool_name\":\"Bash\",\"tool_use_id\":\"x1a\",\"is_interrupt\":true,$CX}"
+xexpect "a late main-thread PostToolUseFailure does not reopen the turn" "smartuse · waiting on you · [0-9]*s · api error: rate_limit"
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+xjs "d['turn_ended'] is False and d['turn_end_reason'] is None and d['state']=='working'" && echo "PASS 1.0.9 the next prompt resumes the work and clears turn_end_reason" || { echo "FAIL 1.0.9 prompt after StopFailure"; fail=1; }
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x1\",\"source\":\"user\",\"reason\":\"stop\",\"via\":\"terminal\",$CX}"
+xexpect "Interrupt (Esc) ends the turn and says why" "smartuse · waiting on you · [0-9]*s · interrupted: stop"
+xjs "d['turn_ended'] is True and d['turn_end_reason']=='interrupted: stop'" && echo "PASS 1.0.9 --json after Interrupt: turn_end_reason 'interrupted: stop'" || { echo "FAIL 1.0.9 --json after Interrupt"; fail=1; }
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+evx "{\"hook_event_name\":\"Stop\",\"session_id\":\"x1\",\"stop_hook_active\":false,$CX}"
+xexpect "a plain Stop: the line is as before, no reason" "smartuse · waiting on you · [0-9]*s"
+xjs "d['turn_end_reason'] is None" && echo "PASS 1.0.9 Stop leaves turn_end_reason null" || { echo "FAIL 1.0.9 Stop and turn_end_reason"; fail=1; }
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x1\",\"tool_name\":\"Read\",\"tool_use_id\":\"x1b\",$CX}"
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x1\",\"source\":\"system\",\"reason\":\"permission_denied\",$CX}"
+xexpect "Interrupt at a permission prompt" "smartuse · waiting on you · [0-9]*s · interrupted: permission_denied"
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x1\",\"tool_name\":\"Read\",\"tool_use_id\":\"x1c\",$CX}"
+xjs "d['turn_ended'] is False and d['turn_end_reason'] is None" && echo "PASS 1.0.9 a new tool call resumes and clears turn_end_reason" || { echo "FAIL 1.0.9 resume after Interrupt"; fail=1; }
+# the until-done gate: it would refuse a Stop here (units pending), so Stop keeps "working"; StopFailure and Interrupt cannot be refused: the turn ends
+echo '{"active":true,"task":"x","until_done":true,"blocks":0,"units":[{"id":1,"title":"build","tier":"build","model":"opus","status":"pending"}]}' > "$XD/routing.json"
+evx "{\"hook_event_name\":\"Stop\",\"session_id\":\"x1\",\"stop_hook_active\":false,$CX}"
+xjs "d['turn_ended'] is False" && echo "PASS 1.0.9 control: the until-done gate would block, so Stop leaves the turn open" || { echo "FAIL 1.0.9 control: Stop ended the turn under the gate"; fail=1; }
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x1\",\"error\":\"server_error\",$CX}"
+xjs "d['turn_ended'] is True and d['turn_end_reason']=='api error: server_error'" && echo "PASS 1.0.9 StopFailure ends the turn even while the until-done gate would block a Stop" || { echo "FAIL 1.0.9 StopFailure under the gate"; fail=1; }
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x1\",\"tool_name\":\"Read\",\"tool_use_id\":\"x1d\",$CX}"
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x1\",\"source\":\"user\",\"reason\":\"rewind\",$CX}"
+xjs "d['turn_ended'] is True and d['turn_end_reason']=='interrupted: rewind'" && echo "PASS 1.0.9 Interrupt ends the turn even while the until-done gate would block a Stop" || { echo "FAIL 1.0.9 Interrupt under the gate"; fail=1; }
+rm -f "$XD/routing.json"
+# agents still listed stay, as on Stop (the line keeps "waiting on agent" until SubagentStop or the 3 h rule)
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+evx "{\"hook_event_name\":\"SubagentStart\",\"session_id\":\"x1\",\"agent_id\":\"xa1\",\"agent_type\":\"Explore\",$CX}"
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x1\",\"source\":\"user\",\"reason\":\"stop\",$CX}"
+xjs "d['turn_ended'] is True and 'xa1' in d['agents']" && echo "PASS 1.0.9 Interrupt keeps a listed agent, as Stop does" || { echo "FAIL 1.0.9 agents after Interrupt"; fail=1; }
+evx "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"x1\",\"agent_id\":\"xa1\",$CX}"
+xexpect "the agent done: waiting on you, with the reason" "smartuse · waiting on you · [0-9]*s · interrupted: stop"
+# another session: x2 writes last (status.json is x2's); x1's StopFailure / Interrupt update x1's own file only
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+evx "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"x2\",\"source\":\"startup\",$CX}"
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x2\",$CX}"
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x2\",\"tool_name\":\"Grep\",\"tool_use_id\":\"x2a\",$CX}"
+S2=$(cat "$XD/status.json")
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x1\",\"error\":\"rate_limit\",$CX}"
+[ "$(cat "$XD/status.json")" = "$S2" ] && echo "PASS 1.0.9 another session's StopFailure leaves the live status.json byte for byte" || { echo "FAIL 1.0.9 x1's StopFailure changed x2's status.json: $(xline)"; fail=1; }
+xexpect "x1's own file records its StopFailure" "smartuse · waiting on you · [0-9]*s · api error: rate_limit" x1
+xexpect "x2's line is still working" "smartuse · working · Grep running*" x2
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x1\",$CX}"
+evx "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x2\",\"tool_name\":\"Grep\",\"tool_use_id\":\"x2b\",$CX}"
+S2=$(cat "$XD/status.json")
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x1\",\"source\":\"user\",\"reason\":\"stop\",$CX}"
+[ "$(cat "$XD/status.json")" = "$S2" ] && echo "PASS 1.0.9 another session's Interrupt leaves the live status.json byte for byte" || { echo "FAIL 1.0.9 x1's Interrupt changed x2's status.json: $(xline)"; fail=1; }
+xexpect "x1's own file records its Interrupt" "smartuse · waiting on you · [0-9]*s · interrupted: stop" x1
+xexpect "x2's line is still working after x1's Interrupt" "smartuse · working · Grep running*" x2
+NX=$(ls "$XD" | grep -c '^status-.*\.json$' || true)
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x3\",\"error\":\"unknown\",$CX}"
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x3\",\"source\":\"session\",\"reason\":\"other\",$CX}"
+[ "$(cat "$XD/status.json")" = "$S2" ] && [ ! -e "$XD/status-x3.json" ] && [ "$(ls "$XD" | grep -c '^status-.*\.json$' || true)" = "$NX" ] && echo "PASS 1.0.9 a session with no file of its own: its StopFailure and Interrupt write nothing" || { echo "FAIL 1.0.9 x3 wrote: $(ls "$XD")"; fail=1; }
+# odd input: missing or odd-typed fields never fail the hook (exit 0, no output); a field that is not a string leaves the bare words
+for raw in '{"hook_event_name":"StopFailure"}' '{"hook_event_name":"Interrupt"}' '{"hook_event_name":"StopFailure","session_id":5}' '{"hook_event_name":"Interrupt","session_id":["x"]}' \
+           '{"hook_event_name":"StopFailure","session_id":null,"error":{"a":1}}' '{"hook_event_name":"Interrupt","session_id":"x2","cwd":5}' '{"hook_event_name":"StopFailure","session_id":"x2","cwd":null,"error":7}'; do
+  out=$(printf '%s' "$raw" | CLAUDE_PROJECT_DIR="$PXW" py "$H/heartbeat.py"; echo "rc=$?"); [ "$out" = "rc=0" ] || { echo "FAIL 1.0.9 odd input: $raw -> $out"; fail=1; }
+done
+echo "PASS 1.0.9 odd StopFailure / Interrupt input (no session, odd session_id, odd cwd, odd fields): exit 0, nothing printed"
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x2\",\"error\":[\"rate_limit\"],$CX}"
+xjs "d['turn_end_reason']=='api error'" "" && echo "PASS 1.0.9 an error that is not a string: bare 'api error'" || { echo "FAIL 1.0.9 odd error type"; fail=1; }
+evx "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"x2\",$CX}"
+evx "{\"hook_event_name\":\"Interrupt\",\"session_id\":\"x2\",\"reason\":{\"r\":1},$CX}"
+xexpect "a reason that is not a string: bare 'interrupted'" "smartuse · waiting on you · [0-9]*s · interrupted"
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x2\",\"error\":\"  \",$CX}"
+xjs "d['turn_end_reason']=='api error'" && echo "PASS 1.0.9 a blank error: bare 'api error'" || { echo "FAIL 1.0.9 blank error"; fail=1; }
+evx "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"x2\",\"error\":\"a\\nb $(printf 'z%.0s' $(seq 1 80))\",$CX}"
+xjs "d['turn_end_reason']=='api error: a b ' + 'z'*36" && echo "PASS 1.0.9 a long error with a newline is one line, cut at 40 characters" || { echo "FAIL 1.0.9 long error: $(CLAUDE_PROJECT_DIR="$PXW" py "$H/heartbeat.py" --json | grep turn_end_reason)"; fail=1; }
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

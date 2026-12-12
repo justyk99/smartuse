@@ -262,7 +262,7 @@ def mode_cursor(sdir):
 # ---------------------------------------------------------------- mode pins
 
 def mode_pins(root):
-    """The files around the hook: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact only), the skill, all.sh."""
+    """The files around the hook: hooks.json (26 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact only), the skill, all.sh."""
     fails = []
     nl = chr(10)
 
@@ -279,7 +279,7 @@ def mode_pins(root):
     def hooks():
         h = json.load(open(os.path.join(root, "hooks", "hooks.json"), encoding="utf-8"))["hooks"]
         n = sum(len(ent.get("hooks", [])) for ents in h.values() for ent in ents)
-        assert n == 24, "%d commands, wanted 24 (the 20 of 0.7.9 and the four of track)" % n
+        assert n == 26, "%d commands, wanted 26 (the 20 of 0.7.9, the four of track and the heartbeat on StopFailure and Interrupt of 1.0.9)" % n
         found = {}
         for ev, ents in h.items():
             for ent in ents:
@@ -295,7 +295,7 @@ def mode_pins(root):
         assert cmds("SessionStart") == ["heartbeat", "recall", "track"], cmds("SessionStart")
         assert cmds("PreCompact") == ["recall", "track"], cmds("PreCompact")
         assert len(h["Stop"]) == 1 and len(h["UserPromptSubmit"]) == 1 and len(h["SessionStart"]) == 1 and len(h["PreCompact"]) == 1
-    check("hooks.json: 24 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop; and on SessionStart (after recall) and PreCompact (after recall, matcher manual|auto), blocking, timeout 10 as recall.py; nowhere else", hooks)
+    check("hooks.json: 26 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop; and on SessionStart (after recall) and PreCompact (after recall, matcher manual|auto), blocking, timeout 10 as recall.py; nowhere else", hooks)
 
     def skill():
         t = open(os.path.join(root, "skills", "track", "SKILL.md"), encoding="utf-8", newline="").read().replace(chr(13) + nl, nl)

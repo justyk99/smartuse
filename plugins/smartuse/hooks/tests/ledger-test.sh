@@ -951,4 +951,22 @@ for c in '{"outputStyle" : "Explanatory"}|Explanatory' "$(printf '{"outputStyle"
   [ "$got" = "$want" ] || { echo "FAIL r7 settings '${c%|*}': got '$got', want '$want'"; exit 1; }
 done
 echo "PASS r7 reply-state.py --show: {\"outputStyle\" : \"Explanatory\"}, a tab after the colon, the plain spelling and a file that is not JSON all read the style; null and none -> Default; the line's format unchanged"
+# r8: the routing.json lock. 12 agents of one step end at the same moment: every receipt lands on the step (agent_calls 12,
+# 12 agents listed), where unlocked read-modify-writes dropped some; then a stale lock (20 s old) is removed and a held fresh one is
+# waited for at most about 2 s, never forever, and left in place; --unit / --run take the lock too and drop no receipt
+P11W=$(wp "$D/p11"); mkdir -p "$D/p11"; P11="$HOME/.claude/smartuse/projects/$(key "$P11W")"; mkdir -p "$P11"
+T11="$D/t11.jsonl"; echo '{"type":"assistant","timestamp":"2026-01-01T00:00:10Z","message":{"id":"x","model":"m","usage":{"input_tokens":1,"output_tokens":1}}}' > "$T11"
+echo '{"active":true,"task":"lock","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"one","status":"running"}]}' > "$P11/routing.json"
+for i in $(seq 1 12); do echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s\",\"agent_id\":\"c$i\",\"agent_transcript_path\":\"$(wp "$T11")\",\"cwd\":\"$P11W\"}" | CLAUDE_PROJECT_DIR="$P11W" py "$H/ledger.py" & done; wait
+py -c "import json,sys; u=json.load(open(sys.argv[1]))['units'][0]; assert u['agent_calls']==12 and len(u['agents'])==12 and len(set(u['agents']))==12, u" "$P11/routing.json" && [ ! -e "$P11/routing.json.lock" ] && echo "PASS r8 12 agents of one step ending together: agent_calls 12, 12 agents on the step, no lock left behind" || { echo "FAIL r8 parallel receipts: $(cat "$P11/routing.json")"; exit 1; }
+l11() { ( cd "$D/p11" && py "$H/ledger.py" "$@" ); }
+echo x > "$P11/routing.json.lock"; touch -d '-20 seconds' "$P11/routing.json.lock" 2>/dev/null || py -c "import os,sys,time; t=time.time()-20; os.utime(sys.argv[1],(t,t))" "$P11/routing.json.lock"
+l11 --unit 1 status=pass > /dev/null && grep -q '"status": "pass"' "$P11/routing.json" && [ ! -e "$P11/routing.json.lock" ] && echo "PASS r8 a stale lock (20 s old) is removed and --unit writes" || { echo "FAIL r8 stale lock: $(ls "$P11")"; exit 1; }
+echo x > "$P11/routing.json.lock"; S0=$(date +%s)
+l11 --run note=held > /dev/null; S1=$(date +%s)
+grep -q '"note": "held"' "$P11/routing.json" && [ -e "$P11/routing.json.lock" ] && [ $((S1 - S0)) -ge 1 ] && [ $((S1 - S0)) -le 6 ] && echo "PASS r8 a held fresh lock: --run waits about 2 s ($((S1 - S0)) s), then writes; the other writer's lock is left in place" || { echo "FAIL r8 held lock: $((S1 - S0)) s, $(ls "$P11")"; exit 1; }
+rm -f "$P11/routing.json.lock"
+echo '{"active":true,"task":"lock","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"one","status":"running"},{"id":2,"title":"two","status":"pending"}]}' > "$P11/routing.json"; rm -f "$P11"/receipt.*.done
+for i in $(seq 1 8); do echo "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"s\",\"agent_id\":\"d$i\",\"agent_transcript_path\":\"$(wp "$T11")\",\"cwd\":\"$P11W\"}" | CLAUDE_PROJECT_DIR="$P11W" py "$H/ledger.py" & l11 --unit 2 "note=n$i" > /dev/null & done; wait
+py -c "import json,sys; r=json.load(open(sys.argv[1])); u=r['units'][0]; assert u['agent_calls']==8 and len(u['agents'])==8, u; assert r['units'][1]['note'].startswith('n'), r" "$P11/routing.json" && echo "PASS r8 8 receipts and 8 --unit writes at once: all 8 receipts kept on step 1" || { echo "FAIL r8 receipts vs --unit: $(cat "$P11/routing.json")"; exit 1; }
 echo "ALL PASS"

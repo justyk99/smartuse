@@ -201,4 +201,41 @@ echo '{"active":true,"until_done":true,"units":[{"id":1,"title":"grep","status":
 echo '{"active":true,"until_done":true,"units":[{"id":1,"title":null,"status":"pending"}]}' > "$R"; expect block "a pending unit with title null"
 echo '{"active":true,"until_done":true,"units":[{"id":1,"title":404,"status":"pending"}]}' > "$R"
 out=$(run); case "$out" in *'#1 404 [pending]'*) echo "PASS block: a pending unit with title 404 (a number) is named '#1 404 [pending]'";; *) echo "FAIL title 404: $out"; fail=1;; esac
+# review of 1.0.8 follow-up: the block is counted on routing.json as it is when the gate writes, under the lock. A receipt that lands
+# while the gate works (here: written from inside adapter_check, as a SubagentStop would while a long check runs) is kept; a run that
+# was closed or replaced in that moment is not blocked
+cat > "$D/race.py" <<'PYEOF'
+import io, json, pathlib, runpy, sys, contextlib
+hook, rpath, mode, ev = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+def land(project):
+    r = json.loads(rpath.read_text(encoding="utf-8"))
+    if mode == "receipt":
+        r["units"][0]["agent_calls"] = 7
+    elif mode == "closed":
+        r["active"] = False
+    else:
+        r["started_at"] = "2026-02-02T00:00:00Z"
+    rpath.write_text(json.dumps(r), encoding="utf-8")
+    return None
+sys.argv = [hook]
+sys.stdin = io.TextIOWrapper(io.BytesIO(ev.encode("utf-8")), encoding="utf-8")
+g = {}
+src = pathlib.Path(hook).read_text(encoding="utf-8").replace("\ntry:\n    main()", "\ntry:\n    adapter_check = _land\n    main()", 1)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    try:
+        exec(compile(src, hook, "exec"), {"__name__": "__main__", "__file__": hook, "_land": land})
+    except SystemExit:
+        pass
+sys.stdout.write("BLOCK" if out.getvalue().strip() else "ALLOW")
+PYEOF
+grep -q '^try:$' "$H/until-done.py" && grep -A1 '^try:$' "$H/until-done.py" | grep -q '^    main()' || { echo "FAIL race test: until-done.py no longer ends with try: main() — update race.py"; fail=1; }
+for m in receipt closed replaced; do
+  echo '{"active":true,"until_done":true,"task":"t","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"
+  got=$(CLAUDE_PROJECT_DIR="$PW" py "$D/race.py" "$(wp "$H/until-done.py")" "$(wp "$R")" "$m" "$IN" < /dev/null)
+  case "$m" in
+    receipt) [ "$got" = BLOCK ] && py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r['blocks']==1 and r['units'][0]['agent_calls']==7, r" "$R" && [ ! -e "$R.lock" ] && echo "PASS block: a receipt written while the gate worked is kept (agent_calls 7) and the block is counted (blocks 1), no lock left" || { echo "FAIL race receipt: $got $(cat "$R")"; fail=1; };;
+    *) [ "$got" = ALLOW ] && ! grep -q '"blocks"' "$R" && echo "PASS allow: the run was $m while the gate worked -> no block, nothing counted" || { echo "FAIL race $m: $got $(cat "$R")"; fail=1; };;
+  esac
+done
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
