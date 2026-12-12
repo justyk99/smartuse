@@ -1,6 +1,6 @@
 ---
 name: run-plan
-description: "Run a saved kickoff (the task.md make-prompt wrote) as a tier plan: a dry-run routing table, then units by model, a receipt each, a fresh-agent check. Manual only: `/smartuse:run-plan <task>`."
+description: "Run a saved kickoff (the task.md make-prompt wrote) as a tier plan: a dry-run routing table, then units by model, a receipt each, a fresh-agent check. Manual only: `/smartuse:run-plan [task]`."
 argument-hint: "<task folder or task.md> [--routing off|safe|aggressive] [--units N] [--yes] [--until-done]"
 allowed-tools:
   - Read

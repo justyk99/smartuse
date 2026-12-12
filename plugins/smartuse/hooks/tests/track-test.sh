@@ -28,7 +28,7 @@
 # 1.0.3 (the "103" cases in track-drive.py): an id-less `Filed:` line binds to this turn's unfiled messages (0 blocks for a reply that carries it, the extras refused, a repeat at a second Stop a no-op) · an id of an ack row or of an earlier turn refused, naming the right id
 # · the reply gist kept at Stop (600 characters a turn, masked, term-checked, shown by --show, searched by --find) · the full Filed grammar at startup and clear only · a message date in the local day.
 # 1.0.3 memory (the "104" cases): a parked idea archives by age · a full record file names the oldest open items and the Update: that frees room · the digest warns from 180 lines · the inbox is one file a month, every reader walks all of them, an old inbox.jsonl is split and kept as inbox.jsonl.migrated · find reads 3 months and says so, find --all all · move copies, verifies, leaves <key>.moved.
-# Pins: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
+# Pins: hooks.json (26 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
 H="$(cd "$(dirname "$0")/.." && pwd)"; HOOK="$H/track.py"; T="$H/tests"; ROOT="$(cd "$H/.." && pwd)"

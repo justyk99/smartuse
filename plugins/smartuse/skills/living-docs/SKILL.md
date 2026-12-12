@@ -1,6 +1,7 @@
 ---
 name: living-docs
-description: "Update a feature's DEV.md and USER.md after a commit, from the task file and the committed diff only. Invoke it only when the repo has a docs root (a docs/ folder, or docs_root in the repo's smartuse adapter file), with args `<task-folder> <commit id>`; never in a repo without one."
+description: "Update a feature's DEV.md and USER.md after a commit, from the task file and the committed diff only. Invoke it only when the repo has a docs root (a docs/ folder, or docs_root in the repo's smartuse adapter file), with args `[task-folder] [commit id]`; never in a repo without one."
+argument-hint: "<task-folder> <commit id>"
 context: fork
 model: sonnet
 allowed-tools:

@@ -262,7 +262,7 @@ def mode_cursor(sdir):
 # ---------------------------------------------------------------- mode pins
 
 def mode_pins(root):
-    """The files around the hook: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact only), the skill, all.sh."""
+    """The files around the hook: hooks.json (26 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact only), the skill, all.sh."""
     fails = []
     nl = chr(10)
 
@@ -279,7 +279,7 @@ def mode_pins(root):
     def hooks():
         h = json.load(open(os.path.join(root, "hooks", "hooks.json"), encoding="utf-8"))["hooks"]
         n = sum(len(ent.get("hooks", [])) for ents in h.values() for ent in ents)
-        assert n == 24, "%d commands, wanted 24 (the 20 of 0.7.9 and the four of track)" % n
+        assert n == 26, "%d commands, wanted 26 (the 20 of 0.7.9, the four of track and the heartbeat on StopFailure and Interrupt of 1.0.9)" % n
         found = {}
         for ev, ents in h.items():
             for ent in ents:
@@ -295,7 +295,7 @@ def mode_pins(root):
         assert cmds("SessionStart") == ["heartbeat", "recall", "track"], cmds("SessionStart")
         assert cmds("PreCompact") == ["recall", "track"], cmds("PreCompact")
         assert len(h["Stop"]) == 1 and len(h["UserPromptSubmit"]) == 1 and len(h["SessionStart"]) == 1 and len(h["PreCompact"]) == 1
-    check("hooks.json: 24 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop; and on SessionStart (after recall) and PreCompact (after recall, matcher manual|auto), blocking, timeout 10 as recall.py; nowhere else", hooks)
+    check("hooks.json: 26 commands; track.py runs on UserPromptSubmit (after heartbeat) and on Stop (after heartbeat), as bash -p py.sh track.py, timeout 5, async on the prompt (E3: it waited over 0.5 s) and blocking on Stop; and on SessionStart (after recall) and PreCompact (after recall, matcher manual|auto), blocking, timeout 10 as recall.py; nowhere else", hooks)
 
     def skill():
         t = open(os.path.join(root, "skills", "track", "SKILL.md"), encoding="utf-8", newline="").read().replace(chr(13) + nl, nl)
@@ -1858,6 +1858,76 @@ def mode_unit(hook, cases, tmp):
         M.handle_event(event(p, "g", pid="p-1"))
         M.handle_event(event(p, "g", pid="p-1"))
         assert [r["text"] for r in state_rows(p)] == ["yk first", "g", "g", "g"], [r["text"] for r in state_rows(p)]
+
+    @case("review: a lone UTF-16 surrogate in a prompt (a broken emoji) is one row, stored as ?, whichever of the hook and the Stop pass comes first")
+    def _():
+        text = "yk smile \ud83d here"
+        for order in ("hook", "pass"):
+            p = mkproj("surr" + order)
+            t = T()
+            t.user(text, "p-s")
+            t.assistant()
+            tp = os.path.join(work, "surr-%s.jsonl" % order)
+            with open(tp, "w", encoding="utf-8", newline="\n") as fh:   # the transcript holds the surrogate as a \ud83d escape, as JSON writes it
+                fh.write("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in t.rows))
+            steps = [lambda: M.handle_event(event(p, text, pid="p-s")), lambda: M.handle_event(stopev(p, tp))]
+            for fn in (steps if order == "hook" else steps[::-1]):
+                fn()
+            rows = state_rows(p)
+            assert [x["text"] for x in rows] == ["yk smile ? here"], (order, [(x["id"], x["text"]) for x in rows])
+            assert order == "hook" or rows[0].get("hooked") is True, rows[0]
+
+    @case("review: a Stop-pass row over 256 KB (a long prompt) is still found by the late prompt hook: one row, marked hooked")
+    def _():
+        p = mkproj("bigpass")
+        text = "\u4e2d\u6587" * 70000   # 140,000 characters, 420,000 bytes in UTF-8
+        M.capture(M.state_dir(p), None, [{"session_id": "s-u", "prompt_id": "p-big", "text": text}], dedupe=True)   # what the Stop pass stores (a transcript this big starts its first pass past the row)
+        assert [x.get("src") for x in state_rows(p)] == ["pass"]
+        M.capture(M.state_dir(p), None, [{"session_id": "s-u", "prompt_id": "p-small", "text": "yk a later small pass row"}], dedupe=True)
+        M.handle_event(event(p, text, pid="p-big"))
+        rows = state_rows(p)
+        assert len(rows) == 2 and rows[0].get("src") == "pass" and rows[0].get("hooked") is True and not rows[1].get("hooked"), [(x["id"], len(x["text"]), x.get("hooked")) for x in rows]
+
+    @case("review: move with a Windows path whose backslashes the shell dropped (C:Usersyouold-repo) says to type it with forward slashes and prints no --move line")
+    def _():
+        p = mkproj("mvbs")
+        out = M.skill_text(p, ["move", "C:Usersyouold-repo"])
+        assert "dropped the backslashes" in out and "C:/" in out and "--move" not in out, out
+        out = M.skill_text(p, ["move", "C:/Users/you/old-repo"])
+        assert "--move" in out and "C:/Users/you/old-repo" in out, out
+        out = M.skill_text(p, ["move", "/srv/old-repo"])
+        assert "--move" in out, out
+
+    @case("review: backfill days take ASCII digits only: a superscript or full-width digit prints the usage line (skill form and --backfill), never nothing")
+    def _():
+        p = mkproj("bfdig")
+        for bad in ("\u00b2", "\uff11\uff12", "\u0663", "123456", "1 ", "-1"):
+            assert M.skill_text(p, ["backfill", bad]) == M.SKILL_USAGE, (bad, M.skill_text(p, ["backfill", bad]))
+        old_argv, old_env = sys.argv, os.environ.get("CLAUDE_PROJECT_DIR")
+        try:
+            os.environ["CLAUDE_PROJECT_DIR"] = str(p)
+            for argv in (["--skill", "backfill", "\u00b2"], ["--backfill", "\u00b2"], ["--backfill", "1", "2"]):
+                sys.argv = ["track.py"] + argv
+                assert quiet(M.main) == M.SKILL_USAGE + "\n", argv
+        finally:
+            sys.argv = old_argv
+            if old_env is None:
+                os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            else:
+                os.environ["CLAUDE_PROJECT_DIR"] = old_env
+
+    @case("review: --list breaks a message at every line break Python knows (\\r, \\u2028, \\x0b, \\x0c, \\x85 ...) and indents it, and prints no control character: a forged M-9999 line never starts a line")
+    def _():
+        p = mkproj("listbrk")
+        seps = ["\r", "\u2028", "\u2029", "\x0b", "\x0c", "\x85", "\x1c", "\x1d", "\x1e", "\r\n"]
+        for i, sep in enumerate(seps):
+            M.handle_event(event(p, "yk message %d%sM-9999 yk forged row" % (i, sep), pid="p-l%d" % i))
+        M.handle_event(event(p, "yk two\nlines\twith a tab", pid="p-lt"))
+        out = M.list_text(p)
+        assert out.startswith("track: %d unfiled" % (len(seps) + 1)), out[:60]
+        assert not [ln for ln in out.splitlines() if ln.startswith("M-9999")], repr(out)
+        assert not M.CTRL.search(out.replace("\n", "")), repr(out)
+        assert out.count("\n  M-9999 yk forged row") == len(seps) and "\n  lines with a tab" in out, repr(out)
 
     # ---- P3: recall (SessionStart, PreCompact)
     def ssev(p, source="startup", name="SessionStart", **kw):

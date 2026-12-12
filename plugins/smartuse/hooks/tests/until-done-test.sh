@@ -168,4 +168,100 @@ out=$(echo "$IN" | env -u CI PATH="$D/mk:$PATH" PROBE_OUT="$(wp "$PROBE_OUT")" Y
 [ -z "$out" ] && [ "$(cat "$PROBE_OUT" 2>/dev/null)" = "CI=1 stdin=null keep=yk" ] && echo "PASS r105 f14 the check ran with CI=1, stdin on the null device, the rest of the environment kept" || { echo "FAIL r105 f14 the check saw: $(cat "$PROBE_OUT" 2>/dev/null) (hook said: $out)"; fail=1; }
 # 1.0.6 (audit hooks finding 3): keyed_full is one text in the seven hooks; two paths that clean to one name get two state folders, a clean path keeps its key, an existing old folder is kept, a long path keeps its hash (keyed-full-probe.py, read with ast)
 KF=$(bash "$H/py.sh" "$H/tests/keyed-full-probe.py" "$H" until-done.py </dev/null 2>&1); case "$KF" in OK*) echo "PASS 1.0.6 state key hashed when cleaning changed a character, until-done.py: $KF";; *) echo "FAIL 1.0.6 state key, until-done.py: $KF"; fail=1;; esac
+# review of 1.0.8: routing.json cannot be written (full disk, read-only folder) -> the block is not counted, so blocking would never reach max_blocks:
+# the gate allows instead (fails open) and leaves no tmp file. A driver patches the write (Path.write_text, then os.replace alone) to raise OSError.
+rm -f "$D/proj/.claude/smartuse.local.md"
+cat > "$D/wfail.py" <<'PYEOF'
+import io, os, pathlib, runpy, sys, contextlib
+hook, mode, ev = sys.argv[1], sys.argv[2], sys.argv[3]
+def boom(*a, **k):
+    raise OSError(28, "No space left on device")
+if mode == "write_text":
+    pathlib.Path.write_text = boom
+else:
+    os.replace = boom
+sys.argv = [hook]
+sys.stdin = io.TextIOWrapper(io.BytesIO(ev.encode("utf-8")), encoding="utf-8")
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    try:
+        runpy.run_path(hook, run_name="__main__")
+    except SystemExit:
+        pass
+sys.stdout.write("BLOCK" if out.getvalue().strip() else "ALLOW")
+PYEOF
+for m in write_text replace; do
+  echo '{"active":true,"until_done":true,"units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"; before=$(cat "$R")
+  got=$(CLAUDE_PROJECT_DIR="$PW" py "$D/wfail.py" "$(wp "$H/until-done.py")" "$m" "$IN" < /dev/null)
+  [ "$got" = ALLOW ] && [ "$(cat "$R")" = "$before" ] && [ -z "$(ls "$P" | grep '\.tmp$')" ] && echo "PASS allow: routing.json cannot be written ($m raises OSError) -> the uncounted block is not made, routing.json unchanged, no tmp file left" || { echo "FAIL write failure ($m): got $got, routing: $(cat "$R"), dir: $(ls "$P")"; fail=1; }
+done
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"; out=$(run)
+[ -n "$out" ] && py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r['blocks']==1 and r['last_block'], r" "$R" && [ -z "$(ls "$P" | grep '\.tmp$')" ] && echo "PASS block: a counted block is written atomically (blocks 1, no tmp file left)" || { echo "FAIL atomic write of the block count: $(cat "$R")"; fail=1; }
+# review of 1.0.8: a title that is null or a number (`ledger.py --unit 1 title=404` stores 404) is printed as text, never a TypeError that turned the gate off
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":null,"status":"pending"}]}' > "$R"; expect block "a pending unit with title null"
+echo '{"active":true,"until_done":true,"units":[{"id":1,"title":404,"status":"pending"}]}' > "$R"
+out=$(run); case "$out" in *'#1 404 [pending]'*) echo "PASS block: a pending unit with title 404 (a number) is named '#1 404 [pending]'";; *) echo "FAIL title 404: $out"; fail=1;; esac
+# review of 1.0.8 follow-up: the block is counted on routing.json as it is when the gate writes, under the lock. A receipt that lands
+# while the gate works (here: written from inside adapter_check, as a SubagentStop would while a long check runs) is kept; a run that
+# was closed or replaced in that moment is not blocked
+cat > "$D/race.py" <<'PYEOF'
+import io, json, pathlib, runpy, sys, contextlib
+hook, rpath, mode, ev = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+def land(project):
+    r = json.loads(rpath.read_text(encoding="utf-8"))
+    if mode == "receipt":
+        r["units"][0]["agent_calls"] = 7
+    elif mode == "closed":
+        r["active"] = False
+    else:
+        r["started_at"] = "2026-02-02T00:00:00Z"
+    rpath.write_text(json.dumps(r), encoding="utf-8")
+    return None
+sys.argv = [hook]
+sys.stdin = io.TextIOWrapper(io.BytesIO(ev.encode("utf-8")), encoding="utf-8")
+g = {}
+src = pathlib.Path(hook).read_text(encoding="utf-8").replace("\ntry:\n    main()", "\ntry:\n    adapter_check = _land\n    main()", 1)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    try:
+        exec(compile(src, hook, "exec"), {"__name__": "__main__", "__file__": hook, "_land": land})
+    except SystemExit:
+        pass
+sys.stdout.write("BLOCK" if out.getvalue().strip() else "ALLOW")
+PYEOF
+grep -q '^try:$' "$H/until-done.py" && grep -A1 '^try:$' "$H/until-done.py" | grep -q '^    main()' || { echo "FAIL race test: until-done.py no longer ends with try: main() — update race.py"; fail=1; }
+for m in receipt closed replaced; do
+  echo '{"active":true,"until_done":true,"task":"t","started_at":"2026-01-01T00:00:00Z","units":[{"id":1,"title":"grep","status":"pending"}]}' > "$R"
+  got=$(CLAUDE_PROJECT_DIR="$PW" py "$D/race.py" "$(wp "$H/until-done.py")" "$(wp "$R")" "$m" "$IN" < /dev/null)
+  case "$m" in
+    receipt) [ "$got" = BLOCK ] && py -c "import json,sys; r=json.load(open(sys.argv[1])); assert r['blocks']==1 and r['units'][0]['agent_calls']==7, r" "$R" && [ ! -e "$R.lock" ] && echo "PASS block: a receipt written while the gate worked is kept (agent_calls 7) and the block is counted (blocks 1), no lock left" || { echo "FAIL race receipt: $got $(cat "$R")"; fail=1; };;
+    *) [ "$got" = ALLOW ] && ! grep -q '"blocks"' "$R" && echo "PASS allow: the run was $m while the gate worked -> no block, nothing counted" || { echo "FAIL race $m: $got $(cat "$R")"; fail=1; };;
+  esac
+done
+# --- odd input: what the gate does with stdin and routing.json it cannot use (fail open, never a trap), and the shape of its reason
+rm -f "$D/proj/.claude/smartuse.local.md"; PEND='{"active":true,"until_done":true,"units":[{"id":1,"title":"x","status":"pending"}]}'
+odd() { # $1 = stdin text, $2 = label: a pending unit, so only the odd input can let the turn end
+  echo "$PEND" > "$R"; out=$(printf '%s' "$1" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"); [ -z "$out" ] && echo "PASS allow: $2" || { echo "FAIL expected allow: $2 -> $out"; fail=1; }; }
+odd 'not json' "stdin that is not JSON"; odd '' "empty stdin"; odd '[1,2]' "stdin that is a JSON list, not an object"
+for rj in '{"active":true,"until_done":tru' '[1]' '{"active":false,"until_done":true,"units":[{"id":1,"status":"pending"}]}' '{"active":true,"until_done":true,"units":null}' '{"active":true,"until_done":true,"units":[{"id":1,"status":"pending"}],"blocks":"x"}'; do
+  echo "$rj" > "$R"; expect allow "routing.json $rj (broken, not an object, inactive, units null with no check, or blocks not a number: the turn may end)"
+done
+reason() { py -c "import json,sys; t=sys.stdin.read(); sys.stdout.write(json.loads(t)['reason'] if t.strip() else '(allowed)')"; }
+echo '{"active":true,"until_done":true,"units":[{"id":4,"title":"no status at all"}]}' > "$R"; out=$(run | reason)
+case "$out" in *"#4 no status at all [pending]"*) echo "PASS block: a unit with no status counts as pending and is named so";; *) echo "FAIL no-status unit: $out"; fail=1;; esac
+T45=$(printf 'a%.0s' $(seq 1 45)); echo "{\"active\":true,\"until_done\":true,\"units\":[{\"id\":1,\"title\":\"$T45\",\"status\":\"fail\"},{\"id\":2,\"status\":\"pending\"},{\"id\":3,\"status\":\"pending\"},{\"id\":4,\"status\":\"pending\"},{\"id\":5,\"status\":\"pending\"},{\"id\":6,\"status\":\"pending\"},{\"id\":7,\"title\":\"seventh\",\"status\":\"pending\"}]}" > "$R"; out=$(run | reason)
+case "$out" in *"#1 $(printf 'a%.0s' $(seq 1 40)) [fail]"*"#6  [pending]"*) case "$out" in *seventh*|*"#7"*|*"$T45"*) echo "FAIL reason not cut: $out"; fail=1;; *) echo "PASS block: a title is cut at 40 characters, the reason names the first 6 open units, not the 7th";; esac;; *) echo "FAIL long reason: $out"; fail=1;; esac
+bgj() { printf '{"hook_event_name":"Stop","session_id":"s","cwd":"%s","stop_hook_active":false,"background_tasks":%s}' "$PW" "$1" | CLAUDE_PROJECT_DIR="$PW" py "$H/until-done.py"; }
+for bt in '[{"id":"b1"}]|allow|a background task with no status counts as running' '[{"status":"RUNNING"}]|allow|the status is read in any case' '[{"status":"queued"},{"status":"done"}]|allow|one queued task among finished ones' '{"status":"running"}|block|background_tasks that is an object, not a list' '["running"]|block|entries that are strings, not objects' '[]|block|an empty list'; do
+  echo "$CMD" > "$R"; out=$(bgj "${bt%%|*}"); w=${bt#*|}; w=${w%%|*}; l=${bt##*|}
+  if [ "$w" = allow ]; then [ -z "$out" ] && echo "PASS allow: running command unit, $l" || { echo "FAIL expected allow: $l -> $out"; fail=1; }
+  else [ -n "$out" ] && echo "PASS block: running command unit, $l" || { echo "FAIL expected block: $l"; fail=1; }; fi
+done
+# a units value the gate cannot list (null, or an entry that is not an object) must not skip the owner's check: with `check: false`
+# these block exactly as "units": [] does (they crashed into the fail-open path, so the failing check never ran)
+printf -- '---\ncheck: false\n---\n' > "$D/proj/.claude/smartuse.local.md"
+for u in '[]' 'null' '["junk",{"id":2,"status":"pass"}]'; do echo "{\"active\":true,\"until_done\":true,\"units\":$u}" > "$R"; expect block "units $u with a failing adapter check: the check still runs"; done
+echo '{"active":true,"until_done":true,"units":["junk",{"id":3,"title":"real","status":"pending"}]}' > "$R"; out=$(run | reason)
+case "$out" in *"#3 real [pending]"*) echo "PASS block: an entry that is not an object is skipped, the real pending unit is named";; *) echo "FAIL junk entry: $out"; fail=1;; esac
+rm -f "$D/proj/.claude/smartuse.local.md"
 [ $fail = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

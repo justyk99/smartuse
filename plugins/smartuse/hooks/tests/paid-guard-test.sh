@@ -845,9 +845,12 @@ if [ -n "$OUT" ]; then case "$OUT" in *"$T_RO"*) ok "an unwritable counter -> de
   endrule "... r2/r7: the unwritable-counter reason is one ASCII line, ends Nothing was spent. [rule paid], and does not send the owner to smartuse.local.md" noadapter
 elif [ "$(id -u 2>/dev/null)" = 0 ]; then skip "an unwritable counter: skipped (root ignores read-only)"; else ko "an unwritable counter let the call through: '$OUT' '$ERR'"; fi
 chmod u+w "$P" "$R" 2>/dev/null
+if [ "$(id -u 2>/dev/null)" = 0 ]; then skip "... nothing counted and the retry: skipped (root ignores read-only, so the call above ran and counted)"
+else
 [ "$(used)" = 1 ] && [ ! -e "$P/paid.toolu_w2.done" ] && ok "... nothing counted (used 1) and the claim marker released" || ko "after the unwritable deny: used $(used), $(ls "$P")"
 allow "writable again: the same call passes" 'python render.py --n 1' toolu_w2
 [ "$(used)" = 2 ] && ok "... used 2" || ko "used after the retry: $(used)"
+fi
 
 # ===== 11. the lock around the read-modify-write: held -> deny (fail closed); stale -> taken over; parallel calls cannot both pass the cap
 fresh; mkpaid; adapter 'paid: render.py x 10, cap RM5, test ok\n'; mkdir -p "$P"; : > "$P/paid-runs.lock"

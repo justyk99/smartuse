@@ -3,7 +3,8 @@
 Deterministic, 0 model tokens, no network, stdlib only.
 
 Hook (stdin = the event JSON; prints nothing; exit 0 always): SessionStart · UserPromptSubmit · PreToolUse · PostToolUse ·
-PostToolUseFailure (treated as PostToolUse) · SubagentStart · SubagentStop · Notification (idle_prompt | permission_prompt) · Stop · SessionEnd. Every event updates
+PostToolUseFailure (treated as PostToolUse) · SubagentStart · SubagentStop · Notification (idle_prompt | permission_prompt) · Stop · StopFailure ·
+Interrupt · SessionEnd. Every event updates
 ~/.claude/smartuse/projects/<key>/status.json (same state dir as ledger.py and until-done.py; atomic tmp + os.replace — on
 Windows the replace is retried 5 x 20 ms while another reader holds the file, then the tmp file is dropped, never an error).
 <key> is the repo's full resolved path with every character outside [A-Za-z0-9._-] replaced by "-" and a leading "-"
@@ -13,14 +14,18 @@ the line and the Stop rule below) read, in that keyed dir only: the 0.3.0 dir ke
 name>/, is shared by every repo of that name and is never used, even while the keyed dir does not exist. The file holds:
   session_id · started (first event of the session) · updated (every event) · source (SessionStart's source) ·
   turn (UserPromptSubmit count) · prompt_at (the time of the last UserPromptSubmit) ·
-  turn_ended (Stop sets it; UserPromptSubmit / PreToolUse / PostToolUse clear it) ·
-  waiting_since (when the wait on the human began: Stop, idle_prompt or permission_prompt; cleared when work resumes) ·
+  turn_ended (Stop, StopFailure and Interrupt set it; UserPromptSubmit / PreToolUse / PostToolUse clear it, except a main-thread PostToolUse /
+  PostToolUseFailure that lands after the turn's end: late, it leaves turn_ended, waiting_since and notification as they are) ·
+  turn_end_reason (1.0.9: why the turn ended when it was not a Stop: "api error: <error>" (StopFailure, `error` as Claude Code sends it,
+  e.g. rate_limit) or "interrupted: <reason>" (Interrupt: stop | permission_denied | rewind | other); a field that is missing or not a
+  string leaves just "api error" / "interrupted"; Stop and every resume of the work set it back to null) ·
+  waiting_since (when the wait on the human began: Stop, StopFailure, Interrupt, idle_prompt or permission_prompt; cleared when work resumes) ·
   tool_calls (this turn, reset on UserPromptSubmit) · tool_running {name, tool_use_id, since} (PreToolUse sets, any
   PostToolUse / PostToolUseFailure clears) · done (the last 32 tool_use_ids a PostToolUse / PostToolUseFailure saw; UserPromptSubmit
   empties it: the tool-event handlers run in the background, so a PreToolUse whose id is in `done` landed after its own "after"
   and is counted but does not set tool_running) · last_tool {name, at} · agents {agent_id: {type, since}} (SubagentStart adds, SubagentStop removes;
   entries older than 3 h are ignored when rendering) · agents_done · notification (idle_prompt | permission_prompt | null;
-  Notification sets, UserPromptSubmit / PreToolUse / PostToolUse / Stop clear) · ended + end_reason (SessionEnd).
+  Notification sets, UserPromptSubmit / PreToolUse / PostToolUse / Stop / StopFailure / Interrupt clear) · ended + end_reason (SessionEnd).
 SessionStart resets the file for the new session (counters at 0) — except source "compact" of the same session, which
 keeps the state (an agent may be mid-flight). Since 1.0.5 (m1) each session also has its own file beside it, status-<first 12 characters of
 its id>.json: an event continues its own session's file, and status.json is written as before with the same state, so it holds the last
@@ -33,6 +38,14 @@ An event of a session that has no file of its own yet starts fresh when status.j
 A SessionEnd of another session never overwrites the live one. Stop sets turn_ended unless the until-done gate will
 refuse the stop (active until_done run with units pending / running / fail, no needs_human, blocks < max_blocks;
 stop_hook_active plays no part, the gate ignores it too) — then the turn continues and the line stays "working".
+1.0.9: Stop does not run when a turn ends on an API error (StopFailure runs instead) or on an interrupt such as Esc (Interrupt runs);
+before, the line then kept saying "working" and later "stalled?". Both now end the turn the way Stop does (tool_running and
+notification cleared, turn_ended set, waiting_since kept or set; agents still listed stay, as on Stop: SubagentStop or the 3 h rule
+removes them) and record turn_end_reason. Neither can be refused, so the until-done gate plays no part: the turn really ended. Claude
+Code ignores both events' output and exit code. Like SessionEnd, a StopFailure or Interrupt of another session never overwrites the
+live one: it updates that session's own file only (and nothing when it has none). Interrupt needs Claude Code 2.1.335; the plugin
+supports 2.1.332, and an older Claude Code ignores an event it does not know in the plugin hooks file with a warning in its debug log
+while the rest loads (measured for PreSkillShellCommand on 2.1.331 and 2.1.300, docs/REFERENCE.md): there an Esc still leaves "working".
 Parallel tool calls share one tool_running slot (the latest PreToolUse wins); the counters are best-effort under a lock.
 
 The wait gate's outcome (wait.json, written by wait-gate.py at every Stop that finds a hand-off open; see docs/notes/one-session-design.md,
@@ -47,7 +60,7 @@ Render (no model tokens):
   --line                 one line, first rule wins: NEEDS YOU (routing.json needs_human) · session ended · waiting on you:
                          permission prompt · working · waiting on agent · working · <tool> running · STOPPED / waiting on <what>
                          (turn ended or idle_prompt, and a current wait.json says so) · waiting on you (turn ended,
-                         idle_prompt, or no prompt yet) · working · last <tool> (prefixed "stalled? " + "no activity <ago>" after SMARTUSE_STALL_MIN
+                         idle_prompt, or no prompt yet; 1.0.9: after a StopFailure or Interrupt it ends " · <turn_end_reason>") · working · last <tool> (prefixed "stalled? " + "no activity <ago>" after SMARTUSE_STALL_MIN
                          minutes, default 5, without any event). Then "· step <id>/<n> <tier>·<model> "<title>"" when
                          routing.json has a running unit and "· loop block <blocks>/<max>" in an until-done run.
                          Then " · squeezed N× (last HH:MM)" while the session has been compacted (SessionStart source "compact" of the
@@ -65,6 +78,7 @@ Render (no model tokens):
   --statusline           for ~/.claude/settings.json statusLine: reads Claude Code's status JSON on stdin and prints
                          "[<model>] ctx <used>% · $<cost> · <line without the smartuse prefix>".
   --subagent-statusline  for the plugin's subagentStatusLine: one JSON line per task {"id", "content"}.
+                         (1.0.9: the plugin no longer ships that setting; Claude Code removed it in 2.1.323. Kept for a user's own copy.)
 Windows: Git Bash converts POSIX paths in arguments and environment variables for a Windows program, never inside the JSON on
 stdin, so a "cwd" taken from it goes through native_path() ("/c/Users/x" -> "C:/Users/x"); stdin is read as bytes and decoded
 as UTF-8 (Windows Python would decode a pipe in the ANSI code page and raise on the first non-ASCII byte, losing the event);
@@ -81,7 +95,8 @@ import json, os, sys, re, time, datetime, pathlib, posixpath, stat
 
 HOME = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))   # HOME first: on Windows expanduser("~") reads USERPROFILE and ignores HOME (the tests and users who set HOME need it)
 EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop",
-          "Notification", "Stop", "SessionEnd"}
+          "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd"}
+TURN_ENDS = ("StopFailure", "Interrupt")   # 1.0.9: a turn that ends without Stop (an API error, an interrupt); neither can be refused
 WAITS = ("idle_prompt", "permission_prompt")
 DONE_KEEP = 32   # finished tool_use_ids kept in status.json (`done`)
 # The rule names bash-guard.py knows (its RULE_NAMES), copied here because hooks never import each other. This copy MUST match
@@ -465,7 +480,7 @@ def rules_off(cfg):
 def fresh(sid, now):
     return {"session_id": sid, "started": iso(now), "updated": iso(now), "source": None, "turn": 0, "prompt_at": None, "turn_ended": False,
             "waiting_since": None, "tool_calls": 0, "tool_running": None, "last_tool": None, "agents": {},
-            "agents_done": 0, "notification": None, "ended": False, "end_reason": None, "done": []}
+            "agents_done": 0, "notification": None, "ended": False, "end_reason": None, "done": [], "turn_end_reason": None}
 
 
 def live_agents(st, now):
@@ -514,6 +529,15 @@ def resume(st):
     st["turn_ended"] = False
     st["waiting_since"] = None
     st["notification"] = None
+    st["turn_end_reason"] = None
+
+
+def turn_end_reason(ev, data):
+    """1.0.9: why a turn ended without Stop. StopFailure -> "api error: <error>", Interrupt -> "interrupted: <reason>"; a field that is
+    missing, empty or not a string leaves the bare words (the input is never trusted to be well formed)."""
+    word, v = ("api error", data.get("error")) if ev == "StopFailure" else ("interrupted", data.get("reason"))
+    v = oneline(v, 40) if isinstance(v, str) else ""
+    return f"{word}: {v}" if v else word
 
 
 def apply(st, ev, data, now, sdir):
@@ -528,8 +552,8 @@ def apply(st, ev, data, now, sdir):
         st["source"] = data.get("source")
         st["config"] = config_now()
     elif st is None or st.get("session_id") != sid:
-        if ev == "SessionEnd" and st is not None:
-            return None   # a dying session never overwrites the live one
+        if (ev == "SessionEnd" or ev in TURN_ENDS) and st is not None:
+            return None   # a dying session never overwrites the live one; nor does another session's turn end (1.0.9)
         st = fresh(sid, now)   # hooks installed mid-session, or another session in this repo: last writer wins
     st["updated"] = iso(now)
     if ev == "UserPromptSubmit":
@@ -553,7 +577,8 @@ def apply(st, ev, data, now, sdir):
         st["tool_running"] = None
         if data.get("tool_use_id"):
             st["done"] = (done_ids(st) + [data["tool_use_id"]])[-DONE_KEEP:]
-        resume(st)
+        if not (st.get("turn_ended") and not data.get("agent_id")):   # a main-thread "after" that lands after Stop (the handler runs in the background) is late: it must not reopen the turn
+            resume(st)
     elif ev == "SubagentStart":
         agents = live_agents(st, now)
         agents[str(data.get("agent_id") or f"agent-{int(now.timestamp())}")] = {"type": data.get("agent_type") or "agent", "since": iso(now)}
@@ -571,9 +596,16 @@ def apply(st, ev, data, now, sdir):
     elif ev == "Stop":
         st["tool_running"] = None
         st["notification"] = None
+        st["turn_end_reason"] = None
         if not gate_will_block(sdir):
             st["turn_ended"] = True
             st["waiting_since"] = st.get("waiting_since") or iso(now)
+    elif ev in TURN_ENDS:   # 1.0.9: Stop does not run after an API error or an interrupt; the turn ended all the same, and no gate can refuse it
+        st["tool_running"] = None
+        st["notification"] = None
+        st["turn_ended"] = True
+        st["waiting_since"] = st.get("waiting_since") or iso(now)
+        st["turn_end_reason"] = turn_end_reason(ev, data)
     elif ev == "SessionEnd":
         st["ended"] = True
         st["end_reason"] = data.get("reason")
@@ -606,7 +638,7 @@ def on_event():
             if st is not None:
                 if own_path:
                     write_json(own_path, st)   # m1: this session's own state, whoever else writes in this repo
-                if not (own is not None and ev == "SessionEnd" and shared is not None and shared.get("session_id") != sid):   # a dying session never overwrites the live one
+                if not (own is not None and (ev == "SessionEnd" or ev in TURN_ENDS) and shared is not None and shared.get("session_id") != sid):   # a dying session never overwrites the live one; nor does another session's turn end (1.0.9)
                     write_json(path, st)
                 if ev == "SessionStart":
                     prune_sessions(sdir, now.timestamp())
@@ -960,6 +992,9 @@ def render(sdir, now=None, name=None, project=None, sid=None):
                 state, body = "waiting_on_handoff", f"waiting on {what or 'the hand-off'} · watcher armed" + (f" {armed}" if armed else "")
             else:
                 state, body = "waiting_on_you", f"waiting on you · {since(st.get('waiting_since') or st.get('updated'), now)}"
+                why = st.get("turn_end_reason")
+                if st.get("turn_ended") and isinstance(why, str) and why.strip():   # 1.0.9: a turn ended by StopFailure / Interrupt says why; after a Stop the line is as before
+                    body += " · " + oneline(why, 60)
         elif not to_int(st.get("turn")) and not calls and not lt:
             state, body = "waiting_on_you", f"waiting on you · no prompt yet · {since(st.get('started') or st.get('updated'), now)}"
         else:

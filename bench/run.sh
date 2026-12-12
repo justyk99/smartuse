@@ -9,7 +9,7 @@ PY="$HERE/../plugins/smartuse/hooks/py.sh"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --plugin-dir) PLUGIN_DIR=$(cd "$2" && pwd); shift 2 ;;
+    --plugin-dir) [ $# -ge 2 ] || { echo "--plugin-dir needs a path" >&2; exit 2; }; PLUGIN_DIR=$(cd "$2" && pwd); shift 2 ;;
     -h|--help) echo "usage: run.sh [--plugin-dir <path>]"; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac

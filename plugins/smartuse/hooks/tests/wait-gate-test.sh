@@ -1027,6 +1027,13 @@ r=$(py "$D/chk.py" scope "$M" "$D/t/incident.jsonl" </dev/null); [ "$r" = ok ] &
 KEEP=1; want_pass "SECOND STOP in the same scope -> pass (blocked once, never a trap)" incident
 wj "after the second Stop the state is stopped: the session chose to stop, the status line says so" "d['state']=='stopped' and d['watcher']['state']=='stopped'"
 want_pass "a third Stop is as quiet" incident; KEEP=""
+# 1.0.9: the "blocked once" marker cannot be written (the state folder's path is a file): no marker, no "once", so the gate fails
+# open on every Stop instead of blocking every one (a trap the session could never leave)
+rm -rf "$P"; mkdir -p "$(dirname "$P")"; : > "$P"
+KEEP=1; want_pass "1.0.9 state folder not writable (its path is a file): the incident passes, the gate cannot remember a block" incident
+want_pass "1.0.9 ... and the next Stop in the same scope passes too (never a block on every Stop)" incident; KEEP=""
+[ -f "$P" ] && [ -z "$(cat "$P")" ] && ok "1.0.9 the file in the state folder's place is left as it was" || ko "1.0.9 the file at $P was changed"
+rm -f "$P"
 want_block "a new human prompt is a new scope: scope_a (one prompt, one hand-off) blocks" scope_a "send_message to session_TEST0001"
 KEEP=1; want_block "... scope_b (a second prompt, a second hand-off) blocks once more" scope_b "send_message to session_TEST0001"
 want_pass "... and then the second Stop of scope_b passes"  scope_b; KEEP=""

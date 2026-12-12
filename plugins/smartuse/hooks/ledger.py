@@ -73,6 +73,8 @@ Windows:     Git Bash converts POSIX paths in arguments and environment variable
              JSON, so every path taken from the JSON goes through native_path() ("/c/Users/x" -> "C:/Users/x"); stdin is read as
              bytes and decoded as UTF-8 (Windows Python would decode a pipe in the ANSI code page and raise on the first non-ASCII
              byte, losing the receipt); the reports print UTF-8 whatever the console code page (stdout is reconfigured in main()).
+Lock:        every read-modify-write of routing.json (attach_to_step, --put routing.json, --unit, --run, and the until-done
+             gate's block counter) runs under RoutingLock (routing.json.lock), so concurrent writers keep each other's fields.
 Never blocks a turn. As a hook, any error -> exit 0 silently (a receipt must never stop the work). The State commands are
 the exception: they are run by a skill, not by Claude Code, and a refusal exits 1 so the skill knows nothing was written.
 """
@@ -116,6 +118,16 @@ def native_path(p):
     return p
 
 
+def count(v):
+    """A usage counter as an int: missing or null -> 0, a number or a numeric string -> int; anything else (text such as "n/a",
+    true, a list, NaN) raises, and sum_usage skips that row."""
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ValueError(f"not a count: {v!r}")
+    return int(v)
+
+
 def sum_usage(transcript, since=None):
     """Per-model token totals from assistant records with message.usage, optionally only after `since`.
     Records that share one message id are partial views of the same API call (streamed content blocks / parallel
@@ -124,29 +136,31 @@ def sum_usage(transcript, since=None):
     try:
         with open(transcript, encoding="utf-8", errors="ignore") as fh:
             for line in fh:
-                try:
+                try:   # one bad row (not an object, a message or usage that is not an object, a counter that is not a number) is skipped, never the rest of the file
                     r = json.loads(line)
+                    if not isinstance(r, dict) or r.get("type") != "assistant":
+                        continue
+                    m = r.get("message") or {}
+                    u = (m.get("usage") or {}) if isinstance(m, dict) else None
+                    if not isinstance(u, dict) or not u:
+                        continue
+                    if since:
+                        t = parse_ts(r.get("timestamp") or "")
+                        if t and t < since:
+                            continue
+                    vals = {"input": count(u.get("input_tokens")), "output": count(u.get("output_tokens")),
+                            "cache_read": count(u.get("cache_read_input_tokens")), "cache_create": count(u.get("cache_creation_input_tokens"))}
+                    mid = m.get("id") or f"_{len(order)}"
+                    if not isinstance(mid, str):
+                        mid = json.dumps(mid, sort_keys=True)
+                    cur = per_id.get(mid)
+                    if cur is None:
+                        per_id[mid] = {"model": str(m.get("model") or "unknown"), **vals}; order.append(mid)
+                    else:
+                        for k, v in vals.items():
+                            cur[k] = max(cur[k], v)
                 except Exception:
                     continue
-                if r.get("type") != "assistant":
-                    continue
-                m = r.get("message") or {}
-                u = m.get("usage") or {}
-                if not u:
-                    continue
-                if since:
-                    t = parse_ts(r.get("timestamp") or "")
-                    if t and t < since:
-                        continue
-                mid = m.get("id") or f"_{len(order)}"
-                cur = per_id.get(mid)
-                vals = {"input": int(u.get("input_tokens") or 0), "output": int(u.get("output_tokens") or 0),
-                        "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_create": int(u.get("cache_creation_input_tokens") or 0)}
-                if cur is None:
-                    per_id[mid] = {"model": m.get("model") or "unknown", **vals}; order.append(mid)
-                else:
-                    for k, v in vals.items():
-                        cur[k] = max(cur[k], v)
     except Exception:
         pass
     totals, turns = {}, 0
@@ -156,6 +170,24 @@ def sum_usage(transcript, since=None):
         for k in ("input", "output", "cache_read", "cache_create"):
             d[k] += c[k]
         d["calls"] += 1; turns += 1
+    return totals, turns
+
+
+def sum_session(tp, since=None):
+    """sum_usage over a session: its transcript plus every <session>/subagents/agent-*.jsonl next to it (a forked skill or a
+    subagent spends its tokens there, not in the main transcript). on_stop and --recompute both count this way."""
+    totals, turns = sum_usage(tp, since)
+    try:
+        sub = pathlib.Path(tp).with_suffix("") / "subagents"
+        for af in sorted(sub.glob("agent-*.jsonl")) if sub.is_dir() else []:
+            t2, n2 = sum_usage(str(af), since)
+            for model, d2 in t2.items():
+                d = totals.setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_create": 0, "calls": 0})
+                for k in d2:
+                    d[k] += d2[k]
+            turns += n2
+    except Exception:
+        pass
     return totals, turns
 
 
@@ -202,27 +234,79 @@ def write_json(path, obj):
     return False
 
 
+LOCK_WAIT = 2.0    # seconds a routing.json writer waits for the lock before it writes unlocked (as before 1.0.9)
+LOCK_STALE = 10.0  # a lock file older than this was left by a writer that died: it is removed
+
+
+class RoutingLock:
+    """Advisory lock around a read-modify-write of routing.json: `<file>.lock`, created with O_CREAT|O_EXCL (atomic on POSIX and
+    Windows). The SubagentStop receipt (ledger.py attach_to_step), the until-done gate's block counter and the skills' --put /
+    --unit / --run all take it, so two writers no longer drop each other's fields (two agents of one step ending together, or a
+    receipt landing while the gate ran a long check). Held for milliseconds. Not taken within LOCK_WAIT, or not creatable (a
+    read-only dir): the caller goes on unlocked, a hook never waits longer and never fails on it. The same class is in
+    until-done.py and ledger.py (each hook is one file)."""
+    def __init__(self, path):
+        self.lock = path.with_name(path.name + ".lock")
+        self.held = False
+
+    def __enter__(self):
+        end = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, str(os.getpid()).encode())
+                finally:
+                    os.close(fd)
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.lock.stat().st_mtime > LOCK_STALE:
+                        self.lock.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= end:
+                    return self
+                time.sleep(0.02)
+            except OSError:
+                return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            try:
+                self.lock.unlink()
+            except OSError:
+                pass
+            self.held = False
+        return False
+
+
 def safe_name(s):
     return "".join(c if c.isalnum() or c in "-_." else "-" for c in str(s or ""))[:80] or "run"
 
 
 def archive_run(sdir, p):
-    """run-plan closed: keep its routing.json (the receipt per plan step) under runs/ so /smartuse:receipts can show it later."""
+    """run-plan closed: keep its routing.json (the receipt per plan step) under runs/ so /smartuse:receipts can show it later.
+    Returns the archive's file name when it was written, else None."""
     routing = sdir / "routing.json"
     if p.get("skill") != "run-plan" or not routing.exists():
-        return
+        return None
     try:
         r = json.loads(routing.read_text(encoding="utf-8"))
     except Exception:
-        return
+        return None
     runs = sdir / "runs"; runs.mkdir(exist_ok=True)
     r.setdefault("closed_at", iso_now()); r["active"] = False
-    write_json(runs / f"{safe_name(r.get('started_at') or p.get('started_at'))}_{safe_name(r.get('task') or p.get('task'))}.json", r)
+    name = f"{safe_name(r.get('started_at') or p.get('started_at'))}_{safe_name(r.get('task') or p.get('task'))}.json"
+    written = write_json(runs / name, r)
     for marker in sdir.glob("receipt.*.done"):   # the run's per-agent claim markers go with it
         try:
             marker.unlink()
         except Exception:
             pass
+    return name if written else None
 
 
 def fit_key(full, base, nt):
@@ -369,20 +453,7 @@ def on_stop(data):
         since = now0 - datetime.timedelta(minutes=15)
         p["notes"] = (p.get("notes") or "") + " [started_at was in the future; window = last 15 min]"
     tp = native_path(data.get("transcript_path") or "")
-    totals, turns = sum_usage(tp, since)
-    # A forked skill (context: fork) or a subagent spends its tokens in <session>/subagents/agent-*.jsonl, not in the
-    # main transcript: add every subagent file of this session that has usage after started_at.
-    try:
-        sub = pathlib.Path(tp).with_suffix("") / "subagents"
-        for af in sorted(sub.glob("agent-*.jsonl")) if sub.is_dir() else []:
-            t2, n2 = sum_usage(str(af), since)
-            for model, d2 in t2.items():
-                d = totals.setdefault(model, {"input": 0, "output": 0, "cache_read": 0, "cache_create": 0, "calls": 0})
-                for k in d2:
-                    d[k] += d2[k]
-            turns += n2
-    except Exception:
-        pass
+    totals, turns = sum_session(tp, since)   # the main transcript + this session's subagents/agent-*.jsonl after started_at
     f = flat(totals)
     now = datetime.datetime.now(datetime.timezone.utc)
     rec = {
@@ -393,7 +464,7 @@ def on_stop(data):
         "skill": p.get("skill"),
         "task": p.get("task"),
         "mode": p.get("mode"),
-        "started_at": since.strftime("%Y-%m-%dT%H:%M:%SZ") if since else None,
+        "started_at": since.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if since else None,   # an offset (+08:00) is converted, never relabelled Z
         "duration_s": max(0, int((now - since).total_seconds())) if since else None,
         "assistant_calls": turns,
         "tokens": totals,
@@ -403,31 +474,41 @@ def on_stop(data):
         "corrections": p.get("corrections"),
         "notes": p.get("notes"),
     }
+    dup = False
     if LEDGER.exists():
         try:
             last = json.loads(LEDGER.read_text(encoding="utf-8").splitlines()[-1])
-            if last.get("session_id") == rec["session_id"] and last.get("task") == rec["task"] and abs((parse_ts(last["ts"]) - now).total_seconds()) < 60:
-                pending.unlink(missing_ok=True)
-                return
+            dup = (last.get("session_id") == rec["session_id"] and last.get("task") == rec["task"] and last.get("skill") == rec["skill"]
+                   and abs((parse_ts(last["ts"]) - now).total_seconds()) < 60)
         except Exception:
             pass
-    append(LEDGER, rec)
-    pending.unlink(missing_ok=True)
     try:
-        archive_run(sdir, p)
+        name = archive_run(sdir, p)   # a duplicate line is not written, but a run-plan close is still archived
     except Exception:
-        pass
+        name = None
+    if not dup:
+        if name:
+            rec["archive"] = name     # the archive's own file name: --view finds it even when started_at was written another way
+        append(LEDGER, rec)
+    pending.unlink(missing_ok=True)
 
 
 def attach_to_step(sdir, rec):
     """One receipt per plan step: the agent's tokens land on the unit that run-plan marked "running" in routing.json.
-    Exactly one running unit -> attach; none or several -> the receipt line stays unattached (never guess)."""
+    Exactly one running unit -> attach; none or several -> the receipt line stays unattached (never guess).
+    The read, the sums and the write happen under RoutingLock, so agents that end together all count."""
     routing = sdir / "routing.json"
+    with RoutingLock(routing):
+        return _attach(routing, rec)
+
+
+def _attach(routing, rec):
     try:
         r = json.loads(routing.read_text(encoding="utf-8"))
     except Exception:
         return None
-    running = [u for u in r.get("units", []) if u.get("status") == "running"]
+    units = r.get("units") if isinstance(r, dict) else None   # null, or an entry that is not an object, no longer fails the whole attach
+    running = [u for u in (units if isinstance(units, list) else []) if isinstance(u, dict) and u.get("status") == "running"]
     if len(running) != 1:
         return None
     u = running[0]
@@ -442,9 +523,7 @@ def attach_to_step(sdir, rec):
         for k in ("calls", "input", "output"):
             t[k] = int(t.get(k) or 0) + int(d.get(k) or 0)
     u["agent_by_model"] = bm
-    try:
-        write_json(routing, r)
-    except Exception:
+    if not write_json(routing, r):
         return None
     return u.get("id")
 
@@ -664,8 +743,8 @@ def run_block(path, r, legacy=False, project_name=""):
     yield "| # | step | tier | model | override | outcome | esc | verify | calls | in | out | check |"
     yield "|---|---|---|---|---|---|---|---|---|---|---|---|"
     for u in units:
-        ov = u.get("override") or {}
-        ov_s = f"{ov.get('from')}→{ov.get('to')}" if ov else ""
+        ov = u.get("override")
+        ov_s = f"{ov.get('from')}→{ov.get('to')}" if isinstance(ov, dict) and ov else ((ov if isinstance(ov, str) else json.dumps(ov, ensure_ascii=False))[:30] if ov else "")   # an override typed as text (or a list) is shown as it is
         ai, ao = int(u.get("agent_input") or 0), int(u.get("agent_output") or 0)
         yield (f"| {u.get('id')} | {str(u.get('title') or '')[:36]} | {u.get('tier') or ''} | {u.get('model') or ''} | {ov_s} | "
                f"{u.get('status') or u.get('outcome') or 'pending'} | {'yes' if u.get('escalated') else ''} | {u.get('verify') or ''} | "
@@ -782,8 +861,17 @@ def net_or_device(pp):
     return t.startswith("//") or "/??/" in t or "//?/" in t or "//./" in t or "GLOBALROOT" in t.upper()
 
 
+def line_archive(r):
+    """The archive file name of a run-plan ledger line: the name the Stop hook recorded on it ("archive"), else, for a line written
+    before it recorded one or holding one that is not a plain file name, archive_name() of the line (its started_at and task)."""
+    name = r.get("archive")
+    if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}\.json", name):
+        return name
+    return archive_name(r)
+
+
 def view_steps(r):
-    """A run-plan ledger line -> (the archived run, its path), else (None, None): the run's own archive only, runs/<started_at>_<task>.json
+    """A run-plan ledger line -> (the archived run, its path), else (None, None): the run's own archive only, runs/<line_archive(r)>
     in the state folder the key rule gives for the line's project_path. A project_path that is not an absolute path, holds `..`, or is a
     share or device path (net_or_device: refused by its text, no file system call)
     is never used; nothing is created; a file that is missing or unreadable is None. Never raises."""
@@ -791,7 +879,7 @@ def view_steps(r):
         pp = r.get("project_path")
         if not isinstance(pp, str) or net_or_device(pp) or not os.path.isabs(pp) or ".." in pathlib.PurePath(pp).parts:
             return None, None
-        path = state_dir(pathlib.Path(pp)) / "runs" / archive_name(r)
+        path = state_dir(pathlib.Path(pp)) / "runs" / line_archive(r)
         return read_run(path), path
     except Exception:
         return None, None
@@ -852,7 +940,7 @@ def view(args):
             continue
         run, path = view_steps(r)
         out.append("")
-        out += view_block(path, run) if run is not None else [f"steps: not kept ({archive_name(r)})"]
+        out += view_block(path, run) if run is not None else [f"steps: not kept ({line_archive(r)})"]
     cur_path = state_dir(cli_project()) / "routing.json"
     cur = read_run(cur_path)
     if cur is not None and cur.get("active") and (not word or word in archive_name(cur).lower()):
@@ -879,7 +967,7 @@ def recompute():
         if not since or since > end:
             dur = int(r.get("duration_s") or 0)
             since = end - datetime.timedelta(seconds=dur + 5 if dur > 0 else 15 * 60)
-        totals, turns = sum_usage(hits[0], since); f = flat(totals)
+        totals, turns = sum_session(hits[0], since); f = flat(totals)
         r.update({"tokens": totals, "assistant_calls": turns, "total_input": f["input"] + f["cache_read"] + f["cache_create"], "total_output": f["output"], "recomputed": iso_now()})
         changed += 1
     LEDGER.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in rows), encoding="utf-8")
@@ -996,21 +1084,22 @@ def put(args):
     if not isinstance(obj, dict):
         return refuse("put", f"{name} must be one JSON object {{…}}, got {type(obj).__name__}")
     path = state_dir(cli_project(), create=True) / name
-    if name == "routing.json":
-        units = obj.get("units", [])
-        if not isinstance(units, list) or not all(isinstance(u, dict) for u in units):
-            return refuse("put", '"units" must be a list of objects, one per plan step')
-        ids = [str(u.get("id")) for u in units if u.get("id") is not None]
-        dup = sorted({i for i in ids if ids.count(i) > 1})
-        if dup:
-            return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
-        old = read_run(path)
-        same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
-        ignored, dropped = keep_hook_fields(obj, units, old, same)
-    else:
-        ignored, dropped = [], []
-    if not write_json(path, obj):
-        return refuse("put", f"cannot write {path.as_posix()}")
+    with RoutingLock(path):   # routing.json: a receipt can't land between the read of the stored run and the write (pending.json takes its own lock, harmlessly)
+        if name == "routing.json":
+            units = obj.get("units", [])
+            if not isinstance(units, list) or not all(isinstance(u, dict) for u in units):
+                return refuse("put", '"units" must be a list of objects, one per plan step')
+            ids = [str(u.get("id")) for u in units if u.get("id") is not None]
+            dup = sorted({i for i in ids if ids.count(i) > 1})
+            if dup:
+                return refuse("put", f"unit id {', '.join(dup)} appears twice — --unit <id> must name one step")
+            old = read_run(path)
+            same = old is not None and (old.get("task"), old.get("started_at")) == (obj.get("task"), obj.get("started_at"))
+            ignored, dropped = keep_hook_fields(obj, units, old, same)
+        else:
+            ignored, dropped = [], []
+        if not write_json(path, obj):
+            return refuse("put", f"cannot write {path.as_posix()}")
     parts = []
     for word, names in (("ignored", ignored), ("dropped", dropped)):
         if names:
@@ -1101,6 +1190,11 @@ def set_unit(args):
                                                 for k in UNIT_OWNED})
     if fields is None:
         return rc
+    with RoutingLock(state_dir(cli_project()) / "routing.json"):
+        return _set_unit_locked(uid, fields)
+
+
+def _set_unit_locked(uid, fields):
     path, r, rc = load_routing("unit")
     if r is None:
         return rc
@@ -1123,6 +1217,11 @@ def set_run(args):
     fields, rc = parse_pairs("run", args, owned)
     if fields is None:
         return rc
+    with RoutingLock(state_dir(cli_project()) / "routing.json"):
+        return _set_run_locked(fields)
+
+
+def _set_run_locked(fields):
     path, r, rc = load_routing("run")
     if r is None:
         return rc
@@ -1178,7 +1277,12 @@ def main():
             rc = refuse("view", f"{type(e).__name__}: {e}")
         sys.exit(rc)
     if len(sys.argv) > 1 and sys.argv[1] == "--report":
-        report(int(sys.argv[2]) if len(sys.argv) > 2 else 10)
+        a = sys.argv[2] if len(sys.argv) > 2 else ""
+        if a and not (a.isascii() and a.isdigit()):
+            sys.exit(refuse("report", "N must be a whole number; use --report [N]"))
+        if a and int(a[:9]) < 1:
+            sys.exit(refuse("report", "N must be 1 or more"))
+        report(int(a[:9]) if a else 10)
         return
     try:
         data = stdin_json()

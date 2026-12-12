@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # all.sh — run every smartuse regression suite and print ONE summary line, counted from the suites' PASS lines:
-#   run N · ledger N · until-done N · file-guard N · heartbeat N · ab N · watch N · wait N · fresh N · recall N · paid N · track N
+#   run N · ledger N · until-done N · file-guard N · heartbeat N · ab N · watch N · wait N · fresh N · recall N · paid N · paidfam N · track N
 # run = bash-guard (run.sh) · ledger = ledger + receipts (ledger-test.sh) · until-done = the Stop gate · file-guard ·
 # heartbeat · ab = bench/tests/ab-test.sh (the A/B runner's dry run through fake-claude.sh — spends nothing) ·
 # watch = hooks/watch.py, the background watcher a git push or a file wakes a session through (watch-test.sh) ·

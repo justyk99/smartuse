@@ -222,3 +222,14 @@ allow|||B|||touch src/{a,b,c}/{g,h}/__init__.py
 allow|||B|||touch {a,b,c,d,e,f}/{g,h,i,j,k,l}/x.py
 allow|||B|||mkdir -p src/{a,b,c,d,e,f}/{g,h,i,j,k,l}
 allow|||B|||mkdir -p src/{a,b,c,d}/{x,y}
+# 1.0.9 review round: a newline ends a command (F1), and a download in an earlier pipeline is no pipe-to-shell (F2)
+allow|||B|||git push -u origin feat<NL>gh pr create -f
+allow|||B|||git push<NL>tail -f logs/app.log
+allow|||B|||git push origin main<NL>rm -f /tmp/build.lock
+allow|||B|||python3 -m pytest -q<NL>cat .claude/smartuse.local.md
+allow|||B|||find . -name "*.pub"<NL>ls ~/.ssh/
+allow|||B|||tail -n 20 logs/app.log<NL>ls deploy/secrets/
+allow|||B|||curl -s localhost:3000/health; npm test 2>&1 | node scripts/report.js
+allow|||B|||wget -q https://x/d.csv && cat d.csv | python3 analyze.py
+allow|||B|||pip install pycurl && echo ok | python3 -c "import sys; print(sys.stdin.read())"
+allow|||B|||curl -sf http://localhost:8080/health && npm test 2>&1 | node scripts/report.js
