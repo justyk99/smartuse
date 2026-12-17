@@ -28,7 +28,9 @@
 # 1.0.3 (the "103" cases in track-drive.py): an id-less `Filed:` line binds to this turn's unfiled messages (0 blocks for a reply that carries it, the extras refused, a repeat at a second Stop a no-op) · an id of an ack row or of an earlier turn refused, naming the right id
 # · the reply gist kept at Stop (600 characters a turn, masked, term-checked, shown by --show, searched by --find) · the full Filed grammar at startup and clear only · a message date in the local day.
 # 1.0.3 memory (the "104" cases): a parked idea archives by age · a full record file names the oldest open items and the Update: that frees room · the digest warns from 180 lines · the inbox is one file a month, every reader walks all of them, an old inbox.jsonl is split and kept as inbox.jsonl.migrated · find reads 3 months and says so, find --all all · move copies, verifies, leaves <key>.moved.
-# Pins: hooks.json (24 commands, track on UserPromptSubmit, Stop, SessionStart and PreCompact), the skill, all.sh.
+# 1.0.9 (the "109" cases in track-drive.py, and the --remind block below): a full file takes a new line by moving its oldest closed lines to archive/ (ids never reused, archive first, linked lines last, all-open still refused) · the age of an asked decision in the digest · track.py --remind
+# (one additionalContext line, nothing for g, a slash command, injected text, a peer message, a repo with no track: line; no inbox read; the time printed as INFO) · the left-open list (Open: / Update: O-, open.jsonl, shown first at every source, PreCompact, --list, a background task that ended badly) · a peer message with tag attributes is no owner message.
+# Pins: hooks.json (25 commands, track on UserPromptSubmit twice (the async capture and the blocking --remind), Stop, SessionStart and PreCompact), the skill, all.sh.
 # One temp dir under ${TMPDIR:-/tmp}/smartuse-track.XXXXXX, the only thing removed on exit; temp HOME and USERPROFILE. Every PASS / FAIL line is one check; exit 1 on failure.
 set -u
 H="$(cd "$(dirname "$0")/.." && pwd)"; HOOK="$H/track.py"; T="$H/tests"; ROOT="$(cd "$H/.." && pwd)"
@@ -87,6 +89,31 @@ PB=$(listing "$D/proj"); PB2=$(listing "$D/proj2")
 bad=""
 for e in ups-idea ups-g ups-q ups-slash ups-task ups-agent ups-sub; do fire "$e.json"; silent || bad="$bad $e(rc $RC out '$OUT' err '$ERR')"; done
 [ -z "$bad" ] && ok "UserPromptSubmit through the launcher prints nothing to Claude's context and exits 0 (a prompt, g, a question, a slash command, a task notification, an agent message, a subagent's event)" || ko "prompt events not silent:$bad"
+# 1.0.9 C: `track.py --remind` (the sync UserPromptSubmit entry): one line of additionalContext for a message that will be filed; nothing for g, a slash command, injected text, a peer message, a subagent's event, a repo with no track: line, garbage; it reads no inbox and writes nothing
+fire_remind() { # $1 = an event file -> OUT RC ERR (the launcher's --remind start)
+  OUT=$(bash -p "$H/py.sh" "$HOOK" --remind < "$D/ev/$1" 2>"$D/err"; echo "rc=$?"); RC=${OUT##*rc=}; OUT=${OUT%rc=*}; ERR=$(cat "$D/err")
+}
+PBR=$(listing "$D/proj"); HBR=$(listing "$HOME")
+fire_remind ups-idea.json; R_IDEA=$OUT; R_RC=$RC; R_ERR=$ERR
+fire_remind ups-q.json; R_Q=$OUT
+WANT_R='{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "track: end this reply with one line: Filed: idea|decision asked|task \u2014 <one plain line>, or Filed: none \u2014 ack|question|chat (no id needed)"}}'
+[ "$R_RC" = 0 ] && [ -z "$R_ERR" ] && [ "$(printf '%s' "$R_IDEA" | tr -d '\r\n')" = "$WANT_R" ] && [ "$(printf '%s' "$R_Q" | tr -d '\r\n')" = "$WANT_R" ] && [ "$(printf '%s' "$R_IDEA" | wc -l | tr -d ' ')" -le 1 ] \
+  && ok "--remind through the launcher: a message that will be filed gets one additionalContext line (Filed: idea|decision asked|task, or Filed: none with ack|question|chat; no id needed), exit 0, nothing on stderr" || ko "--remind idea: rc $R_RC out '$R_IDEA' / '$R_Q' err '$R_ERR'"
+bad=""
+for e in ups-g ups-slash ups-task ups-agent ups-sub ups-peer ups-0 ups-0b; do fire_remind "$e.json"; silent || bad="$bad $e(rc $RC out '$OUT' err '$ERR')"; done
+[ -z "$bad" ] && ok "--remind prints nothing for g, a slash command, a task notification, an agent message, a peer message, a subagent's event and a repo with no track: line" || ko "--remind should be silent:$bad"
+fire_remind ups-rg.json
+case "$OUT" in *"Filed: idea|decision asked|task "*) [ "$RC" = 0 ] && [ -z "$ERR" ] && ok "--remind: a bare g speaks when a decision waits for the owner (it may be the answer, as the capture decides)" || ko "--remind g with an asked decision: rc $RC err '$ERR'";; *) ko "--remind g with an asked decision: out '$OUT'";; esac
+bad=""
+for raw in "" "not json {" "[]" "null" '{"hook_event_name":"Stop","cwd":"x"}' '{"hook_event_name":"UserPromptSubmit","prompt":7}'; do
+  OUT=$(printf '%s' "$raw" | CLAUDE_PROJECT_DIR="$PW" bash -p "$H/py.sh" "$HOOK" --remind 2>"$D/err"; echo "rc=$?"); RC=${OUT##*rc=}; OUT=${OUT%rc=*}; ERR=$(cat "$D/err")
+  silent || bad="$bad [$raw](rc $RC out '$OUT' err '$ERR')"
+done
+[ -z "$bad" ] && ok "--remind: garbage, a list, null, an empty stdin, a Stop event, a prompt that is not text: nothing printed, exit 0" || ko "--remind garbage:$bad"
+[ "$(listing "$D/proj")" = "$PBR" ] && [ "$(listing "$HOME")" = "$HBR" ] && ok "--remind wrote nothing, in the repo or under the home folder (it reads no inbox)" || ko "--remind changed a folder: '$HBR' -> '$(listing "$HOME")'"
+t0=$(date +%s%N); for i in 1 2 3 4 5; do bash -p "$H/py.sh" "$HOOK" --remind < "$D/ev/ups-idea.json" >/dev/null 2>&1; done; t1=$(date +%s%N)
+echo "INFO --remind through the launcher, one start with the line printed: $(( (t1 - t0) / 5000000 )) ms (mean of 5, bash + launcher + Python start included)"
+
 WANT=$(printf '%s\n' "M-0001|unfiled|p-yk-1|yk idea: export the report as a PDF" "M-0002|ack|p-yk-6|g" "M-0003|unfiled|p-yk-7|yk: what is open?" "M-0004|ack|p-yk-8|/smartuse:track")
 [ "$(inbox "$SD")" = "$WANT" ] && ok "the inbox holds the idea and the question unfiled, g and the slash command acked, word for word; the task notification, agent message and subagent event are not in it" || ko "inbox after the prompts: '$(inbox "$SD")'"
 fire stop-1.json

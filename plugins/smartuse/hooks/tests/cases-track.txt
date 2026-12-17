@@ -77,6 +77,13 @@ plain|||<bash-input>ls -la</bash-input>|||skip
 plain|||<bash-stdout>yk output</bash-stdout><bash-stderr></bash-stderr>|||skip
 plain|||\s<bash-stderr>yk error|||skip
 plain|||<cross-session-message>yk relayed</cross-session-message>|||skip
+plain|||<cross-session-message from="uds:yk1" from-name="yk-peer">yk hi</cross-session-message>|||skip
+asked|||<cross-session-message from="uds:yk1" from-name="yk-peer">yk hi</cross-session-message>|||skip
+plain|||\s<cross-session-message from="uds:yk1">yk|||skip
+plain|||<task-notification from="yk1">\n<status>failed</status>|||skip
+plain|||<system-reminder from="yk1">yk|||skip
+plain|||<command-message from="yk1">yk</command-message>|||skip
+plain|||yk wrote <cross-session-message from="x"> later in the text|||unfiled
 plain|||<local-command-stderr>yk|||skip
 plain|||yk wrote <bash-input> later in the text|||unfiled
 asked|||<bash-stdout>yk|||skip

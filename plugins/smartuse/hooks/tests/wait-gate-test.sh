@@ -765,6 +765,11 @@ def unknown_turn_not_prompt():
 
 
 @case
+def peer_tag_not_prompt():   # 1.0.9: a message from another session opens `<cross-session-message from=... from-name=...>` (attributes), and its record can say human: the tag alone keeps it from ending the hand-off's scope
+    t = start(); t.send_message(); t.say("Sent."); t.user("<cross-session-message from=\"uds:test\" from-name=\"peer\">hi from another session</cross-session-message>", turnOrigin="human", promptSource="sdk", origin={"kind": "human"}); t.say("Still sent."); return t
+
+
+@case
 def skill_text_not_prompt():   # skill text injected by a slash command: isMeta, and no text marker to give it away (real records start "Base directory for this skill")
     t = start(); t.send_message(); t.say("Sent."); t.meta("Base directory for this skill: /tmp/test/skills/status\n\n# status\nPrint the line."); t.say("Still sent."); return t
 
@@ -1178,6 +1183,7 @@ want_pass "a message from the other session (the builder wrote back) answers the
 want_block "the Stop hook's own feedback (isMeta) is no prompt: the hand-off stays in scope" meta_not_prompt "send_message to session_TEST0001"
 want_block "skill text with no marker, only isMeta (as on real records) is no prompt" skill_text_not_prompt "send_message to session_TEST0001"
 want_block "a <system-reminder> user record is no prompt" system_reminder_not_prompt "send_message to session_TEST0001"
+want_block "1.0.9: a <cross-session-message from=... from-name=...> record (a peer, with human fields) is no prompt" peer_tag_not_prompt "send_message to session_TEST0001"
 want_block "a task notification of an unrelated failed task is no prompt and no answer" notification_not_prompt "send_message to session_TEST0001"
 want_block "... also in the older form (a plain user string, no origin fields)" notification_bare "send_message to session_TEST0001"
 want_block "a compact summary (isCompactSummary) is no prompt" compact_not_prompt "send_message to session_TEST0001"

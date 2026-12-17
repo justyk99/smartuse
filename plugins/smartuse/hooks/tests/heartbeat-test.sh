@@ -607,6 +607,9 @@ for ev in h:
         if tool_hb:
             if hd.get("async") is not True or hd.get("timeout") != 5:
                 bad.append("heartbeat tool handler under %s must be async with timeout 5: %s" % (ev, hd))
+        elif s == "track" and ev == "UserPromptSubmit" and hd.get("command", "").endswith(" --remind"):   # 1.0.9: the filing reminder prints one line of context, so it must be blocking (an async hook's output arrives a turn late)
+            if hd.get("async") or hd.get("timeout") != 5:
+                bad.append("track --remind under UserPromptSubmit must be blocking with timeout 5: %s" % (hd,))
         elif s == "track" and ev == "UserPromptSubmit":   # 0.8.0 P1 (E3): the prompt hook waited over 0.5 s live, so capture runs in the background; track's Stop handler stays blocking
             if hd.get("async") is not True or hd.get("timeout") != 5:
                 bad.append("track handler under UserPromptSubmit must be async with timeout 5: %s" % (hd,))
@@ -1990,7 +1993,7 @@ fi
 # ===== 0.7.9 F1: every hook command of hooks.json starts `bash -p`. `-p` stops the launcher's bash from reading BASH_ENV/ENV, importing exported functions and honouring SHELLOPTS/BASHOPTS; PATH, HOME, POSIXLY_CORRECT and
 # BASH_COMPAT still reach it. The first shell Claude Code starts the command with (Git Bash on Windows; `sh -c` on macOS and Linux, which is bash on macOS and some Linux) still reads what that shell reads, including exported
 # functions and SHELLOPTS where `sh` is bash. The commands of settings.json and the skills keep their text.
-# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (23 or 24 of them: 24 with F2's PreSkillShellCommand entry; 22 and 21 before track.py's two commands of 0.8.0 P3; 20 and 19 before P1); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
+# h2: every handler in the file starts `bash -p "<root>/hooks/py.sh" ` (24 or 25 of them: 25 with F2's PreSkillShellCommand entry and 1.0.9's track --remind; 22 and 21 before track.py's two commands of 0.8.0 P3; 20 and 19 before P1); m-h2: one handler without it is BAD. The positive control (every handler normalised to the form) must be OK.
 ROOT=$(wp "$H/.."); ROOT=${ROOT%/}
 h2check() { py - "$1" <<'PY'
 import json, sys
@@ -2004,8 +2007,8 @@ for ev, ents in h.items():
             c = hd.get("command", "")
             if not c.startswith(PRE):
                 bad.append("%s: %s" % (ev, c[:70]))
-if n not in (23, 24):   # 0.8.0: track.py on UserPromptSubmit, Stop, SessionStart and PreCompact added four to the 20 of 0.7.9 (P1 two, P3 two)
-    bad.append("%d handlers, expected 24 (23 without the PreSkillShellCommand entry)" % n)
+if n not in (23, 24, 25):   # 1.0.9: track.py --remind (the sync filing reminder on UserPromptSubmit) is the 25th; 0.8.0: track.py on UserPromptSubmit, Stop, SessionStart and PreCompact added four to the 20 of 0.7.9 (P1 two, P3 two)
+    bad.append("%d handlers, expected 25 (24 without the PreSkillShellCommand entry)" % n)
 print("BAD " + "; ".join(bad) if bad else "OK %d of %d handlers start with bash -p" % (n, n))
 PY
 }

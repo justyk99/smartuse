@@ -153,6 +153,11 @@
             "command": "bash -p \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/track.py\"",
             "timeout": 5,
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "bash -p \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/track.py\" --remind",
+            "timeout": 5
           }
         ]
       }

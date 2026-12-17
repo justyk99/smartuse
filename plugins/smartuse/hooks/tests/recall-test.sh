@@ -121,6 +121,7 @@ t.rec(type="user", isSidechain=True, turnOrigin="human", origin={"kind": "human"
 t.user("PROMPT-07 an older record with no origin fields")
 t.user("<command-name>/clear</command-name> CMDECHO-TEXT")
 t.user("<system-reminder>REMINDER-TEXT</system-reminder>")
+t.user('<cross-session-message from="uds:yk1" from-name="yk-peer">PEERTAG-TEXT</cross-session-message>')   # 1.0.9: a peer message opens with attributes and has no origin field: the tag alone must keep it out
 t.rec(type="attachment", attachment={"type": "queued_command", "prompt": "PROMPT-08 typed while Claude was working", "commandMode": "prompt",
                                      "origin": {"kind": "human"}})
 t.rec(type="attachment", attachment={"type": "queued_command", "prompt": "QUEUED-PEER-TEXT", "origin": {"kind": "peer"}})
@@ -374,6 +375,7 @@ lacks "PreCompact: a tool result is never quoted" "TOOLRESULT-TEXT"
 lacks "PreCompact: a subagent's (sidechain) prompt is never quoted" "SIDECHAIN-TEXT"
 lacks "PreCompact: a command echo is never quoted" "CMDECHO-TEXT"
 lacks "PreCompact: a reminder is never quoted" "REMINDER-TEXT"
+lacks "PreCompact: a message from another session (a tag with attributes) is never quoted" "PEERTAG-TEXT"
 lacks "PreCompact: a queued peer message is never quoted" "QUEUED-PEER-TEXT"
 has "PreCompact: an SDK prompt is quoted" "PROMPT-06 sent through the SDK"
 has "PreCompact: an older record with no origin fields is quoted" "PROMPT-07 an older record"
